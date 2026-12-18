@@ -1,0 +1,49 @@
+{
+  "name": "Fresnica",
+  "id": "com.fresnica.app",
+  "version": "0.1.0",
+  "build": 1,
+  "capabilities": {
+    "clipboard": true,
+    "network": {
+      "http": [
+        {
+          "host": "horizon-testnet.stellar.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "pathPrefix": "/"
+        },
+        {
+          "host": "horizon.stellar.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "pathPrefix": "/"
+        },
+        {
+          "host": "dapp.fchain.io",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "pathPrefix": "/v1"
+        }
+      ]
+    },
+    "webview": {
+      "hosts": [],
+      "runtimeOrigin": true
+    }
+  },
+  "rust": "ext/fresnica-native"
+}

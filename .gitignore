@@ -1,0 +1,8 @@
+.nsh/
+target/
+vendor/fresnica/core/rust/target/
+vendor/fresnica/sdk/rust/target/
+ext/fresnica-native/target/
+*.apk
+*.log
+*.redb
