@@ -1,19 +1,47 @@
-import { Text, View } from "nsh";
-import { Card, PrimaryButton, SectionTitle } from "../components/Ui";
+import { Clipboard, Text, View, computed, signal } from "nsh";
 import {
+  appTheme,
   historyOps,
-  palette,
   pendingTxs,
   refreshHorizon,
   selectedWallet,
   sessionSubmissions,
   shortAddress,
+  statusBanner,
 } from "../state/wallet";
+import type { HistoryOperation } from "../types";
+import {
+  BottomSheet,
+  FresnicaButton,
+  FresnicaCard,
+  ListRow,
+  SectionTitle,
+  SelectableChip,
+  StateView,
+} from "../ui/components";
+
+type ActivityFilter = "all" | "payment" | "trustline" | "offer";
 
 export function ActivityScreen() {
+  const filter = signal<ActivityFilter>("all");
+  const selectedOp = signal<HistoryOperation | null>(null);
+
+  const filteredOps = computed(() => {
+    const f = filter();
+    const list = historyOps();
+    if (f === "all") return list;
+    return list.filter((op) => {
+      const t = op.type.toLowerCase();
+      if (f === "payment") return t.includes("payment") || t.includes("create_account");
+      if (f === "trustline") return t.includes("trust");
+      if (f === "offer") return t.includes("offer");
+      return true;
+    });
+  });
+
   return (
     <View style={{ gap: 14 }}>
-      <Card gap={10}>
+      <FresnicaCard gap={10}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <SectionTitle
             title="Ledger activity"
@@ -23,40 +51,39 @@ export function ActivityScreen() {
                 : "Select a wallet on Home"
             }
           />
-          <PrimaryButton label="Refresh activity" onPress={() => void refreshHorizon()} />
+          <FresnicaButton label="Refresh activity" compact={true} onPress={() => void refreshHorizon()} />
+        </View>
+
+        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+          <SelectableChip label="All" selected={filter() === "all"} onPress={() => filter.set("all")} />
+          <SelectableChip label="Payments" selected={filter() === "payment"} onPress={() => filter.set("payment")} />
+          <SelectableChip label="Trustlines" selected={filter() === "trustline"} onPress={() => filter.set("trustline")} />
+          <SelectableChip label="Offers" selected={filter() === "offer"} onPress={() => filter.set("offer")} />
         </View>
 
         <If
-          when={historyOps().length > 0}
+          when={filteredOps().length > 0}
           else={
-            <Text style={{ fontSize: 13, color: palette().contentMuted }}>
-              No Horizon operations loaded yet.
-            </Text>
+            <StateView
+              title="No matching operations"
+              message="Tap Refresh activity or switch filter chips."
+            />
           }
         >
-          <Each of={historyOps()} key={(op) => op.operationId}>
+          <Each of={filteredOps()} key={(op) => op.operationId}>
             {(op) => (
-              <View
-                style={{
-                  borderTopWidth: 1,
-                  borderColor: palette().border,
-                  paddingTop: 8,
-                  gap: 2,
-                }}
-              >
-                <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
-                  {op().summary}
-                </Text>
-                <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                  {`${op().createdAt} · ${op().txHash.slice(0, 12)}...`}
-                </Text>
-              </View>
+              <ListRow
+                title={op().summary}
+                subtitle={`${op().createdAt} · ${op().txHash.slice(0, 12)}...`}
+                chevron={true}
+                onPress={() => selectedOp.set(op())}
+              />
             )}
           </Each>
         </If>
-      </Card>
+      </FresnicaCard>
 
-      <Card gap={10}>
+      <FresnicaCard gap={10}>
         <SectionTitle
           title="Pending & recent submissions"
           subtitle="fresnica-client pending-transactions.json + local session log"
@@ -64,53 +91,62 @@ export function ActivityScreen() {
         <If
           when={pendingTxs().length === 0 && sessionSubmissions().length === 0}
           else={
-            <View style={{ gap: 8 }}>
+            <View style={{ gap: 4 }}>
               <Each of={pendingTxs()} key={(p) => p.tx_hash}>
                 {(p) => (
-                  <View
-                    style={{
-                      borderTopWidth: 1,
-                      borderColor: palette().border,
-                      paddingTop: 8,
-                      gap: 2,
-                    }}
-                  >
-                    <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
-                      {`Pending ${p().kind} · ${shortAddress(p().account)}`}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                      {`${p().submitted_at} · ${p().tx_hash}`}
-                    </Text>
-                  </View>
+                  <ListRow
+                    title={`Pending ${p().kind} · ${shortAddress(p().account)}`}
+                    subtitle={`${p().submitted_at} · ${p().tx_hash}`}
+                  />
                 )}
               </Each>
               <Each of={sessionSubmissions()} key={(s) => s.id}>
                 {(entry) => (
-                  <View
-                    style={{
-                      borderTopWidth: 1,
-                      borderColor: palette().border,
-                      paddingTop: 8,
-                      gap: 2,
-                    }}
-                  >
-                    <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
-                      {entry().summary}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                      {`${entry().kind} · ${entry().status} · ${entry().hash}`}
-                    </Text>
-                  </View>
+                  <ListRow
+                    title={entry().summary}
+                    subtitle={`${entry().kind} · ${entry().status} · ${entry().hash}`}
+                  />
                 )}
               </Each>
             </View>
           }
         >
-          <Text style={{ fontSize: 13, color: palette().contentMuted }}>
+          <Text style={{ fontSize: 13, color: appTheme().colors.textTertiary }}>
             No pending or session transactions recorded yet.
           </Text>
         </If>
-      </Card>
+      </FresnicaCard>
+
+      <BottomSheet
+        open={selectedOp() !== null}
+        title="Operation Details"
+        onClose={() => selectedOp.set(null)}
+      >
+        <If when={selectedOp()}>
+          {(op) => (
+            <View style={{ gap: 8 }}>
+              <Text style={{ ...appTheme().typography.label, color: appTheme().colors.textPrimary }}>
+                {op().summary}
+              </Text>
+              <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+                {`Type: ${op().type} · ${op().createdAt}`}
+              </Text>
+              <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
+                {`Tx Hash: ${op().txHash}`}
+              </Text>
+              <FresnicaButton
+                label="Copy tx hash"
+                variant="secondary"
+                compact={true}
+                onPress={() => {
+                  void Clipboard.writeText(op().txHash);
+                  statusBanner.set("Copied tx hash");
+                }}
+              />
+            </View>
+          )}
+        </If>
+      </BottomSheet>
     </View>
   );
 }

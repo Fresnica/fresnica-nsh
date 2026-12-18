@@ -28,11 +28,26 @@ export interface BalanceAsset {
   buyingLiabilities?: string;
 }
 
+export interface AccountThresholdsInfo {
+  low: number;
+  medium: number;
+  high: number;
+}
+
+export interface LedgerSignerInfo {
+  key: string;
+  weight: number;
+  kind: string;
+}
+
 export interface BalanceSnapshot {
   exists: boolean;
   fromCache: boolean;
   sequence: string;
   subentryCount: number;
+  homeDomain?: string | null;
+  thresholds?: AccountThresholdsInfo;
+  signers?: LedgerSignerInfo[];
   xlmBalance: string;
   assets: BalanceAsset[];
   warning?: string;
@@ -98,6 +113,15 @@ export interface OfferReview {
   network: string;
 }
 
+export interface OpenOfferRecord {
+  offerId: string;
+  selling: string;
+  buying: string;
+  amount: string;
+  price: string;
+  lastModifiedTime?: string | null;
+}
+
 export interface OrderBookLevel {
   amount: string;
   price: string;
@@ -110,6 +134,48 @@ export interface OrderBookSnapshot {
   counter: string;
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
+}
+
+export interface PairTradeRecord {
+  id?: string;
+  ledger_close_time?: string;
+  base_amount?: string;
+  counter_amount?: string;
+  price?: string;
+}
+
+export interface PairTradesSnapshot {
+  base: string;
+  counter: string;
+  trades: PairTradeRecord[];
+}
+
+export interface AssetCatalogEntry {
+  identity: string;
+  domain?: string | null;
+  name?: string | null;
+  organization?: string | null;
+  source: string;
+}
+
+export interface AnchorCapabilitiesInfo {
+  domain: string;
+  sep6_url?: string | null;
+  sep24_url?: string | null;
+  web_auth_url?: string | null;
+  signing_key?: string | null;
+  kyc_url?: string | null;
+  sep6_deposit?: boolean;
+  sep6_withdraw?: boolean;
+  sep24_deposit?: boolean;
+  sep24_withdraw?: boolean;
+  warnings: string[];
+}
+
+export interface AnchorDiscoveryInfo {
+  asset: { code?: string; issuer?: string; identity?: string };
+  home_domain: string;
+  capabilities: AnchorCapabilitiesInfo;
 }
 
 export interface ContractInterfaceInfo {
@@ -152,6 +218,14 @@ export interface Sep53SignatureResult {
   walletName: string;
   signerPublicKey: string;
   signature: string;
+}
+
+export interface RevealedBackup {
+  kind: "mnemonic" | "secret";
+  mnemonic?: string;
+  secret?: string;
+  index?: number;
+  language?: string;
 }
 
 export interface SubmitResult {

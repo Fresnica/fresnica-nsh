@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.3.0",
-  "build": 3,
+  "version": "0.4.0",
+  "build": 4,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -58,6 +58,16 @@
             "POST"
           ],
           "pathPrefix": "/"
+        },
+        {
+          "host": "api.stellar.expert",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "pathPrefix": "/"
         }
       ]
     },
@@ -74,6 +84,55 @@
       "features": [
         "camera"
       ]
+    }
+  },
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "10px"
+      },
+      "light": {
+        "background": "#F9F9FB",
+        "foreground": "#1A1C1D",
+        "card": "#FFFFFF",
+        "card-foreground": "#1A1C1D",
+        "popover": "#FFFFFF",
+        "popover-foreground": "#1A1C1D",
+        "primary": "#0F7954",
+        "primary-foreground": "#FFFFFF",
+        "secondary": "#E6F2EC",
+        "secondary-foreground": "#075C43",
+        "muted": "#F3F6FA",
+        "muted-foreground": "#3F4942",
+        "accent": "#E6F2EC",
+        "accent-foreground": "#075C43",
+        "destructive": "#8F4238",
+        "destructive-foreground": "#FFFFFF",
+        "border": "#E3E3E5",
+        "input": "#E3E3E5",
+        "ring": "#0F7954"
+      },
+      "dark": {
+        "background": "#101312",
+        "foreground": "#F4F7F5",
+        "card": "#171B19",
+        "card-foreground": "#F4F7F5",
+        "popover": "#171B19",
+        "popover-foreground": "#F4F7F5",
+        "primary": "#00CA8A",
+        "primary-foreground": "#101312",
+        "secondary": "#20372D",
+        "secondary-foreground": "#B2F5DC",
+        "muted": "#202623",
+        "muted-foreground": "#C5CEC8",
+        "accent": "#20372D",
+        "accent-foreground": "#B2F5DC",
+        "destructive": "#B45347",
+        "destructive-foreground": "#FFFFFF",
+        "border": "#303934",
+        "input": "#303934",
+        "ring": "#00CA8A"
+      }
     }
   }
 }

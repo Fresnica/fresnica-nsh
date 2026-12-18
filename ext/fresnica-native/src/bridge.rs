@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fresnica_client::contacts::ContactStore;
 use fresnica_client::wallet::{
-    create_mnemonic_record, import_secret_record, import_watch_record, verify_passcode,
+    attach_mnemonic_record, attach_secret_record, create_mnemonic_record, detach_signer_record,
+    import_mnemonic_record, import_secret_record, import_watch_record, reveal_record,
+    verify_passcode, RevealedSigningMaterial,
 };
 use fresnica_client::{
     FresnicaClient, HistoryOperation, HistoryOperationKind, OfferRequest,
@@ -334,6 +336,151 @@ impl FresnicaBridge {
         serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
     }
 
+    /// Imports and protects an existing BIP-39 mnemonic phrase via `fresnica-client`.
+    pub fn import_mnemonic_wallet(
+        &self,
+        network: String,
+        name: String,
+        phrase: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let phrase = Zeroizing::new(phrase);
+        let passcode = Zeroizing::new(passcode);
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let record = import_mnemonic_record(
+            name.trim(),
+            &network,
+            phrase.as_str().trim(),
+            "",
+            0,
+            None,
+            passcode.as_str(),
+        )?;
+        storage.save(&record, false)?;
+        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+    }
+
+    /// Attaches a secret key (`S...`) to an existing watch-only wallet, preserving identity verification.
+    pub fn attach_wallet_secret(
+        &self,
+        network: String,
+        name: String,
+        secret: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let secret = Zeroizing::new(secret);
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        let updated = attach_secret_record(&record, secret.as_str().trim(), passcode.as_str())?;
+        WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
+        serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
+    }
+
+    /// Attaches a BIP-39 mnemonic phrase to an existing watch-only wallet, preserving identity verification.
+    pub fn attach_wallet_mnemonic(
+        &self,
+        network: String,
+        name: String,
+        phrase: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let phrase = Zeroizing::new(phrase);
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        let updated = attach_mnemonic_record(
+            &record,
+            phrase.as_str().trim(),
+            "",
+            0,
+            None,
+            passcode.as_str(),
+        )?;
+        WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
+        serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
+    }
+
+    /// Detaches signing material from a protected wallet after passcode verification, leaving it watch-only.
+    pub fn detach_wallet_signer(
+        &self,
+        network: String,
+        name: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        let updated = detach_signer_record(&record, passcode.as_str())?;
+        WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
+        serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
+    }
+
+    /// Reveals recovery mnemonic or secret key after fresh passcode verification via `reveal_record`.
+    pub fn reveal_wallet_backup(
+        &self,
+        network: String,
+        name: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        let payload = match reveal_record(&record, passcode.as_str())? {
+            RevealedSigningMaterial::Secret { secret } => json!({
+                "kind": "secret",
+                "secret": secret.as_str(),
+            }),
+            RevealedSigningMaterial::Mnemonic {
+                mnemonic,
+                index,
+                language,
+                ..
+            } => json!({
+                "kind": "mnemonic",
+                "mnemonic": mnemonic.as_str(),
+                "index": index,
+                "language": language,
+            }),
+        };
+        Ok(payload.to_string())
+    }
+
+    /// Re-encrypts wallet signing material under a new passcode via `FresnicaSdk::reprotect`.
+    pub fn reprotect_wallet_passcode(
+        &self,
+        network: String,
+        name: String,
+        current_passcode: String,
+        new_passcode: String,
+    ) -> Result<bool, String> {
+        if new_passcode.trim().len() < 4 {
+            return Err("New passcode must be at least 4 characters".to_owned());
+        }
+        let current_passcode = Zeroizing::new(current_passcode);
+        let new_passcode = Zeroizing::new(new_passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let mut record = client.resolve_wallet(Some(name.trim()))?;
+        let envelope_json = record
+            .secret
+            .as_ref()
+            .ok_or_else(|| "watch-only wallet has no passcode envelope".to_owned())?
+            .to_string();
+        let protected = FresnicaSdk::new()
+            .reprotect(
+                envelope_json,
+                current_passcode.as_str().to_owned(),
+                new_passcode.as_str().to_owned(),
+                record.address.clone(),
+            )
+            .map_err(|e| e.to_string())?;
+        let new_env: serde_json::Value = serde_json::from_str(&protected.envelope_json)
+            .map_err(|e| format!("invalid reprotected envelope json: {e}"))?;
+        record.secret = Some(new_env);
+        WalletStorage::new(&self.inner.home)?.save(&record, true)?;
+        Ok(true)
+    }
+
     /// Deletes a wallet from `WalletStorage` and atomically clears its `redb` dApp grants & cache.
     pub fn remove_wallet(&self, network: String, name: String) -> Result<bool, String> {
         let storage = WalletStorage::new(&self.inner.home)?;
@@ -539,11 +686,30 @@ impl FresnicaBridge {
                         .find(|b| matches!(b.asset, fresnica_client::BalanceAsset::Native))
                         .map(|b| b.balance.clone())
                         .unwrap_or_else(|| "0".to_owned());
+                    let signers: Vec<serde_json::Value> = acct_snap
+                        .account
+                        .signers
+                        .iter()
+                        .map(|s| {
+                            json!({
+                                "key": s.condition.key,
+                                "weight": s.weight,
+                                "kind": format!("{:?}", s.condition.kind),
+                            })
+                        })
+                        .collect();
                     let payload = json!({
                         "exists": true,
                         "fromCache": false,
                         "sequence": acct_snap.account.sequence.to_string(),
                         "subentryCount": acct_snap.account.subentry_count,
+                        "homeDomain": acct_snap.account.home_domain,
+                        "thresholds": {
+                            "low": acct_snap.account.thresholds.low,
+                            "medium": acct_snap.account.thresholds.medium,
+                            "high": acct_snap.account.thresholds.high,
+                        },
+                        "signers": signers,
                         "xlmBalance": xlm,
                         "assets": assets,
                     })
@@ -626,15 +792,21 @@ impl FresnicaBridge {
         wallet_name: String,
         destination: String,
         amount: String,
+        asset: String,
         memo: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
             let client = FresnicaClient::new(&inner.home, &network)?;
+            let chosen_asset = if asset.trim().is_empty() {
+                "XLM".to_owned()
+            } else {
+                asset.trim().to_owned()
+            };
             let req = PaymentRequest {
                 wallet: Some(wallet_name.trim().to_owned()),
                 amount: amount.trim().to_owned(),
-                asset: "XLM".to_owned(),
+                asset: chosen_asset,
                 destination: destination.trim().to_owned(),
                 memo: (!memo.trim().is_empty()).then(|| memo.trim().to_owned()),
             };
@@ -913,6 +1085,138 @@ impl FresnicaBridge {
         .await
         .map_err(|e| format!("task failed: {e}"))?
     }
+
+    /// Lists open SDEX offers for `wallet_name` via `FresnicaClient::open_offers`.
+    pub async fn fetch_open_offers(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        limit: u32,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let snap = client.open_offers(Some(wallet_name.trim()), (limit as usize).clamp(1, 50))?;
+            let rows: Vec<serde_json::Value> = snap
+                .offers
+                .iter()
+                .map(|o| {
+                    json!({
+                        "offerId": o.offer_id.to_string(),
+                        "selling": o.selling,
+                        "buying": o.buying,
+                        "amount": o.amount,
+                        "price": o.price,
+                        "lastModifiedTime": o.last_modified_time,
+                    })
+                })
+                .collect();
+            serde_json::to_string(&rows).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares cancellation of an existing SDEX offer via `FresnicaClient::prepare_offer`.
+    pub async fn prepare_cancel_offer(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        offer_id: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let id_num: i64 = offer_id
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid offer id: {offer_id}"))?;
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let prepared = client.prepare_offer(&OfferRequest::Cancel {
+                wallet: Some(wallet_name.trim().to_owned()),
+                offer_id: id_num,
+            })?;
+            let summary = match &prepared.review.details {
+                OfferReviewDetails::Cancel { selling, buying } => {
+                    format!("Cancel #{id_num} ({selling} -> {buying})")
+                }
+                OfferReviewDetails::Trade { base, counter, .. } => {
+                    format!("Cancel #{id_num} ({base}/{counter})")
+                }
+            };
+            let review = json!({
+                "action": prepared.review.action.label(),
+                "operation": prepared.review.operation.label(),
+                "summary": summary,
+                "feeXlm": prepared.review.fee_xlm,
+                "network": prepared.review.network,
+            });
+            let prep_id = inner.store_prepared(
+                "offer",
+                PreparedOp::Offer {
+                    network,
+                    prepared,
+                },
+            )?;
+            Ok(json!({ "prepId": prep_id, "review": review }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Fetches recent SDEX pair trades via `FresnicaClient::pair_trades`.
+    pub async fn fetch_pair_trades(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        base: String,
+        counter: String,
+        limit: u32,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let snap = client.pair_trades(base.trim(), counter.trim(), (limit as usize).clamp(1, 30))?;
+            serde_json::to_string(&snap).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Loads verified Stellar asset catalog via `FresnicaClient::asset_catalog`.
+    pub async fn fetch_asset_catalog(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        limit: u32,
+        refresh: bool,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let snap = client.asset_catalog((limit as usize).clamp(1, 50), refresh)?;
+            Ok(json!({
+                "refreshed": snap.refreshed,
+                "entries": snap.entries,
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Discovers Stellar Anchor SEP-6/10/12/24 endpoints via `FresnicaClient::discover_anchor`.
+    pub async fn discover_anchor(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        asset_text: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let disc = client.discover_anchor(asset_text.trim())?;
+            serde_json::to_string(&disc).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
 }
 
 #[cfg(test)]
@@ -1003,5 +1307,81 @@ mod tests {
         )
         .unwrap();
         assert_eq!(grants.len(), 0);
+    }
+
+    #[test]
+    fn bridge_wallet_lifecycle_import_attach_detach_reveal_and_reprotect() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+
+        let created: serde_json::Value = serde_json::from_str(
+            &b.create_mnemonic_wallet(
+                "testnet".to_owned(),
+                "Src".to_owned(),
+                "init-1234".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let addr = created["wallet"]["address"].as_str().unwrap().to_owned();
+        let phrase = created["phrase"].as_str().unwrap().to_owned();
+
+        let imported: serde_json::Value = serde_json::from_str(
+            &b.import_mnemonic_wallet(
+                "testnet".to_owned(),
+                "Restored".to_owned(),
+                phrase.clone(),
+                "pass-a111".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imported["address"].as_str().unwrap(), addr);
+        assert_eq!(imported["protected"].as_bool().unwrap(), true);
+
+        let revealed: serde_json::Value = serde_json::from_str(
+            &b.reveal_wallet_backup("testnet".to_owned(), "Restored".to_owned(), "pass-a111".to_owned())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(revealed["kind"], "mnemonic");
+        assert_eq!(revealed["mnemonic"], phrase);
+
+        assert!(
+            b.reprotect_wallet_passcode(
+                "testnet".to_owned(),
+                "Restored".to_owned(),
+                "pass-a111".to_owned(),
+                "pass-b222".to_owned(),
+            )
+            .unwrap()
+        );
+        assert!(
+            !b.verify_wallet_passcode("testnet".to_owned(), "Restored".to_owned(), "pass-a111".to_owned())
+                .unwrap()
+        );
+        assert!(
+            b.verify_wallet_passcode("testnet".to_owned(), "Restored".to_owned(), "pass-b222".to_owned())
+                .unwrap()
+        );
+
+        let detached: serde_json::Value = serde_json::from_str(
+            &b.detach_wallet_signer("testnet".to_owned(), "Restored".to_owned(), "pass-b222".to_owned())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(detached["protected"].as_bool().unwrap(), false);
+
+        let reattached: serde_json::Value = serde_json::from_str(
+            &b.attach_wallet_mnemonic(
+                "testnet".to_owned(),
+                "Restored".to_owned(),
+                phrase,
+                "pass-c333".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reattached["protected"].as_bool().unwrap(), true);
     }
 }

@@ -1,6 +1,8 @@
 import { ErrorBoundary, Scroll, Text, View, mount } from "nsh";
 import { Button } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { t } from "./src/i18n";
+import { AccountDetailsScreen } from "./src/screens/AccountDetailsScreen";
 import { ActivityScreen } from "./src/screens/ActivityScreen";
 import { DappScreen } from "./src/screens/DappScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
@@ -8,22 +10,36 @@ import { ReceiveScreen } from "./src/screens/ReceiveScreen";
 import { SendScreen } from "./src/screens/SendScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 import {
+  accountDetailsMode,
+  accountPickerOpen,
   activeTab,
+  appTheme,
   bootstrapWallet,
+  clearHomeSubModes,
   errorBanner,
   network,
-  palette,
   receiveMode,
+  selectWallet,
+  selectedWallet,
   sendMode,
+  shortAddress,
   statusBanner,
+  wallets,
 } from "./src/state/wallet";
 import type { TabId } from "./src/types";
+import {
+  AccountAvatar,
+  AppBrandMark,
+  BottomSheet,
+  FresnicaButton,
+  ListRow,
+} from "./src/ui/components";
 
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: "home", label: "Home" },
-  { id: "activity", label: "Activity" },
-  { id: "dapps", label: "dApps" },
-  { id: "settings", label: "Settings" },
+const TAB_KEYS: Array<{ id: TabId; labelKey: "tab.home" | "tab.activity" | "tab.dapps" | "tab.settings" }> = [
+  { id: "home", labelKey: "tab.home" },
+  { id: "activity", labelKey: "tab.activity" },
+  { id: "dapps", labelKey: "tab.dapps" },
+  { id: "settings", labelKey: "tab.settings" },
 ];
 
 export function FresnicaApp() {
@@ -38,23 +54,21 @@ export function FresnicaApp() {
             padding: 24,
             justifyContent: "center",
             gap: 12,
-            backgroundColor: palette().background,
+            backgroundColor: appTheme().colors.background,
           }}
         >
-          <Text style={{ fontSize: 18, fontWeight: "700", color: palette().negative }}>
+          <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.negative }}>
             Fresnica encountered an unexpected error
           </Text>
-          <Text style={{ color: palette().contentBody }}>{String(error)}</Text>
-          <Button onPress={reset}>
-            <Text style={{ color: palette().primary, fontWeight: "700" }}>Reload</Text>
-          </Button>
+          <Text style={{ color: appTheme().colors.textSecondary }}>{String(error)}</Text>
+          <FresnicaButton label="Reload" onPress={reset} />
         </View>
       )}
     >
       <View
         style={{
           flex: 1,
-          backgroundColor: palette().background,
+          backgroundColor: appTheme().colors.background,
           paddingTop: "env(safe-area-inset-top)",
           paddingRight: "env(safe-area-inset-right)",
           paddingBottom: "env(safe-area-inset-bottom)",
@@ -63,39 +77,76 @@ export function FresnicaApp() {
       >
         <View
           style={{
+            minHeight: 56,
             flexDirection: "row",
             justifyContent: "space-between",
             alignItems: "center",
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-            backgroundColor: palette().surface,
+            paddingHorizontal: appTheme().spacing.md,
+            paddingVertical: appTheme().spacing.sm,
+            backgroundColor: appTheme().colors.surface,
             borderBottomWidth: 1,
-            borderColor: palette().border,
+            borderColor: appTheme().colors.separatorSubtle,
+            gap: appTheme().spacing.sm,
           }}
         >
-          <Text style={{ fontSize: 20, fontWeight: "700", color: palette().contentPrimary }}>
-            Fresnica
-          </Text>
-          <View
-            style={{
-              backgroundColor:
-                network() === "testnet"
-                  ? palette().accentBlueContainer
-                  : palette().accentOrangeContainer,
-              borderRadius: 999,
-              paddingHorizontal: 10,
-              paddingVertical: 4,
-            }}
-          >
-            <Text
+          <AppBrandMark label="Fresnica" />
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: appTheme().spacing.sm }}>
+            <If when={selectedWallet()}>
+              {(w) => (
+                <Button
+                  accessibilityLabel="Switch Wallet"
+                  onPress={() => accountPickerOpen.set(true)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: appTheme().radii.pill,
+                    borderWidth: 1,
+                    borderColor: appTheme().colors.border,
+                    backgroundColor: appTheme().colors.surfaceMuted,
+                  }}
+                >
+                  <AccountAvatar address={w().address} size={20} />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "600",
+                      color: appTheme().colors.textPrimary,
+                    }}
+                  >
+                    {w().name}
+                  </Text>
+                </Button>
+              )}
+            </If>
+
+            <View
               style={{
-                fontSize: 12,
-                fontWeight: "700",
-                color: network() === "testnet" ? palette().accentBlue : palette().accentOrange,
+                backgroundColor:
+                  network() === "testnet"
+                    ? appTheme().colors.actionPrimarySubtle
+                    : appTheme().colors.warningMuted,
+                borderRadius: appTheme().radii.pill,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
               }}
             >
-              {network() === "testnet" ? "Testnet" : "Mainnet · Read-only"}
-            </Text>
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: "700",
+                  color:
+                    network() === "testnet"
+                      ? appTheme().colors.onActionPrimarySubtle
+                      : appTheme().colors.warning,
+                }}
+              >
+                {network() === "testnet" ? t("network.testnet") : t("network.mainnet")}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -103,7 +154,7 @@ export function FresnicaApp() {
           {(err) => (
             <View
               style={{
-                backgroundColor: palette().negative,
+                backgroundColor: appTheme().colors.negative,
                 paddingHorizontal: 16,
                 paddingVertical: 8,
                 flexDirection: "row",
@@ -111,9 +162,11 @@ export function FresnicaApp() {
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: palette().onDanger, fontSize: 12, flex: 1 }}>{err()}</Text>
+              <Text style={{ color: appTheme().colors.onDanger, fontSize: 12, flex: 1 }}>
+                {err()}
+              </Text>
               <Button onPress={() => errorBanner.set(null)}>
-                <Text style={{ color: palette().onDanger, fontWeight: "700", fontSize: 12 }}>
+                <Text style={{ color: appTheme().colors.onDanger, fontWeight: "700", fontSize: 12 }}>
                   Dismiss
                 </Text>
               </Button>
@@ -125,7 +178,7 @@ export function FresnicaApp() {
           {(msg) => (
             <View
               style={{
-                backgroundColor: palette().accentBlueContainer,
+                backgroundColor: appTheme().colors.actionPrimarySubtle,
                 paddingHorizontal: 16,
                 paddingVertical: 6,
                 flexDirection: "row",
@@ -133,9 +186,17 @@ export function FresnicaApp() {
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: palette().accentBlue, fontSize: 12, flex: 1 }}>{msg()}</Text>
+              <Text style={{ color: appTheme().colors.onActionPrimarySubtle, fontSize: 12, flex: 1 }}>
+                {msg()}
+              </Text>
               <Button onPress={() => statusBanner.set(null)}>
-                <Text style={{ color: palette().accentBlue, fontWeight: "700", fontSize: 12 }}>
+                <Text
+                  style={{
+                    color: appTheme().colors.onActionPrimarySubtle,
+                    fontWeight: "700",
+                    fontSize: 12,
+                  }}
+                >
                   OK
                 </Text>
               </Button>
@@ -144,13 +205,27 @@ export function FresnicaApp() {
         </If>
 
         <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 16 }}>
-          <If when={activeTab() === "home" && sendMode()}>
+          <If when={activeTab() === "home" && accountDetailsMode()}>
+            <AccountDetailsScreen />
+          </If>
+          <If when={activeTab() === "home" && !accountDetailsMode() && sendMode()}>
             <SendScreen />
           </If>
-          <If when={activeTab() === "home" && !sendMode() && receiveMode()}>
+          <If
+            when={
+              activeTab() === "home" && !accountDetailsMode() && !sendMode() && receiveMode()
+            }
+          >
             <ReceiveScreen />
           </If>
-          <If when={activeTab() === "home" && !sendMode() && !receiveMode()}>
+          <If
+            when={
+              activeTab() === "home" &&
+              !accountDetailsMode() &&
+              !sendMode() &&
+              !receiveMode()
+            }
+          >
             <HomeScreen />
           </If>
           <If when={activeTab() === "activity"}>
@@ -164,41 +239,87 @@ export function FresnicaApp() {
           </If>
         </Scroll>
 
+        <BottomSheet
+          open={accountPickerOpen()}
+          title="Select Wallet"
+          onClose={() => accountPickerOpen.set(false)}
+        >
+          <View style={{ gap: 6 }}>
+            <If
+              when={wallets().length > 0}
+              else={
+                <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+                  No wallets on {network()} yet.
+                </Text>
+              }
+            >
+              <Each of={wallets()} key={(w) => w.name}>
+                {(item) => (
+                  <ListRow
+                    title={item().name}
+                    subtitle={`${shortAddress(item().address)} · ${item().protected ? "Protected signer" : "Watch-only"}`}
+                    leading={<AccountAvatar address={item().address} size={32} />}
+                    trailingText={selectedWallet()?.name === item().name ? "Active" : undefined}
+                    onPress={() => selectWallet(item().name)}
+                  />
+                )}
+              </Each>
+            </If>
+          </View>
+        </BottomSheet>
+
         <View
           style={{
             flexDirection: "row",
             borderTopWidth: 1,
-            borderColor: palette().border,
-            backgroundColor: palette().surface,
+            borderColor: appTheme().colors.separatorSubtle,
+            backgroundColor: appTheme().colors.surface,
+            paddingHorizontal: 8,
+            paddingVertical: 6,
+            gap: 6,
           }}
         >
-          <Each of={TABS} key={(t) => t.id}>
+          <Each of={TAB_KEYS} key={(tab) => tab.id}>
             {(tab) => (
               <Button
                 style={{
                   flex: 1,
-                  paddingVertical: 12,
+                  paddingVertical: 10,
+                  borderRadius: appTheme().radii.md,
                   alignItems: "center",
                   backgroundColor:
-                    activeTab() === tab().id ? palette().accentBlueContainer : palette().surface,
+                    activeTab() === tab().id &&
+                    !sendMode() &&
+                    !receiveMode() &&
+                    !accountDetailsMode()
+                      ? appTheme().colors.actionPrimarySubtle
+                      : appTheme().colors.surface,
                 }}
                 onPress={() => {
-                  sendMode.set(false);
-                  receiveMode.set(false);
+                  clearHomeSubModes();
                   activeTab.set(tab().id);
                 }}
               >
                 <Text
                   style={{
                     fontSize: 13,
-                    fontWeight: activeTab() === tab().id ? "700" : "500",
+                    fontWeight:
+                      activeTab() === tab().id &&
+                      !sendMode() &&
+                      !receiveMode() &&
+                      !accountDetailsMode()
+                        ? "700"
+                        : "500",
                     color:
-                      activeTab() === tab().id
-                        ? palette().primary
-                        : palette().contentSecondary,
+                      activeTab() === tab().id &&
+                      !sendMode() &&
+                      !receiveMode() &&
+                      !accountDetailsMode()
+                        ? appTheme().colors.onActionPrimarySubtle
+                        : appTheme().colors.textSecondary,
                   }}
                 >
-                  {tab().label}
+                  {t(tab().labelKey)}
                 </Text>
               </Button>
             )}

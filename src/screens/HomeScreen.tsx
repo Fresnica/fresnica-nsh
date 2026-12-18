@@ -1,39 +1,63 @@
 import { Clipboard, Text, View, signal } from "nsh";
-import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
+import { t } from "../i18n";
 import {
+  accountDetailsMode,
   addWatchOnlyWallet,
+  appTheme,
   balanceSnapshot,
   createProtectedWallet,
   discreetMode,
+  fetchOpenOffers,
   fundSelectedTestnetAccount,
+  importMnemonicWallet,
   importSecretWallet,
   lastCreatedMnemonic,
   network,
-  palette,
+  openOffers,
+  prepareCancelOfferOp,
   receiveMode,
   refreshHorizon,
-  removeSelectedWallet,
-  selectWallet,
   selectedWallet,
   sendMode,
   shortAddress,
   statusBanner,
-  wallets,
+  submitOfferOp,
 } from "../state/wallet";
+import type { OfferReview } from "../types";
+import {
+  AccountAvatar,
+  FieldInput,
+  FresnicaButton,
+  FresnicaCard,
+  ListRow,
+  SectionTitle,
+  SegmentedControl,
+  StateView,
+  TokenAvatar,
+} from "../ui/components";
 
-type AddMode = "watch" | "create" | "import";
+type HomeCategory = "tokens" | "offers" | "add";
+type AddMode = "watch" | "create" | "phrase" | "import";
 
 export function HomeScreen() {
+  const category = signal<HomeCategory>("tokens");
   const addMode = signal<AddMode>("watch");
   const labelInput = signal("");
   const addressInput = signal("");
+  const phraseInput = signal("");
   const secretInput = signal("");
   const passcodeInput = signal("");
+
+  const cancelPrep = signal<{ offerId: string; prepId: string; review: OfferReview } | null>(null);
+  const cancelPasscode = signal("");
+  const offerBusy = signal(false);
+  const offerStatus = signal<string | null>(null);
 
   const handleAddWatch = () => {
     if (addWatchOnlyWallet(addressInput(), labelInput())) {
       addressInput.set("");
       labelInput.set("");
+      category.set("tokens");
     }
   };
 
@@ -41,6 +65,16 @@ export function HomeScreen() {
     if (createProtectedWallet(labelInput(), passcodeInput())) {
       labelInput.set("");
       passcodeInput.set("");
+      category.set("tokens");
+    }
+  };
+
+  const handleImportPhrase = () => {
+    if (importMnemonicWallet(labelInput(), phraseInput(), passcodeInput())) {
+      labelInput.set("");
+      phraseInput.set("");
+      passcodeInput.set("");
+      category.set("tokens");
     }
   };
 
@@ -49,6 +83,51 @@ export function HomeScreen() {
       labelInput.set("");
       secretInput.set("");
       passcodeInput.set("");
+      category.set("tokens");
+    }
+  };
+
+  const handleLoadOffers = async () => {
+    offerStatus.set(null);
+    offerBusy.set(true);
+    try {
+      await fetchOpenOffers();
+    } catch (err) {
+      offerStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      offerBusy.set(false);
+    }
+  };
+
+  const handlePrepareCancelOffer = async (offerId: string) => {
+    offerStatus.set(null);
+    offerBusy.set(true);
+    try {
+      const prep = await prepareCancelOfferOp(offerId);
+      cancelPrep.set({ offerId, prepId: prep.prepId, review: prep.review });
+    } catch (err) {
+      offerStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      offerBusy.set(false);
+    }
+  };
+
+  const handleSubmitCancelOffer = async () => {
+    const prep = cancelPrep();
+    if (!prep) return;
+    offerStatus.set(null);
+    offerBusy.set(true);
+    try {
+      const res = await submitOfferOp(prep.prepId, cancelPasscode(), prep.review.summary);
+      cancelPasscode.set("");
+      cancelPrep.set(null);
+      offerStatus.set(`Cancelled offer #${prep.offerId} · hash ${res.hash.slice(0, 12)}...`);
+      await fetchOpenOffers();
+    } catch (err) {
+      cancelPasscode.set("");
+      offerStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      offerBusy.set(false);
     }
   };
 
@@ -56,55 +135,66 @@ export function HomeScreen() {
     <View style={{ gap: 14 }}>
       <If when={lastCreatedMnemonic()}>
         {(backup) => (
-          <Card gap={8}>
+          <FresnicaCard gap={8}>
             <SectionTitle
+              eyebrow="Pending Backup"
               title="Backup recovery phrase"
               subtitle={`${backup().name} · ${shortAddress(backup().address)}`}
             />
-            <Text style={{ fontSize: 13, color: palette().accentOrange, fontWeight: "600" }}>
+            <Text style={{ fontSize: 13, color: appTheme().colors.warning, fontWeight: "600" }}>
               {backup().phrase}
             </Text>
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <SecondaryButton
+              <FresnicaButton
                 label="Copy phrase"
+                variant="secondary"
+                compact={true}
                 onPress={() => {
                   void Clipboard.writeText(backup().phrase);
                   statusBanner.set("Copied recovery phrase");
                 }}
               />
-              <SecondaryButton
+              <FresnicaButton
                 label="Dismiss backup"
+                variant="ghost"
+                compact={true}
                 onPress={() => lastCreatedMnemonic.set(null)}
               />
             </View>
-          </Card>
+          </FresnicaCard>
         )}
       </If>
 
       <If
         when={selectedWallet()}
         else={
-          <Card>
+          <FresnicaCard>
             <SectionTitle
+              eyebrow={network().toUpperCase()}
               title={`No ${network()} wallet yet`}
               subtitle="Add a watch-only Stellar address or create/import a protected wallet below."
             />
-          </Card>
+          </FresnicaCard>
         }
       >
         {(w) => (
-          <Card gap={10}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <View style={{ gap: 2 }}>
-                <Text style={{ fontSize: 16, fontWeight: "700", color: palette().contentPrimary }}>
-                  {w().name}
-                </Text>
-                <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                  {`${shortAddress(w().address)} · ${w().protected ? "Protected signer" : "Watch-only"}`}
-                </Text>
+          <FresnicaCard gap={12}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                <AccountAvatar address={w().address} size={42} />
+                <View style={{ gap: 2, flex: 1 }}>
+                  <Text style={{ ...appTheme().typography.sectionTitle, color: appTheme().colors.textPrimary }}>
+                    {w().name}
+                  </Text>
+                  <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+                    {`${shortAddress(w().address)} · ${w().protected ? "Protected signer" : "Watch-only"}`}
+                  </Text>
+                </View>
               </View>
-              <SecondaryButton
+              <FresnicaButton
                 label="Copy address"
+                variant="secondary"
+                compact={true}
                 onPress={() => {
                   void Clipboard.writeText(w().address);
                   statusBanner.set(`Copied ${shortAddress(w().address)}`);
@@ -114,103 +204,198 @@ export function HomeScreen() {
 
             <View
               style={{
-                backgroundColor: palette().background,
-                borderRadius: 10,
-                padding: 12,
+                backgroundColor: appTheme().colors.surfaceMuted,
+                borderRadius: appTheme().radii.md,
+                padding: 14,
                 gap: 4,
               }}
             >
-              <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                Native XLM balance
+              <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+                {t("home.nativeBalance")}
               </Text>
-              <Text style={{ fontSize: 24, fontWeight: "700", color: palette().contentPrimary }}>
+              <Text style={{ ...appTheme().typography.title, color: appTheme().colors.textPrimary }}>
                 {discreetMode()
                   ? "•••• XLM"
                   : balanceSnapshot()
                     ? `${balanceSnapshot()!.xlmBalance} XLM`
-                    : "Not loaded"}
+                    : t("home.notLoaded")}
               </Text>
               <If when={balanceSnapshot()}>
                 {(snap) => (
-                  <Text style={{ fontSize: 11, color: palette().contentMuted }}>
+                  <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
                     {snap().exists
-                      ? `Seq: ${snap().sequence} · Subentries: ${snap().subentryCount}${snap().fromCache ? " · cached" : ""}`
-                      : "Account unfunded on ledger"}
+                      ? `Seq: ${snap().sequence} · Subentries: ${snap().subentryCount}${snap().homeDomain ? ` · ${snap().homeDomain}` : ""}${snap().fromCache ? " · cached" : ""}`
+                      : t("home.unfunded")}
                   </Text>
                 )}
               </If>
             </View>
 
-            <If when={(balanceSnapshot()?.assets.filter((a) => a.identity !== "XLM").length ?? 0) > 0}>
-              <View style={{ gap: 4 }}>
-                <Text style={{ fontSize: 12, fontWeight: "600", color: palette().contentSecondary }}>
-                  Issued Assets
-                </Text>
-                <Each
-                  of={balanceSnapshot()!.assets.filter((a) => a.identity !== "XLM")}
-                  key={(a) => a.identity}
-                >
-                  {(asset) => (
-                    <Text style={{ fontSize: 12, color: palette().contentPrimary }}>
-                      {discreetMode() ? `${asset().identity}: ••••` : `${asset().identity}: ${asset().balance}`}
-                    </Text>
-                  )}
-                </Each>
-              </View>
-            </If>
-
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <PrimaryButton label="Refresh" onPress={() => void refreshHorizon()} />
-              <PrimaryButton label="Send / Trade" onPress={() => sendMode.set(true)} />
-              <SecondaryButton label="Receive QR" onPress={() => receiveMode.set(true)} />
+              <FresnicaButton label={t("home.refresh")} compact={true} onPress={() => void refreshHorizon()} />
+              <FresnicaButton label={t("home.send")} compact={true} onPress={() => sendMode.set(true)} />
+              <FresnicaButton label={t("home.receive")} variant="secondary" compact={true} onPress={() => receiveMode.set(true)} />
+              <FresnicaButton label={t("home.details")} variant="secondary" compact={true} onPress={() => accountDetailsMode.set(true)} />
               <If when={network() === "testnet"}>
-                <SecondaryButton
-                  label="Fund via Friendbot"
+                <FresnicaButton
+                  label={t("home.friendbot")}
+                  variant="secondary"
+                  compact={true}
                   onPress={() => void fundSelectedTestnetAccount()}
                 />
               </If>
-              <SecondaryButton
-                label="Remove wallet"
-                danger={true}
-                onPress={removeSelectedWallet}
-              />
             </View>
-          </Card>
+          </FresnicaCard>
         )}
       </If>
 
-      <If when={wallets().length > 1}>
-        <Card gap={8}>
-          <SectionTitle title="Wallets" />
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            <Each of={wallets()} key={(w) => w.name}>
-              {(item) => (
-                <SecondaryButton
-                  label={`${item().name} (${shortAddress(item().address)})`}
-                  onPress={() => selectWallet(item().name)}
+      <SegmentedControl
+        options={[
+          { id: "tokens", label: t("home.tokens") },
+          { id: "offers", label: t("home.offers") },
+          { id: "add", label: t("home.addWallet") },
+        ]}
+        selected={category()}
+        onSelect={(id) => {
+          category.set(id);
+          if (id === "offers" && selectedWallet()) {
+            void handleLoadOffers();
+          }
+        }}
+      />
+
+      <If when={category() === "tokens"}>
+        <FresnicaCard gap={8}>
+          <SectionTitle title="Portfolio Assets" subtitle="Live balances synced from Horizon" />
+          <If
+            when={balanceSnapshot()}
+            else={
+              <StateView
+                title="Balances not synced yet"
+                message="Tap Refresh above to load XLM and issued Stellar token balances."
+              />
+            }
+          >
+            {(snap) => (
+              <View>
+                <Each of={snap().assets} key={(a) => a.identity}>
+                  {(asset) => (
+                    <ListRow
+                      title={asset().identity.split(":")[0] ?? asset().identity}
+                      subtitle={
+                        asset().identity === "XLM"
+                          ? "Stellar Lumens · Native"
+                          : asset().identity
+                      }
+                      leading={<TokenAvatar identity={asset().identity} />}
+                      trailingText={discreetMode() ? "••••" : asset().balance}
+                    />
+                  )}
+                </Each>
+              </View>
+            )}
+          </If>
+        </FresnicaCard>
+      </If>
+
+      <If when={category() === "offers"}>
+        <FresnicaCard gap={10}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <SectionTitle title="Open SDEX Offers" subtitle="Loaded via FresnicaClient::open_offers" />
+            <FresnicaButton
+              label={offerBusy() ? "Loading..." : "Reload"}
+              variant="secondary"
+              compact={true}
+              onPress={() => void handleLoadOffers()}
+            />
+          </View>
+
+          <If when={offerStatus()}>
+            {(st) => (
+              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{st()}</Text>
+            )}
+          </If>
+
+          <If
+            when={openOffers().length > 0}
+            else={
+              <StateView
+                title="No open SDEX offers"
+                message="Create a buy or sell offer under Send / Trade -> SDEX, or tap Reload."
+              />
+            }
+          >
+            <Each of={openOffers()} key={(o) => o.offerId}>
+              {(offer) => (
+                <ListRow
+                  title={`${offer().amount} ${offer().selling} -> ${offer().buying}`}
+                  subtitle={`Offer #${offer().offerId} · price ${offer().price}`}
+                  actionButton={
+                    <FresnicaButton
+                      label="Cancel"
+                      variant="danger"
+                      compact={true}
+                      onPress={() => void handlePrepareCancelOffer(offer().offerId)}
+                    />
+                  }
                 />
               )}
             </Each>
-          </View>
-        </Card>
+          </If>
+
+          <If when={cancelPrep()}>
+            {(prep) => (
+              <View style={{ gap: 8, paddingTop: 8, borderTopWidth: 1, borderColor: appTheme().colors.separatorSubtle }}>
+                <SectionTitle
+                  title="Confirm Offer Cancellation"
+                  subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`}
+                />
+                <FieldInput
+                  label="Cancel passcode"
+                  placeholder="Enter wallet passcode"
+                  value={cancelPasscode()}
+                  masked={true}
+                  onChange={(v) => cancelPasscode.set(v)}
+                />
+                <FresnicaButton
+                  label="Sign & Submit Cancel"
+                  disabled={offerBusy()}
+                  onPress={() => void handleSubmitCancelOffer()}
+                />
+              </View>
+            )}
+          </If>
+        </FresnicaCard>
       </If>
 
-      <Card gap={10}>
+      <FresnicaCard gap={10}>
         <SectionTitle
           title="Add wallet or watch account"
           subtitle="Stored in fresnica-client WalletStorage (zero plaintext secrets)"
         />
-        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          <SecondaryButton
+        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+          <FresnicaButton
             label={addMode() === "watch" ? "Watch-only ✓" : "Watch-only"}
+            variant="secondary"
+            compact={true}
             onPress={() => addMode.set("watch")}
           />
-          <SecondaryButton
+          <FresnicaButton
             label={addMode() === "create" ? "Create new ✓" : "Create new"}
+            variant="secondary"
+            compact={true}
             onPress={() => addMode.set("create")}
           />
-          <SecondaryButton
+          <FresnicaButton
+            label={addMode() === "phrase" ? "Import phrase ✓" : "Import phrase"}
+            variant="secondary"
+            compact={true}
+            onPress={() => addMode.set("phrase")}
+          />
+          <FresnicaButton
             label={addMode() === "import" ? "Import secret ✓" : "Import secret"}
+            variant="secondary"
+            compact={true}
             onPress={() => addMode.set("import")}
           />
         </View>
@@ -230,7 +415,7 @@ export function HomeScreen() {
               value={addressInput()}
               onChange={(v) => addressInput.set(v)}
             />
-            <PrimaryButton label="Add watch account" onPress={handleAddWatch} />
+            <FresnicaButton label="Add watch account" onPress={handleAddWatch} />
           </View>
         </If>
 
@@ -243,7 +428,26 @@ export function HomeScreen() {
               masked={true}
               onChange={(v) => passcodeInput.set(v)}
             />
-            <PrimaryButton label="Generate 12-word wallet" onPress={handleCreateWallet} />
+            <FresnicaButton label="Generate 12-word wallet" onPress={handleCreateWallet} />
+          </View>
+        </If>
+
+        <If when={addMode() === "phrase"}>
+          <View style={{ gap: 10 }}>
+            <FieldInput
+              label="Recovery phrase (12 or 24 words)"
+              placeholder="word1 word2 ..."
+              value={phraseInput()}
+              onChange={(v) => phraseInput.set(v)}
+            />
+            <FieldInput
+              label="Passcode"
+              placeholder="Protect imported wallet"
+              value={passcodeInput()}
+              masked={true}
+              onChange={(v) => passcodeInput.set(v)}
+            />
+            <FresnicaButton label="Import recovery phrase" onPress={handleImportPhrase} />
           </View>
         </If>
 
@@ -263,10 +467,10 @@ export function HomeScreen() {
               masked={true}
               onChange={(v) => passcodeInput.set(v)}
             />
-            <PrimaryButton label="Import secret key" onPress={handleImportSecret} />
+            <FresnicaButton label="Import secret key" onPress={handleImportSecret} />
           </View>
         </If>
-      </Card>
+      </FresnicaCard>
     </View>
   );
 }

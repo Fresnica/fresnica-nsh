@@ -105,6 +105,21 @@ def wait_for_text(needle: str, timeout: int = 25, scroll: bool = False):
     raise AssertionError(f"Timeout waiting for {needle!r}; visible={sorted(set(last))[:30]}")
 
 
+def tap_switch(label: str):
+    root = dump_tree()
+    hits = [
+        n for n in match_nodes(root, label, exact=False)
+        if "Switch" in n.get("class", "") or n.get("clickable") == "true" or n.get("checkable") == "true"
+    ]
+    if not hits:
+        hits = match_nodes(root, label, exact=False)
+    assert hits, f"Switch {label!r} not found; visible={sorted(set(all_texts(root)))[:30]}"
+    cx, cy, b = node_center(hits[-1])
+    shell("input", "tap", str(cx), str(cy))
+    print(f"TAP_SWITCH {label!r} at ({cx},{cy}) bounds={b}", flush=True)
+    time.sleep(0.6)
+
+
 def tap_label(label: str, exact: bool = False, scroll: bool = True):
     root, hits = None, []
     for attempt in range(5):
@@ -172,19 +187,24 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install APK (0.3.0) ===", flush=True)
+    print("=== 1. Install APK (0.4.0) ===", flush=True)
     subprocess.run(ADB + ["uninstall", PKG], capture_output=True, timeout=20)
     adb("install", str(APK_PATH), timeout=60)
 
-    print("=== 2. Cold launch & Settings SDK check ===", flush=True)
+    print("=== 2. Cold launch, Settings SDK & Interface Flow 1.1 theme check ===", flush=True)
     cold_ms = launch(cold=True)
     wait_for_text("Testnet", timeout=20)
     screenshot("01_home_initial")
 
     tap_label("Settings", exact=True, scroll=False)
-    wait_for_text("Fresnica SDK v5", timeout=15)
+    wait_for_text("Fresnica SDK v5", timeout=15, scroll=True)
     wait_for_text("device-persistent", timeout=15, scroll=True)
-    screenshot("02_settings_sdk")
+    wait_for_text("Interface Flow 1.1", timeout=15, scroll=True)
+    swipe_up_list()
+    tap_switch("Dark Appearance (Interface Flow 1.1)")
+    wait_for_text("#101312 Dark emerald", timeout=15)
+    screenshot("02_settings_dark_theme")
+    tap_switch("Dark Appearance (Interface Flow 1.1)")
 
     print("=== 3. Create 12-word protected wallet via fresnica-client ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
@@ -200,19 +220,37 @@ def main():
     wait_for_text("Backup recovery phrase", timeout=15)
     screenshot("03_wallet_created")
 
-    print("=== 4. Force-stop & cold relaunch -> verify WalletStorage persistence ===", flush=True)
+    print("=== 4. Account Details: Reveal backup & Change Passcode (reprotect) ===", flush=True)
+    tap_label("Account Details", exact=True, scroll=True)
+    wait_for_text("Reveal Recovery Material", timeout=15, scroll=True)
+    fill_input("Reveal passcode", "passe2e2026")
+    tap_label("Reveal backup", exact=True, scroll=True)
+    wait_for_text("12-word Recovery Phrase", timeout=15, scroll=True)
+    screenshot("03b_account_details_reveal")
+    tap_label("Hide backup", exact=True, scroll=True)
+
+    fill_input("Current passcode", "passe2e2026")
+    fill_input("New passcode", "passe2e2027")
+    tap_label("Update passcode", exact=True, scroll=True)
+    wait_for_text("Passcode updated in WalletStorage", timeout=15, scroll=True)
+
+    swipe_up_list()
+    swipe_up_list()
+    tap_label("Back", exact=True, scroll=False)
+
+    print("=== 5. Force-stop & cold relaunch -> verify WalletStorage persistence ===", flush=True)
     relaunch_ms = launch(cold=True)
     wait_for_text("E2EWallet", timeout=20)
     wait_for_text("Protected signer", timeout=20)
     screenshot("04_persisted_after_restart")
 
-    print("=== 5. Receive QR SEP-0007 URI & SVG render ===", flush=True)
+    print("=== 6. Receive QR SEP-0007 URI & SVG render ===", flush=True)
     tap_label("Receive QR", exact=True, scroll=True)
     wait_for_text("web+stellar:pay?", timeout=15)
     screenshot("05_receive_qr")
-    tap_label("Back to Home", exact=True, scroll=False)
+    tap_label("Back", exact=True, scroll=False)
 
-    print("=== 6. dApps grant & redb persistence across restart ===", flush=True)
+    print("=== 7. dApps grant & redb persistence across restart ===", flush=True)
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("Controlled dApp Browser", timeout=15)
     tap_label("Grant origin", exact=True, scroll=False)
@@ -223,7 +261,7 @@ def main():
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("https://app.stellar.org", timeout=15, scroll=True)
 
-    print("=== 7. Live Testnet Friendbot + fresnica-client Prepare/Sign/Submit ===", flush=True)
+    print("=== 8. Live Testnet Friendbot + Prepare/Sign (with reprotected passcode)/Submit + TransactionResult ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
     tap_label("Fund via Friendbot", exact=True, scroll=True)
     live_submitted = False
@@ -234,33 +272,34 @@ def main():
 
         tap_label("Send / Trade", exact=True, scroll=True)
         fill_input("Destination address", DEST_TESTNET)
-        fill_input("Amount (XLM)", "5")
+        fill_input("Amount", "5")
         tap_label("Prepare Payment", exact=True, scroll=True)
         wait_for_text("fresnica-client Payment Review", timeout=30, scroll=True)
         wait_for_text("fee 0.00001 XLM", timeout=10, scroll=True)
-        fill_input("Signing passcode", "passe2e2026")
+        fill_input("Signing passcode", "passe2e2027")
         tap_label("Sign & Submit (Testnet)", exact=True, scroll=True)
-        wait_for_text("Submitted to Testnet!", timeout=40, scroll=True)
+        wait_for_text("Copy hash", timeout=40, scroll=False)
+        swipe_up_list()
+        swipe_up_list()
+        wait_for_text("Transaction submitted", timeout=15, scroll=False)
         live_submitted = True
         print("LIVE_TESTNET_SUBMIT_OK", flush=True)
-        screenshot("08_testnet_submitted")
+        screenshot("08_testnet_transaction_result")
+        tap_label("Done", exact=True, scroll=False)
     except Exception as exc:
         print(f"LIVE_TESTNET_FALLBACK (offline or Horizon timeout): {exc}", flush=True)
         tap_label("Home", exact=True, scroll=False)
         tap_label("Send / Trade", exact=True, scroll=True)
-        tap_label("SEP-53 Sign", exact=False, scroll=False)
+        tap_label("SEP-53", exact=False, scroll=False)
         fill_input("Message to sign", "Offline E2E check")
-        fill_input("Signing passcode", "passe2e2026")
+        fill_input("Signing passcode", "passe2e2027")
         tap_label("Sign SEP-53 Message", exact=True, scroll=True)
         wait_for_text("SEP-53 signature:", timeout=15, scroll=True)
         screenshot("08_sep53_local")
 
     tap_label("Activity", exact=True, scroll=False)
     wait_for_text("Pending & recent submissions", timeout=15, scroll=True)
-    if live_submitted:
-        wait_for_text("submitted", timeout=15, scroll=True)
-    else:
-        wait_for_text("signed-local", timeout=15, scroll=True)
+    wait_for_text("submitted" if live_submitted else "signed-local", timeout=15, scroll=True)
     screenshot("09_activity_journal")
 
     logs = adb("logcat", "-d", timeout=20)

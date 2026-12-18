@@ -1,13 +1,17 @@
 import { Picker, Text, View, signal } from "nsh";
 import { Camera } from "nsh-extra";
-import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
 import {
+  appTheme,
+  assetCatalog,
+  balanceSnapshot,
   contacts,
   decodeQrFromPickedFile,
+  discoverAnchor,
+  fetchAssetCatalog,
+  fetchPairTrades,
   inspectContractAbi,
   loadOrderBook,
   network,
-  palette,
   parseSep7Uri,
   prepareOfferOp,
   preparePaymentOp,
@@ -21,15 +25,29 @@ import {
   submitTrustlineOp,
 } from "../state/wallet";
 import type {
+  AnchorDiscoveryInfo,
   ContractInterfaceInfo,
   OfferReview,
   OrderBookSnapshot,
+  PairTradesSnapshot,
   PaymentReview,
   Sep53SignatureResult,
+  SubmitResult,
   TrustlineReview,
 } from "../types";
+import {
+  FieldInput,
+  FresnicaButton,
+  FresnicaCard,
+  Header,
+  ListRow,
+  SectionTitle,
+  SegmentedControl,
+  SelectableChip,
+  TransactionResult,
+} from "../ui/components";
 
-type OpMode = "payment" | "trustline" | "sdex" | "contract" | "sep53";
+type OpMode = "payment" | "trustline" | "sdex" | "explore" | "sep53";
 
 export function SendScreen() {
   const opMode = signal<OpMode>("payment");
@@ -37,6 +55,7 @@ export function SendScreen() {
   // Payment fields
   const destination = signal("");
   const amount = signal("");
+  const paymentAsset = signal("XLM");
   const memo = signal("");
   const paymentPrep = signal<{ prepId: string; review: PaymentReview } | null>(null);
 
@@ -53,9 +72,12 @@ export function SendScreen() {
   const offerAmount = signal("");
   const offerPrice = signal("1.0");
   const orderBook = signal<OrderBookSnapshot | null>(null);
+  const pairTrades = signal<PairTradesSnapshot | null>(null);
   const offerPrep = signal<{ prepId: string; review: OfferReview } | null>(null);
 
-  // Soroban contract inspection
+  // Explore: Anchor Discovery + Soroban Contract ABI
+  const anchorAsset = signal("");
+  const anchorInfo = signal<AnchorDiscoveryInfo | null>(null);
   const contractId = signal("");
   const contractInfo = signal<ContractInterfaceInfo | null>(null);
 
@@ -67,6 +89,7 @@ export function SendScreen() {
   const passcode = signal("");
   const reviewError = signal<string | null>(null);
   const opOutput = signal<string | null>(null);
+  const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const busy = signal(false);
 
   const isMainnetLocked = () => network() === "mainnet";
@@ -110,6 +133,7 @@ export function SendScreen() {
   const handlePreparePayment = async () => {
     reviewError.set(null);
     opOutput.set(null);
+    txResult.set(null);
     paymentPrep.set(null);
     if (isMainnetLocked()) {
       reviewError.set("Mainnet submission is locked in preview builds");
@@ -117,7 +141,7 @@ export function SendScreen() {
     }
     busy.set(true);
     try {
-      const prep = await preparePaymentOp(destination(), amount(), memo());
+      const prep = await preparePaymentOp(destination(), amount(), paymentAsset(), memo());
       paymentPrep.set(prep);
     } catch (err) {
       reviewError.set(err instanceof Error ? err.message : String(err));
@@ -141,8 +165,9 @@ export function SendScreen() {
       const res = await submitPaymentOp(prep.prepId, passcode(), summary);
       passcode.set("");
       paymentPrep.set(null);
-      opOutput.set(`Submitted to Testnet! Ledger ${res.ledger ?? "?"} · Hash ${res.hash}`);
+      txResult.set({ title: "Transaction submitted", summary, res });
     } catch (err) {
+      passcode.set("");
       reviewError.set(err instanceof Error ? err.message : String(err));
     } finally {
       busy.set(false);
@@ -152,6 +177,7 @@ export function SendScreen() {
   const handlePrepareTrustline = async () => {
     reviewError.set(null);
     opOutput.set(null);
+    txResult.set(null);
     trustPrep.set(null);
     if (isMainnetLocked()) {
       reviewError.set("Mainnet submission is locked in preview builds");
@@ -175,15 +201,13 @@ export function SendScreen() {
     opOutput.set(null);
     busy.set(true);
     try {
-      const res = await submitTrustlineOp(
-        prep.prepId,
-        passcode(),
-        `${prep.review.operation} ${prep.review.asset}`,
-      );
+      const summary = `${prep.review.operation} ${prep.review.asset}`;
+      const res = await submitTrustlineOp(prep.prepId, passcode(), summary);
       passcode.set("");
       trustPrep.set(null);
-      opOutput.set(`Trustline submitted! Ledger ${res.ledger ?? "?"} · Hash ${res.hash}`);
+      txResult.set({ title: "Trustline submitted", summary, res });
     } catch (err) {
+      passcode.set("");
       reviewError.set(err instanceof Error ? err.message : String(err));
     } finally {
       busy.set(false);
@@ -202,9 +226,22 @@ export function SendScreen() {
     }
   };
 
+  const handleLoadPairTrades = async () => {
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      pairTrades.set(await fetchPairTrades(baseAsset(), counterAsset()));
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
   const handlePrepareOffer = async () => {
     reviewError.set(null);
     opOutput.set(null);
+    txResult.set(null);
     offerPrep.set(null);
     if (isMainnetLocked()) {
       reviewError.set("Mainnet submission is locked in preview builds");
@@ -237,7 +274,32 @@ export function SendScreen() {
       const res = await submitOfferOp(prep.prepId, passcode(), prep.review.summary);
       passcode.set("");
       offerPrep.set(null);
-      opOutput.set(`Offer submitted! Ledger ${res.ledger ?? "?"} · Hash ${res.hash}`);
+      txResult.set({ title: "Offer submitted", summary: prep.review.summary, res });
+    } catch (err) {
+      passcode.set("");
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const handleLoadCatalog = async () => {
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      await fetchAssetCatalog(true);
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const handleDiscoverAnchor = async () => {
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      anchorInfo.set(await discoverAnchor(anchorAsset()));
     } catch (err) {
       reviewError.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -274,70 +336,98 @@ export function SendScreen() {
 
   return (
     <View style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <SectionTitle
-          title="Send, Trade & Sign"
-          subtitle={
-            selectedWallet()
-              ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
-              : "No wallet selected"
-          }
-        />
-        <SecondaryButton label="Back to Home" onPress={() => sendMode.set(false)} />
-      </View>
+      <Header
+        eyebrow="Stellar Operations"
+        title="Send, Trade & Sign"
+        subtitle={
+          selectedWallet()
+            ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
+            : "No wallet selected"
+        }
+        leading={
+          <FresnicaButton
+            label="Back"
+            variant="ghost"
+            compact={true}
+            onPress={() => sendMode.set(false)}
+          />
+        }
+      />
 
       <If when={isMainnetLocked()}>
-        <Card gap={6}>
-          <Text style={{ color: palette().accentOrange, fontSize: 13, fontWeight: "700" }}>
+        <FresnicaCard gap={6}>
+          <Text style={{ color: appTheme().colors.warning, fontSize: 13, fontWeight: "700" }}>
             Mainnet submission is locked in preview builds
           </Text>
-          <Text style={{ color: palette().contentSecondary, fontSize: 12 }}>
+          <Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>
             Switch to Testnet in Settings to prepare and submit payments, trustlines, or SDEX offers.
           </Text>
-        </Card>
+        </FresnicaCard>
       </If>
 
-      <Card gap={10}>
-        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-          <SecondaryButton
-            label={opMode() === "payment" ? "Payment ✓" : "Payment"}
-            onPress={() => opMode.set("payment")}
+      <If when={txResult()}>
+        {(tr) => (
+          <TransactionResult
+            title={tr().title}
+            summary={tr().summary}
+            hash={tr().res.hash}
+            ledger={tr().res.ledger}
+            network={network()}
+            onDone={() => txResult.set(null)}
           />
-          <SecondaryButton
-            label={opMode() === "trustline" ? "Trustline ✓" : "Trustline"}
-            onPress={() => opMode.set("trustline")}
-          />
-          <SecondaryButton
-            label={opMode() === "sdex" ? "SDEX ✓" : "SDEX"}
-            onPress={() => opMode.set("sdex")}
-          />
-          <SecondaryButton
-            label={opMode() === "contract" ? "Contract ✓" : "Contract"}
-            onPress={() => opMode.set("contract")}
-          />
-          <SecondaryButton
-            label={opMode() === "sep53" ? "SEP-53 Sign ✓" : "SEP-53 Sign"}
-            onPress={() => opMode.set("sep53")}
-          />
-        </View>
+        )}
+      </If>
 
+      <SegmentedControl
+        options={[
+          { id: "payment", label: "Payment" },
+          { id: "trustline", label: "Trust" },
+          { id: "sdex", label: "SDEX" },
+          { id: "explore", label: "Explore" },
+          { id: "sep53", label: "SEP-53" },
+        ]}
+        selected={opMode()}
+        onSelect={(id) => opMode.set(id)}
+      />
+
+      <FresnicaCard gap={10}>
         <If when={opMode() === "payment"}>
           <View style={{ gap: 10 }}>
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <SecondaryButton label="Scan Camera QR" onPress={() => void handleCameraQr()} />
-              <SecondaryButton label="Pick QR Photo" onPress={() => void handlePickQrPhoto()} />
+              <FresnicaButton label="Scan Camera QR" variant="secondary" compact={true} onPress={() => void handleCameraQr()} />
+              <FresnicaButton label="Pick QR Photo" variant="secondary" compact={true} onPress={() => void handlePickQrPhoto()} />
             </View>
+
+            <If when={(balanceSnapshot()?.assets.length ?? 0) > 0}>
+              <View style={{ gap: 4 }}>
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                  Held Assets
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                  <Each of={balanceSnapshot()!.assets} key={(a) => a.identity}>
+                    {(a) => (
+                      <SelectableChip
+                        label={a().identity.split(":")[0] ?? a().identity}
+                        selected={paymentAsset() === a().identity}
+                        onPress={() => paymentAsset.set(a().identity)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </View>
+            </If>
 
             <If when={contacts().length > 0}>
               <View style={{ gap: 4 }}>
-                <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
                   Address Book
                 </Text>
                 <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
                   <Each of={contacts()} key={(c) => c.name}>
                     {(c) => (
-                      <SecondaryButton
+                      <SelectableChip
                         label={c().name}
+                        selected={destination() === c().address}
                         onPress={() => {
                           destination.set(c().address);
                           if (c().memo) memo.set(c().memo!);
@@ -349,6 +439,12 @@ export function SendScreen() {
               </View>
             </If>
 
+            <FieldInput
+              label="Asset (XLM or CODE:ISSUER)"
+              placeholder="XLM"
+              value={paymentAsset()}
+              onChange={(v) => paymentAsset.set(v)}
+            />
             <FieldInput
               label="Destination address"
               placeholder="G... or web+stellar:pay?..."
@@ -368,7 +464,7 @@ export function SendScreen() {
               }}
             />
             <FieldInput
-              label="Amount (XLM)"
+              label="Amount"
               placeholder="10"
               value={amount()}
               onChange={(v) => amount.set(v)}
@@ -379,7 +475,7 @@ export function SendScreen() {
               value={memo()}
               onChange={(v) => memo.set(v)}
             />
-            <PrimaryButton
+            <FresnicaButton
               label={busy() ? "Preparing..." : "Prepare Payment"}
               disabled={busy()}
               onPress={() => void handlePreparePayment()}
@@ -390,7 +486,7 @@ export function SendScreen() {
                 <View
                   style={{
                     borderTopWidth: 1,
-                    borderColor: palette().border,
+                    borderColor: appTheme().colors.separatorSubtle,
                     paddingTop: 10,
                     gap: 8,
                   }}
@@ -399,12 +495,12 @@ export function SendScreen() {
                     title="fresnica-client Payment Review"
                     subtitle={`${prep().review.operation} · fee ${prep().review.feeXlm} XLM · ${prep().review.network}`}
                   />
-                  <Text style={{ fontSize: 12, color: palette().contentPrimary }}>
+                  <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
                     {`${prep().review.amount} ${prep().review.asset} -> ${prep().review.destination}`}
                   </Text>
                   <If when={prep().review.memo}>
                     {(m) => (
-                      <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
+                      <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
                         {`Memo: ${m()}`}
                       </Text>
                     )}
@@ -416,7 +512,7 @@ export function SendScreen() {
                     masked={true}
                     onChange={(v) => passcode.set(v)}
                   />
-                  <PrimaryButton
+                  <FresnicaButton
                     label="Sign & Submit (Testnet)"
                     disabled={busy() || isMainnetLocked()}
                     onPress={() => void handleSubmitPayment()}
@@ -429,6 +525,26 @@ export function SendScreen() {
 
         <If when={opMode() === "trustline"}>
           <View style={{ gap: 10 }}>
+            <FresnicaButton
+              label="Load Verified Asset Catalog"
+              variant="secondary"
+              compact={true}
+              onPress={() => void handleLoadCatalog()}
+            />
+            <If when={assetCatalog().length > 0}>
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                <Each of={assetCatalog().slice(0, 8)} key={(a) => a.identity}>
+                  {(entry) => (
+                    <SelectableChip
+                      label={entry().identity.split(":")[0] ?? entry().identity}
+                      selected={trustAsset() === entry().identity}
+                      onPress={() => trustAsset.set(entry().identity)}
+                    />
+                  )}
+                </Each>
+              </View>
+            </If>
+
             <FieldInput
               label="Asset (CODE:ISSUER)"
               placeholder="USDC:G..."
@@ -436,16 +552,19 @@ export function SendScreen() {
               onChange={(v) => trustAsset.set(v)}
             />
             <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-              <SecondaryButton
-                label={trustAction() === "add" ? "Action: Add ✓" : "Action: Add"}
+              <SelectableChip
+                label="Add"
+                selected={trustAction() === "add"}
                 onPress={() => trustAction.set("add")}
               />
-              <SecondaryButton
-                label={trustAction() === "limit" ? "Action: Set Limit ✓" : "Action: Set Limit"}
+              <SelectableChip
+                label="Set Limit"
+                selected={trustAction() === "limit"}
                 onPress={() => trustAction.set("limit")}
               />
-              <SecondaryButton
-                label={trustAction() === "remove" ? "Action: Remove ✓" : "Action: Remove"}
+              <SelectableChip
+                label="Remove"
+                selected={trustAction() === "remove"}
                 onPress={() => trustAction.set("remove")}
               />
             </View>
@@ -455,7 +574,7 @@ export function SendScreen() {
               value={trustLimit()}
               onChange={(v) => trustLimit.set(v)}
             />
-            <PrimaryButton
+            <FresnicaButton
               label={busy() ? "Preparing..." : "Prepare Trustline"}
               disabled={busy()}
               onPress={() => void handlePrepareTrustline()}
@@ -466,7 +585,7 @@ export function SendScreen() {
                 <View
                   style={{
                     borderTopWidth: 1,
-                    borderColor: palette().border,
+                    borderColor: appTheme().colors.separatorSubtle,
                     paddingTop: 10,
                     gap: 8,
                   }}
@@ -482,7 +601,7 @@ export function SendScreen() {
                     masked={true}
                     onChange={(v) => passcode.set(v)}
                   />
-                  <PrimaryButton
+                  <FresnicaButton
                     label="Sign & Submit Trustline"
                     disabled={busy() || isMainnetLocked()}
                     onPress={() => void handleSubmitTrustline()}
@@ -495,16 +614,14 @@ export function SendScreen() {
 
         <If when={opMode() === "sdex"}>
           <View style={{ gap: 10 }}>
-            <View style={{ flexDirection: "row", gap: 6 }}>
-              <SecondaryButton
-                label={offerSide() === "buy" ? "Side: Buy ✓" : "Side: Buy"}
-                onPress={() => offerSide.set("buy")}
-              />
-              <SecondaryButton
-                label={offerSide() === "sell" ? "Side: Sell ✓" : "Side: Sell"}
-                onPress={() => offerSide.set("sell")}
-              />
-            </View>
+            <SegmentedControl
+              options={[
+                { id: "buy", label: "Buy" },
+                { id: "sell", label: "Sell" },
+              ]}
+              selected={offerSide()}
+              onSelect={(id) => offerSide.set(id)}
+            />
             <FieldInput
               label="Base asset"
               placeholder="XLM"
@@ -530,9 +647,11 @@ export function SendScreen() {
               onChange={(v) => offerPrice.set(v)}
             />
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <SecondaryButton label="Load Order Book" onPress={() => void handleLoadOrderBook()} />
-              <PrimaryButton
+              <FresnicaButton label="Load Order Book" variant="secondary" compact={true} onPress={() => void handleLoadOrderBook()} />
+              <FresnicaButton label="Pair Trades" variant="secondary" compact={true} onPress={() => void handleLoadPairTrades()} />
+              <FresnicaButton
                 label={busy() ? "Preparing..." : "Prepare Offer"}
+                compact={true}
                 disabled={busy()}
                 onPress={() => void handlePrepareOffer()}
               />
@@ -540,11 +659,17 @@ export function SendScreen() {
 
             <If when={orderBook()}>
               {(ob) => (
-                <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: palette().contentPrimary }}>
-                    {`Order Book ${ob().base}/${ob().counter}: ${ob().bids.length} bids · ${ob().asks.length} asks`}
-                  </Text>
-                </View>
+                <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+                  {`Order Book ${ob().base}/${ob().counter}: ${ob().bids.length} bids · ${ob().asks.length} asks`}
+                </Text>
+              )}
+            </If>
+
+            <If when={pairTrades()}>
+              {(pt) => (
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                  {`Recent pair trades (${pt().base}/${pt().counter}): ${pt().trades.length}`}
+                </Text>
               )}
             </If>
 
@@ -553,7 +678,7 @@ export function SendScreen() {
                 <View
                   style={{
                     borderTopWidth: 1,
-                    borderColor: palette().border,
+                    borderColor: appTheme().colors.separatorSubtle,
                     paddingTop: 10,
                     gap: 8,
                   }}
@@ -569,7 +694,7 @@ export function SendScreen() {
                     masked={true}
                     onChange={(v) => passcode.set(v)}
                   />
-                  <PrimaryButton
+                  <FresnicaButton
                     label="Sign & Submit Offer"
                     disabled={busy() || isMainnetLocked()}
                     onPress={() => void handleSubmitOffer()}
@@ -580,35 +705,75 @@ export function SendScreen() {
           </View>
         </If>
 
-        <If when={opMode() === "contract"}>
-          <View style={{ gap: 10 }}>
-            <FieldInput
-              label="Contract ID (C...)"
-              placeholder="C..."
-              value={contractId()}
-              onChange={(v) => contractId.set(v)}
-            />
-            <PrimaryButton
-              label={busy() ? "Inspecting..." : "Inspect Contract ABI"}
-              disabled={busy()}
-              onPress={() => void handleInspectContract()}
-            />
-            <If when={contractInfo()}>
-              {(info) => (
-                <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: palette().contentPrimary }}>
-                    {`Contract ${shortAddress(info().contractId)} (${info().functions.length} functions)`}
-                  </Text>
-                  <Each of={info().functions} key={(f) => f.name}>
-                    {(fnItem) => (
-                      <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                        {`${fnItem().name}(${fnItem().outputs.join(", ")})`}
-                      </Text>
-                    )}
-                  </Each>
-                </View>
-              )}
-            </If>
+        <If when={opMode() === "explore"}>
+          <View style={{ gap: 14 }}>
+            <View style={{ gap: 8 }}>
+              <SectionTitle
+                eyebrow="SEP-6 / SEP-10 / SEP-24"
+                title="Anchor Discovery"
+                subtitle="Resolve issuer home_domain & stellar.toml endpoints via fresnica-client"
+              />
+              <FieldInput
+                label="Issued Asset (CODE:ISSUER)"
+                placeholder="USDC:G..."
+                value={anchorAsset()}
+                onChange={(v) => anchorAsset.set(v)}
+              />
+              <FresnicaButton
+                label="Discover Anchor"
+                variant="secondary"
+                disabled={busy()}
+                onPress={() => void handleDiscoverAnchor()}
+              />
+              <If when={anchorInfo()}>
+                {(disc) => (
+                  <View style={{ gap: 4 }}>
+                    <ListRow
+                      title={disc().home_domain}
+                      subtitle={`SEP-24: ${disc().capabilities.sep24_url ?? "none"} · SEP-6: ${disc().capabilities.sep6_url ?? "none"}`}
+                    />
+                    <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
+                      {`WebAuth: ${disc().capabilities.web_auth_url ?? "none"}`}
+                    </Text>
+                  </View>
+                )}
+              </If>
+            </View>
+
+            <View style={{ gap: 8, paddingTop: 10, borderTopWidth: 1, borderColor: appTheme().colors.separatorSubtle }}>
+              <SectionTitle
+                eyebrow="Soroban RPC"
+                title="Contract ABI Inspector"
+                subtitle="Inspect contract functions via stellar-rpc-client + soroban-spec-tools"
+              />
+              <FieldInput
+                label="Contract ID (C...)"
+                placeholder="C..."
+                value={contractId()}
+                onChange={(v) => contractId.set(v)}
+              />
+              <FresnicaButton
+                label={busy() ? "Inspecting..." : "Inspect Contract ABI"}
+                disabled={busy()}
+                onPress={() => void handleInspectContract()}
+              />
+              <If when={contractInfo()}>
+                {(info) => (
+                  <View style={{ gap: 4 }}>
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+                      {`Contract ${shortAddress(info().contractId)} (${info().functions.length} functions)`}
+                    </Text>
+                    <Each of={info().functions} key={(f) => f.name}>
+                      {(fnItem) => (
+                        <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                          {`${fnItem().name}(${fnItem().outputs.join(", ")})`}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                )}
+              </If>
+            </View>
           </View>
         </If>
 
@@ -627,14 +792,14 @@ export function SendScreen() {
               masked={true}
               onChange={(v) => passcode.set(v)}
             />
-            <PrimaryButton label="Sign SEP-53 Message" onPress={handleSignSep53} />
+            <FresnicaButton label="Sign SEP-53 Message" onPress={handleSignSep53} />
             <If when={sep53Result()}>
               {(sig) => (
                 <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: palette().positive }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.positive }}>
                     {`Signed by ${shortAddress(sig().signerPublicKey)}`}
                   </Text>
-                  <Text style={{ fontSize: 11, color: palette().contentSecondary }}>
+                  <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
                     {sig().signature}
                   </Text>
                 </View>
@@ -642,21 +807,21 @@ export function SendScreen() {
             </If>
           </View>
         </If>
-      </Card>
+      </FresnicaCard>
 
       <If when={reviewError()}>
         {(err) => (
-          <Card>
-            <Text style={{ color: palette().negative, fontSize: 12 }}>{err()}</Text>
-          </Card>
+          <FresnicaCard>
+            <Text style={{ color: appTheme().colors.negative, fontSize: 12 }}>{err()}</Text>
+          </FresnicaCard>
         )}
       </If>
 
       <If when={opOutput()}>
         {(msg) => (
-          <Card>
-            <Text style={{ color: palette().positive, fontSize: 12 }}>{msg()}</Text>
-          </Card>
+          <FresnicaCard>
+            <Text style={{ color: appTheme().colors.positive, fontSize: 12 }}>{msg()}</Text>
+          </FresnicaCard>
         )}
       </If>
     </View>

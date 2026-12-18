@@ -1,16 +1,30 @@
 import { Text, View, WebView, signal } from "nsh";
-import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
 import {
+  appTheme,
   dappGrants,
   grantDapp,
   inspectExternalXdr,
-  palette,
   revokeDapp,
   selectedWallet,
   shortAddress,
   signExternalXdr,
   signSep53Message,
 } from "../state/wallet";
+import {
+  FieldInput,
+  FresnicaButton,
+  FresnicaCard,
+  ListRow,
+  SectionTitle,
+  SelectableChip,
+  StateView,
+} from "../ui/components";
+
+const CURATED_DAPPS = [
+  "https://app.stellar.org",
+  "https://stellar.expert",
+  "https://soroswap.finance",
+];
 
 const BRIDGE_JS = `
 (function() {
@@ -116,14 +130,16 @@ export function DappScreen() {
       dappPasscode.set("");
       pendingReq.set(null);
     } catch (err) {
+      dappPasscode.set("");
       bridgeMessage.set(err instanceof Error ? err.message : String(err));
     }
   };
 
   return (
     <View style={{ gap: 14 }}>
-      <Card gap={10}>
+      <FresnicaCard gap={10}>
         <SectionTitle
+          eyebrow="Origin Isolation"
           title="Controlled dApp Browser"
           subtitle={
             selectedWallet()
@@ -131,6 +147,19 @@ export function DappScreen() {
               : "Select or create a wallet first"
           }
         />
+
+        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+          <Each of={CURATED_DAPPS} key={(u) => u}>
+            {(url) => (
+              <SelectableChip
+                label={url().replace("https://", "")}
+                selected={originInput() === url()}
+                onPress={() => originInput.set(url())}
+              />
+            )}
+          </Each>
+        </View>
+
         <FieldInput
           label="dApp HTTPS origin"
           placeholder="https://example.com"
@@ -138,23 +167,28 @@ export function DappScreen() {
           onChange={(v) => originInput.set(v)}
         />
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          <PrimaryButton label="Grant origin" onPress={handleGrant} />
+          <FresnicaButton label="Grant origin" compact={true} onPress={handleGrant} />
           <If when={openedOrigin()}>
-            <SecondaryButton label="Close browser" onPress={() => openedOrigin.set(null)} />
+            <FresnicaButton
+              label="Close browser"
+              variant="secondary"
+              compact={true}
+              onPress={() => openedOrigin.set(null)}
+            />
           </If>
         </View>
-      </Card>
+      </FresnicaCard>
 
       <If when={pendingReq()}>
         {(req) => (
-          <Card gap={8}>
+          <FresnicaCard gap={8}>
             <SectionTitle
               title={`Approve ${req().method}?`}
               subtitle={`Origin: ${req().origin}`}
             />
             <If when={req().method === "signMessage" || req().method === "signTransaction"}>
               <View style={{ gap: 8 }}>
-                <Text style={{ fontSize: 12, color: palette().contentBody }}>
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
                   {req().method === "signTransaction"
                     ? `Decoded Rust XDR: ${req().decodedSummary ?? ""}`
                     : `Message: ${req().message}`}
@@ -169,32 +203,34 @@ export function DappScreen() {
               </View>
             </If>
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <PrimaryButton label="Approve request" onPress={handleApprovePending} />
-              <SecondaryButton
+              <FresnicaButton label="Approve request" compact={true} onPress={handleApprovePending} />
+              <FresnicaButton
                 label="Reject"
+                variant="secondary"
+                compact={true}
                 onPress={() => {
                   bridgeMessage.set(`Rejected ${req().method} from ${req().origin}`);
                   pendingReq.set(null);
                 }}
               />
             </View>
-          </Card>
+          </FresnicaCard>
         )}
       </If>
 
       <If when={bridgeMessage()}>
         {(msg) => (
-          <Card>
-            <Text style={{ color: palette().accentBlue, fontSize: 12 }}>{msg()}</Text>
-          </Card>
+          <FresnicaCard>
+            <Text style={{ color: appTheme().colors.incoming, fontSize: 12 }}>{msg()}</Text>
+          </FresnicaCard>
         )}
       </If>
 
       <If when={openedOrigin()}>
         {(origin) => (
           <If when={isGranted(origin())}>
-            <Card gap={8}>
-              <Text style={{ fontSize: 12, fontWeight: "600", color: palette().contentSecondary }}>
+            <FresnicaCard gap={8}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
                 {`Isolated NSH WebView · ${origin()}`}
               </Text>
               <WebView
@@ -206,61 +242,51 @@ export function DappScreen() {
                 onError={(e) => bridgeMessage.set(`WebView error (${e.code ?? "err"}): ${e.message}`)}
                 style={{ height: 320, borderRadius: 8 }}
               />
-            </Card>
+            </FresnicaCard>
           </If>
         )}
       </If>
 
-      <Card gap={8}>
+      <FresnicaCard gap={8}>
         <SectionTitle title="Connected dApps (redb)" />
         <If
           when={dappGrants().length > 0}
           else={
-            <Text style={{ fontSize: 13, color: palette().contentMuted }}>
-              No granted dApp origins for this wallet.
-            </Text>
+            <StateView
+              title="No connected dApps"
+              message="No granted dApp origins for this wallet."
+            />
           }
         >
           <Each of={dappGrants()} key={(g) => `${g.walletName}:${g.origin}`}>
             {(grant) => (
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  borderTopWidth: 1,
-                  borderColor: palette().border,
-                  paddingTop: 8,
-                  gap: 8,
-                }}
-              >
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
-                    {grant().origin}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: palette().contentSecondary }}>
-                    {grant().scopes.join(", ")}
-                  </Text>
-                </View>
-                <View style={{ flexDirection: "row", gap: 6 }}>
-                  <SecondaryButton
-                    label="Open"
-                    onPress={() => openedOrigin.set(grant().origin)}
-                  />
-                  <SecondaryButton
-                    label="Revoke"
-                    danger={true}
-                    onPress={() => {
-                      if (openedOrigin() === grant().origin) openedOrigin.set(null);
-                      revokeDapp(grant().origin);
-                    }}
-                  />
-                </View>
-              </View>
+              <ListRow
+                title={grant().origin}
+                subtitle={grant().scopes.join(", ")}
+                actionButton={
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <FresnicaButton
+                      label="Open"
+                      variant="secondary"
+                      compact={true}
+                      onPress={() => openedOrigin.set(grant().origin)}
+                    />
+                    <FresnicaButton
+                      label="Revoke"
+                      variant="danger"
+                      compact={true}
+                      onPress={() => {
+                        if (openedOrigin() === grant().origin) openedOrigin.set(null);
+                        revokeDapp(grant().origin);
+                      }}
+                    />
+                  </View>
+                }
+              />
             )}
           </Each>
         </If>
-      </Card>
+      </FresnicaCard>
     </View>
   );
 }

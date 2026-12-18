@@ -2,12 +2,23 @@ import { expect, open, test } from "nsh/test";
 
 const WATCH_ADDRESS = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
 const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
+const TEST_MNEMONIC =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings displays live Rust Fresnica SDK v5 and Core Client version", async () => {
+test("1. Settings displays SDK v5 and switches Dark theme & Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   const joined = app.texts().join("\n");
   expect(joined).toContain("Fresnica SDK v5 · Core Client v");
+  expect(joined).toContain("Interface Flow 1.1");
+
+  await app.press("Dark Appearance (Interface Flow 1.1)");
+  expect(app.texts().join("\n")).toContain("#101312 Dark emerald");
+
+  await app.press("简体中文");
+  expect(app.texts().join("\n")).toContain("网络与外观");
+  await app.press("English");
+  expect(app.texts().join("\n")).toContain("Network & Appearance");
 });
 
 test("2. validates Stellar addresses and saves watch-only wallets in fresnica-client", async () => {
@@ -44,7 +55,7 @@ test("3. creates 12-word wallet, rejects wrong passcode, and signs SEP-53 via fr
   expect(homeTexts).toContain("Backup recovery phrase");
 
   await app.press("Send / Trade");
-  await app.press("SEP-53 Sign");
+  await app.press("SEP-53");
   await app.type("Message to sign", "Fresnica auth challenge");
   await app.type("Signing passcode", "wrong-pass");
   await app.press("Sign SEP-53 Message");
@@ -55,7 +66,59 @@ test("3. creates 12-word wallet, rejects wrong passcode, and signs SEP-53 via fr
   expect(app.texts().join("\n")).toContain("SEP-53 signature:");
 });
 
-test("4. manages strict https dApp grants in redb and cascades removal on wallet delete", async () => {
+test("4. Account Details reveals backup, reprotects passcode, and detaches signer to watch-only", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "Lifecycle Wallet");
+  await app.type("Passcode", "oldpass-1");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Account Details");
+  await app.type("Reveal passcode", "oldpass-1");
+  await app.press("Reveal backup");
+  expect(app.texts().join("\n")).toContain("12-word Recovery Phrase");
+  await app.press("Hide backup");
+  expect(app.texts().join("\n")).not.toContain("12-word Recovery Phrase");
+
+  await app.type("Current passcode", "oldpass-1");
+  await app.type("New passcode", "newpass-2");
+  await app.press("Update passcode");
+  expect(app.texts().join("\n")).toContain("Passcode updated in WalletStorage");
+
+  await app.press("Back");
+  await app.press("Send / Trade");
+  await app.press("SEP-53");
+  await app.type("Message to sign", "Post-reprotect");
+  await app.type("Signing passcode", "oldpass-1");
+  await app.press("Sign SEP-53 Message");
+  expect(app.texts().join("\n")).toContain("invalid Fresnica passphrase");
+
+  await app.type("Signing passcode", "newpass-2");
+  await app.press("Sign SEP-53 Message");
+  expect(app.texts().join("\n")).toContain("SEP-53 signature:");
+
+  await app.press("Back");
+  await app.press("Account Details");
+  await app.type("Detach passcode", "newpass-2");
+  await app.press("Detach signer (Watch-only)");
+  expect(app.texts().join("\n")).toContain("Signer detached (watch-only)");
+  expect(app.texts().join("\n")).toContain("Watch-only");
+});
+
+test("5. imports 12-word BIP-39 recovery phrase via fresnica-client", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Import phrase");
+  await app.type("Wallet name", "Restored Phrase");
+  await app.type("Recovery phrase (12 or 24 words)", TEST_MNEMONIC);
+  await app.type("Passcode", "pass-phrase-1");
+  await app.press("Import recovery phrase");
+
+  const rendered = app.texts().join("\n");
+  expect(rendered).toContain("Restored Phrase");
+  expect(rendered).toContain("Protected signer");
+});
+
+test("6. manages strict https dApp grants in redb and cascades removal on Account Details delete", async () => {
   const app = await open("./App.tsx");
   await app.type("Wallet name", "dApp Wallet");
   await app.type("Public Stellar address", WATCH_ADDRESS);
@@ -72,13 +135,14 @@ test("4. manages strict https dApp grants in redb and cascades removal on wallet
   expect(app.texts()).toContain("https://app.stellar.org");
 
   await app.press("Home");
+  await app.press("Account Details");
   await app.press("Remove wallet");
   await app.press("dApps");
   expect(app.texts()).not.toContain("https://app.stellar.org");
   expect(app.texts()).toContain("No granted dApp origins for this wallet.");
 });
 
-test("5. persists and deletes Address Book contacts in fresnica-client ContactStore", async () => {
+test("7. persists and deletes Address Book contacts in fresnica-client ContactStore", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.type("Contact name", "Alice");
@@ -94,7 +158,7 @@ test("5. persists and deletes Address Book contacts in fresnica-client ContactSt
   expect(app.texts()).toContain("Address book is empty.");
 });
 
-test("6. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async () => {
+test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async () => {
   const app = await open("./App.tsx");
   await app.type("Wallet name", "QR Account");
   await app.type("Public Stellar address", WATCH_ADDRESS);
@@ -110,7 +174,7 @@ test("6. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async 
   expect(texts).toContain("memo=coffee");
 });
 
-test("7. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", async () => {
+test("9. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", async () => {
   const app = await open("./App.tsx");
   await app.type("Wallet name", "Sender Watch");
   await app.type("Public Stellar address", WATCH_ADDRESS);
@@ -130,4 +194,21 @@ test("7. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", a
 
   const rendered = app.texts().join("\n");
   expect(rendered).toContain("Mainnet submission is locked in preview builds");
+});
+
+test("10. Activity filter chips and Account Picker BottomSheet operate cleanly", async () => {
+  const app = await open("./App.tsx");
+  await app.type("Wallet name", "Sheet Wallet");
+  await app.type("Public Stellar address", WATCH_ADDRESS);
+  await app.press("Add watch account");
+
+  await app.press("Switch Wallet");
+  expect(app.texts().join("\n")).toContain("Select Wallet");
+  await app.press("Close");
+
+  await app.press("Activity");
+  await app.press("Payments");
+  await app.press("Offers");
+  await app.press("All");
+  expect(app.texts().join("\n")).toContain("No matching operations");
 });

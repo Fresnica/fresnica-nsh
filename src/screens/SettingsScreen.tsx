@@ -1,21 +1,31 @@
 import { Text, View, signal } from "nsh";
-import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
+import { locale, t } from "../i18n";
 import {
   addContact,
+  appTheme,
   contacts,
   dappGrants,
   discreetMode,
   network,
-  palette,
   removeContact,
   sdkVersion,
+  setDiscreet,
+  setLocale,
   setNetwork,
+  setThemeMode,
   shortAddress,
   storagePersistent,
   themeMode,
-  toggleDiscreet,
-  toggleTheme,
 } from "../state/wallet";
+import {
+  FieldInput,
+  FresnicaButton,
+  FresnicaCard,
+  ListRow,
+  SectionTitle,
+  SegmentedControl,
+  SwitchRow,
+} from "../ui/components";
 
 export function SettingsScreen() {
   const contactName = signal("");
@@ -32,33 +42,44 @@ export function SettingsScreen() {
 
   return (
     <View style={{ gap: 14 }}>
-      <Card gap={10}>
+      <FresnicaCard gap={10}>
         <SectionTitle
-          title="Network & Appearance"
+          eyebrow="Preferences"
+          title={t("settings.networkAppearance")}
           subtitle="Preferences persisted via NSH Storage; wallets & contacts stored in fresnica-client"
         />
-        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          <SecondaryButton
-            label={network() === "testnet" ? "Testnet ✓" : "Testnet"}
-            onPress={() => void setNetwork("testnet")}
-          />
-          <SecondaryButton
-            label={network() === "mainnet" ? "Mainnet (read-only) ✓" : "Mainnet (read-only)"}
-            onPress={() => void setNetwork("mainnet")}
-          />
-          <SecondaryButton
-            label={themeMode() === "dark" ? "Theme: Dark" : "Theme: Light"}
-            onPress={() => void toggleTheme()}
-          />
-          <SecondaryButton
-            label={discreetMode() ? "Discreet: ON" : "Discreet: OFF"}
-            onPress={() => void toggleDiscreet()}
-          />
-        </View>
-      </Card>
+        <SegmentedControl
+          options={[
+            { id: "testnet", label: "Testnet" },
+            { id: "mainnet", label: "Mainnet (read-only)" },
+          ]}
+          selected={network()}
+          onSelect={(next) => void setNetwork(next)}
+        />
+        <SwitchRow
+          label={t("settings.darkTheme")}
+          subtitle={themeMode() === "dark" ? "#101312 Dark emerald" : "#F9F9FB Light emerald"}
+          checked={themeMode() === "dark"}
+          onChange={(checked) => void setThemeMode(checked ? "dark" : "light")}
+        />
+        <SwitchRow
+          label={t("settings.discreet")}
+          subtitle="Mask balances across wallet surfaces"
+          checked={discreetMode()}
+          onChange={(checked) => void setDiscreet(checked)}
+        />
+        <SegmentedControl
+          options={[
+            { id: "en", label: "English" },
+            { id: "zh", label: "简体中文" },
+          ]}
+          selected={locale()}
+          onSelect={(next) => void setLocale(next)}
+        />
+      </FresnicaCard>
 
-      <Card gap={10}>
-        <SectionTitle title="Address Book (fresnica-client)" />
+      <FresnicaCard gap={10}>
+        <SectionTitle title={t("settings.addressBook")} />
         <FieldInput
           label="Contact name"
           placeholder="Alice"
@@ -77,56 +98,44 @@ export function SettingsScreen() {
           value={contactMemo()}
           onChange={(v) => contactMemo.set(v)}
         />
-        <PrimaryButton label="Save contact" onPress={handleAddContact} />
+        <FresnicaButton label="Save contact" onPress={handleAddContact} />
 
         <If
           when={contacts().length > 0}
           else={
-            <Text style={{ fontSize: 13, color: palette().contentMuted }}>
+            <Text style={{ fontSize: 13, color: appTheme().colors.textTertiary }}>
               Address book is empty.
             </Text>
           }
         >
           <Each of={contacts()} key={(c) => c.name}>
             {(c) => (
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  borderTopWidth: 1,
-                  borderColor: palette().border,
-                  paddingTop: 8,
-                }}
-              >
-                <View style={{ gap: 2 }}>
-                  <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
-                    {c().name}
-                  </Text>
-                  <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                    {`${shortAddress(c().address)}${c().memo ? ` · memo: ${c().memo}` : ""}`}
-                  </Text>
-                </View>
-                <SecondaryButton
-                  label={`Delete ${c().name}`}
-                  danger={true}
-                  onPress={() => removeContact(c().name)}
-                />
-              </View>
+              <ListRow
+                title={c().name}
+                subtitle={`${shortAddress(c().address)}${c().memo ? ` · memo: ${c().memo}` : ""}`}
+                actionButton={
+                  <FresnicaButton
+                    label={`Delete ${c().name}`}
+                    variant="danger"
+                    compact={true}
+                    onPress={() => removeContact(c().name)}
+                  />
+                }
+              />
             )}
           </Each>
         </If>
-      </Card>
+      </FresnicaCard>
 
-      <Card gap={6}>
-        <SectionTitle title="Native Rust Core & Runtime" />
-        <Text style={{ fontSize: 13, color: palette().contentPrimary }}>
+      <FresnicaCard gap={6}>
+        <SectionTitle title={t("settings.coreRuntime")} />
+        <Text style={{ fontSize: 13, color: appTheme().colors.textPrimary }}>
           {`Fresnica SDK v${sdkVersion().sdkApiVersion} · Core Client v${sdkVersion().coreClientApiVersion}`}
         </Text>
-        <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-          {`Active dApp grants: ${dappGrants().length} · Storage: ${storagePersistent() ? "device-persistent" : "headless-isolated"}`}
+        <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+          {`UI Theme: Interface Flow 1.1 · Grants: ${dappGrants().length} · Storage: ${storagePersistent() ? "device-persistent" : "headless-isolated"}`}
         </Text>
-      </Card>
+      </FresnicaCard>
     </View>
   );
 }

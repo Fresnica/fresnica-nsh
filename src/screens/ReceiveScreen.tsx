@@ -1,15 +1,20 @@
 import { Clipboard, Image, Text, View, computed, signal } from "nsh";
 import { FresnicaQr } from "fresnica/native";
-import { Card, FieldInput, SecondaryButton, SectionTitle } from "../components/Ui";
 import {
+  appTheme,
   buildSep7PayUri,
   network,
-  palette,
   receiveMode,
   selectedWallet,
   shortAddress,
   statusBanner,
 } from "../state/wallet";
+import {
+  FieldInput,
+  FresnicaButton,
+  FresnicaCard,
+  Header,
+} from "../ui/components";
 
 export function ReceiveScreen() {
   const amount = signal("");
@@ -42,33 +47,39 @@ export function ReceiveScreen() {
 
   return (
     <View style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <SectionTitle
-          title="Receive & Payment QR"
-          subtitle={
-            selectedWallet()
-              ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
-              : "No wallet selected"
-          }
-        />
-        <SecondaryButton label="Back to Home" onPress={() => receiveMode.set(false)} />
-      </View>
+      <Header
+        eyebrow="SEP-0007"
+        title="Receive & Payment QR"
+        subtitle={
+          selectedWallet()
+            ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
+            : "No wallet selected"
+        }
+        leading={
+          <FresnicaButton
+            label="Back"
+            variant="ghost"
+            compact={true}
+            onPress={() => receiveMode.set(false)}
+          />
+        }
+      />
 
       <If when={selectedWallet()}>
         {(w) => (
-          <Card gap={12}>
+          <FresnicaCard gap={12}>
             <If when={qrSvgUri()}>
               {(uri) => (
                 <View style={{ alignItems: "center", paddingVertical: 8 }}>
                   <Image
                     src={uri()}
-                    style={{ width: 220, height: 220, borderRadius: 8 }}
+                    style={{ width: 220, height: 220, borderRadius: appTheme().radii.md }}
                   />
                 </View>
               )}
             </If>
 
-            <Text style={{ fontSize: 12, color: palette().contentPrimary }}>
+            <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
               {payUri()}
             </Text>
 
@@ -86,22 +97,26 @@ export function ReceiveScreen() {
             />
 
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <SecondaryButton
+              <FresnicaButton
                 label="Copy address"
+                variant="secondary"
+                compact={true}
                 onPress={() => {
                   void Clipboard.writeText(w().address);
                   statusBanner.set(`Copied ${shortAddress(w().address)}`);
                 }}
               />
-              <SecondaryButton
+              <FresnicaButton
                 label="Copy payment link"
+                variant="primary"
+                compact={true}
                 onPress={() => {
                   void Clipboard.writeText(payUri());
                   statusBanner.set("Copied SEP-0007 payment link");
                 }}
               />
             </View>
-          </Card>
+          </FresnicaCard>
         )}
       </If>
     </View>
