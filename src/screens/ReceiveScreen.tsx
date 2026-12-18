@@ -1,12 +1,12 @@
 import { Clipboard, Image, Text, View, computed, signal } from "nsh";
-import { FresnicaQr, FresnicaTx } from "fresnica/native";
+import { FresnicaQr } from "fresnica/native";
 import { Card, FieldInput, SecondaryButton, SectionTitle } from "../components/Ui";
-import { networkPassphrase } from "../horizon";
 import {
+  buildSep7PayUri,
   network,
   palette,
   receiveMode,
-  selectedAccount,
+  selectedWallet,
   shortAddress,
   statusBanner,
 } from "../state/wallet";
@@ -16,19 +16,17 @@ export function ReceiveScreen() {
   const memo = signal("");
 
   const payUri = computed(() => {
-    const acct = selectedAccount();
-    if (!acct) return "";
+    const w = selectedWallet();
+    if (!w) return "";
     try {
-      return FresnicaTx.buildSep7PayUri(
-        JSON.stringify({
-          destination: acct.address,
-          amount: amount().trim() || undefined,
-          memo: memo().trim() || undefined,
-          networkPassphrase: networkPassphrase(network()),
-        }),
-      );
+      return buildSep7PayUri({
+        destination: w.address,
+        amount: amount().trim() || undefined,
+        memo: memo().trim() || undefined,
+        network: network(),
+      });
     } catch {
-      return acct.address;
+      return w.address;
     }
   });
 
@@ -48,16 +46,16 @@ export function ReceiveScreen() {
         <SectionTitle
           title="Receive & Payment QR"
           subtitle={
-            selectedAccount()
-              ? `${selectedAccount()!.label} · ${shortAddress(selectedAccount()!.address)}`
-              : "No account selected"
+            selectedWallet()
+              ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
+              : "No wallet selected"
           }
         />
         <SecondaryButton label="Back to Home" onPress={() => receiveMode.set(false)} />
       </View>
 
-      <If when={selectedAccount()}>
-        {(acct) => (
+      <If when={selectedWallet()}>
+        {(w) => (
           <Card gap={12}>
             <If when={qrSvgUri()}>
               {(uri) => (
@@ -91,8 +89,8 @@ export function ReceiveScreen() {
               <SecondaryButton
                 label="Copy address"
                 onPress={() => {
-                  void Clipboard.writeText(acct().address);
-                  statusBanner.set(`Copied ${shortAddress(acct().address)}`);
+                  void Clipboard.writeText(w().address);
+                  statusBanner.set(`Copied ${shortAddress(w().address)}`);
                 }}
               />
               <SecondaryButton

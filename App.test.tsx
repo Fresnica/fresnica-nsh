@@ -3,19 +3,16 @@ import { expect, open, test } from "nsh/test";
 const WATCH_ADDRESS = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
 const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 
-test("1. boots cleanly and displays real Rust SDK version in Settings", async () => {
+test("1. Settings displays live Rust Fresnica SDK v5 and Core Client version", async () => {
   const app = await open("./App.tsx");
-  expect(app.texts()).toContain("Fresnica");
-  expect(app.texts()).toContain("Testnet");
   await app.press("Settings");
-  const texts = app.texts().join("\n");
-  expect(texts).toContain("Fresnica SDK v");
-  expect(texts).toContain("Core Client v");
+  const joined = app.texts().join("\n");
+  expect(joined).toContain("Fresnica SDK v5 · Core Client v");
 });
 
-test("2. validates Stellar addresses via Rust parseAccount and adds watch-only account", async () => {
+test("2. validates Stellar addresses and saves watch-only wallets in fresnica-client", async () => {
   const app = await open("./App.tsx");
-  await app.type("Account label", "Treasury Watch");
+  await app.type("Wallet name", "Treasury Watch");
   await app.type("Public Stellar address", "INVALID_ADDRESS");
   await app.press("Add watch account");
   expect(
@@ -26,7 +23,7 @@ test("2. validates Stellar addresses via Rust parseAccount and adds watch-only a
   ).toBe(true);
 
   const app2 = await open("./App.tsx");
-  await app2.type("Account label", "Treasury Watch");
+  await app2.type("Wallet name", "Treasury Watch");
   await app2.type("Public Stellar address", WATCH_ADDRESS);
   await app2.press("Add watch account");
   const rendered = app2.texts().join("\n");
@@ -34,10 +31,10 @@ test("2. validates Stellar addresses via Rust parseAccount and adds watch-only a
   expect(rendered).toContain("Watch-only");
 });
 
-test("3. creates protected wallet in Rust and rejects wrong passcode on XDR signing", async () => {
+test("3. creates 12-word wallet, rejects wrong passcode, and signs SEP-53 via fresnica-client", async () => {
   const app = await open("./App.tsx");
   await app.press("Create new");
-  await app.type("Account label", "Primary Signer");
+  await app.type("Wallet name", "Primary Signer");
   await app.type("Passcode", "pass-12345");
   await app.press("Generate 12-word wallet");
 
@@ -46,20 +43,21 @@ test("3. creates protected wallet in Rust and rejects wrong passcode on XDR sign
   expect(homeTexts).toContain("Protected signer");
   expect(homeTexts).toContain("Backup recovery phrase");
 
-  await app.press("Send / Sign");
-  await app.type("Destination address", WATCH_ADDRESS);
-  await app.type("Amount (XLM)", "25");
-  await app.press("Build unsigned XDR");
-  expect(app.texts()).toContain("Rust XDR Review");
-
+  await app.press("Send / Trade");
+  await app.press("SEP-53 Sign");
+  await app.type("Message to sign", "Fresnica auth challenge");
   await app.type("Signing passcode", "wrong-pass");
-  await app.press("Sign locally only");
-  expect(app.texts()).toContain("Incorrect passcode");
+  await app.press("Sign SEP-53 Message");
+  expect(app.texts().join("\n")).toContain("invalid Fresnica passphrase");
+
+  await app.type("Signing passcode", "pass-12345");
+  await app.press("Sign SEP-53 Message");
+  expect(app.texts().join("\n")).toContain("SEP-53 signature:");
 });
 
-test("4. manages strict https dApp grants in redb and cascades removal on account delete", async () => {
+test("4. manages strict https dApp grants in redb and cascades removal on wallet delete", async () => {
   const app = await open("./App.tsx");
-  await app.type("Account label", "dApp Account");
+  await app.type("Wallet name", "dApp Wallet");
   await app.type("Public Stellar address", WATCH_ADDRESS);
   await app.press("Add watch account");
 
@@ -74,13 +72,13 @@ test("4. manages strict https dApp grants in redb and cascades removal on accoun
   expect(app.texts()).toContain("https://app.stellar.org");
 
   await app.press("Home");
-  await app.press("Remove account");
+  await app.press("Remove wallet");
   await app.press("dApps");
   expect(app.texts()).not.toContain("https://app.stellar.org");
-  expect(app.texts()).toContain("No granted dApp origins for this account.");
+  expect(app.texts()).toContain("No granted dApp origins for this wallet.");
 });
 
-test("5. persists and deletes Address Book contacts in redb", async () => {
+test("5. persists and deletes Address Book contacts in fresnica-client ContactStore", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.type("Contact name", "Alice");
@@ -98,7 +96,7 @@ test("5. persists and deletes Address Book contacts in redb", async () => {
 
 test("6. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async () => {
   const app = await open("./App.tsx");
-  await app.type("Account label", "QR Account");
+  await app.type("Wallet name", "QR Account");
   await app.type("Public Stellar address", WATCH_ADDRESS);
   await app.press("Add watch account");
 
@@ -112,30 +110,24 @@ test("6. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async 
   expect(texts).toContain("memo=coffee");
 });
 
-test("7. builds, inspects, signs Stellar Payment XDR in Rust and logs in redb", async () => {
+test("7. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", async () => {
   const app = await open("./App.tsx");
-  await app.press("Create new");
-  await app.type("Account label", "Tx Builder Wallet");
-  await app.type("Passcode", "pass-9999");
-  await app.press("Generate 12-word wallet");
+  await app.type("Wallet name", "Sender Watch");
+  await app.type("Public Stellar address", WATCH_ADDRESS);
+  await app.press("Add watch account");
 
-  await app.press("Send / Sign");
-  await app.type("Destination address", WATCH_ADDRESS);
-  await app.type("Amount (XLM)", "12.5");
-  await app.type("Memo (optional)", "dinner");
-  await app.press("Build unsigned XDR");
+  await app.press("Settings");
+  await app.press("Mainnet (read-only)");
+  await app.press("Home");
+  await app.type("Wallet name", "Mainnet Watch");
+  await app.type("Public Stellar address", WATCH_ADDRESS);
+  await app.press("Add watch account");
 
-  const reviewTexts = app.texts().join("\n");
-  expect(reviewTexts).toContain("Rust XDR Review");
-  expect(reviewTexts).toContain("Seq: 1 · Memo: text:dinner");
-  expect(reviewTexts).toContain(`Pay 12.5 XLM -> ${WATCH_ADDRESS}`);
+  await app.press("Send / Trade");
+  const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
+  await app.type("Destination address", sep7);
+  await app.press("Prepare Payment");
 
-  await app.type("Signing passcode", "pass-9999");
-  await app.press("Sign locally only");
-  expect(app.texts().join("\n")).toContain("Signed locally:");
-
-  await app.press("Activity");
-  const actTexts = app.texts().join("\n");
-  expect(actTexts).toContain("signed-local");
-  expect(actTexts).toContain(`Payment 12.5 XLM -> ${WATCH_ADDRESS}`);
+  const rendered = app.texts().join("\n");
+  expect(rendered).toContain("Mainnet submission is locked in preview builds");
 });

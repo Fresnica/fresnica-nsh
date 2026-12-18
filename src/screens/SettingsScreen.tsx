@@ -11,6 +11,7 @@ import {
   sdkVersion,
   setNetwork,
   shortAddress,
+  storagePersistent,
   themeMode,
   toggleDiscreet,
   toggleTheme,
@@ -34,7 +35,7 @@ export function SettingsScreen() {
       <Card gap={10}>
         <SectionTitle
           title="Network & Appearance"
-          subtitle="Preferences persisted via NSH Storage; keys/grants stored in Rust redb"
+          subtitle="Preferences persisted via NSH Storage; wallets & contacts stored in fresnica-client"
         />
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           <SecondaryButton
@@ -57,7 +58,7 @@ export function SettingsScreen() {
       </Card>
 
       <Card gap={10}>
-        <SectionTitle title="Address Book (redb)" />
+        <SectionTitle title="Address Book (fresnica-client)" />
         <FieldInput
           label="Contact name"
           placeholder="Alice"
@@ -86,7 +87,7 @@ export function SettingsScreen() {
             </Text>
           }
         >
-          <Each of={contacts()} key={(c) => c.id}>
+          <Each of={contacts()} key={(c) => c.name}>
             {(c) => (
               <View
                 style={{
@@ -103,13 +104,13 @@ export function SettingsScreen() {
                     {c().name}
                   </Text>
                   <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                    {`${shortAddress(c().address)}${c().memoValue ? ` · memo: ${c().memoValue}` : ""}`}
+                    {`${shortAddress(c().address)}${c().memo ? ` · memo: ${c().memo}` : ""}`}
                   </Text>
                 </View>
                 <SecondaryButton
                   label={`Delete ${c().name}`}
                   danger={true}
-                  onPress={() => removeContact(c().id)}
+                  onPress={() => removeContact(c().name)}
                 />
               </View>
             )}
@@ -120,10 +121,10 @@ export function SettingsScreen() {
       <Card gap={6}>
         <SectionTitle title="Native Rust Core & Runtime" />
         <Text style={{ fontSize: 13, color: palette().contentPrimary }}>
-          {`Fresnica SDK v${sdkVersion.sdkApiVersion} · Core Client v${sdkVersion.coreClientApiVersion}`}
+          {`Fresnica SDK v${sdkVersion().sdkApiVersion} · Core Client v${sdkVersion().coreClientApiVersion}`}
         </Text>
         <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-          {`Active dApp grants on current account: ${dappGrants().length}`}
+          {`Active dApp grants: ${dappGrants().length} · Storage: ${storagePersistent() ? "device-persistent" : "headless-isolated"}`}
         </Text>
       </Card>
     </View>

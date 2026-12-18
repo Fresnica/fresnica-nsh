@@ -1,0 +1,1007 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use fresnica_client::contacts::ContactStore;
+use fresnica_client::wallet::{
+    create_mnemonic_record, import_secret_record, import_watch_record, verify_passcode,
+};
+use fresnica_client::{
+    FresnicaClient, HistoryOperation, HistoryOperationKind, OfferRequest,
+    OfferReviewDetails, OfferSide, PaymentRequest, PreparedOffer, PreparedPayment,
+    PreparedTrustline, TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
+    sign_transaction_xdr_with_passcode,
+};
+use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
+use nsh_core::prelude::*;
+use serde_json::json;
+use zeroize::Zeroizing;
+
+use crate::sep7::{build_sep7_pay_uri, inspect_external_xdr, parse_sep7_uri};
+use crate::store::DappStore;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+enum PreparedOp {
+    Payment {
+        network: String,
+        prepared: PreparedPayment,
+    },
+    Trustline {
+        network: String,
+        prepared: PreparedTrustline,
+    },
+    Offer {
+        network: String,
+        prepared: PreparedOffer,
+    },
+}
+
+struct TempHomeGuard(Option<PathBuf>);
+
+impl Drop for TempHomeGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+struct BridgeInner {
+    home: PathBuf,
+    persistent: bool,
+    dapp_store: DappStore,
+    prepared: Mutex<HashMap<String, PreparedOp>>,
+    prep_seq: AtomicU64,
+    _temp_guard: TempHomeGuard,
+}
+
+impl BridgeInner {
+    fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
+        match data_dir {
+            Some(dir) => {
+                let home = dir.join("fresnica-home");
+                fs::create_dir_all(&home)
+                    .map_err(|e| format!("unable to create fresnica-home: {e}"))?;
+                let dapp_store = DappStore::open(&dir.join("fresnica-dapps.redb"))?;
+                Ok(Self {
+                    home,
+                    persistent: true,
+                    dapp_store,
+                    prepared: Mutex::new(HashMap::new()),
+                    prep_seq: AtomicU64::new(1),
+                    _temp_guard: TempHomeGuard(None),
+                })
+            }
+            None => {
+                let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let home = std::env::temp_dir().join(format!(
+                    "fresnica-bridge-headless-{}-{}",
+                    std::process::id(),
+                    n
+                ));
+                let _ = fs::remove_dir_all(&home);
+                fs::create_dir_all(&home)
+                    .map_err(|e| format!("unable to create headless home: {e}"))?;
+                let dapp_store = DappStore::open_in_memory()?;
+                Ok(Self {
+                    home: home.clone(),
+                    persistent: false,
+                    dapp_store,
+                    prepared: Mutex::new(HashMap::new()),
+                    prep_seq: AtomicU64::new(1),
+                    _temp_guard: TempHomeGuard(Some(home)),
+                })
+            }
+        }
+    }
+
+    fn next_prep_id(&self, kind: &str) -> String {
+        let n = self.prep_seq.fetch_add(1, Ordering::Relaxed);
+        format!("{kind}-{n}")
+    }
+
+    fn store_prepared(&self, kind: &str, op: PreparedOp) -> Result<String, String> {
+        let id = self.next_prep_id(kind);
+        let mut map = self
+            .prepared
+            .lock()
+            .map_err(|_| "prepared map poisoned".to_owned())?;
+        if map.len() >= 32 {
+            map.clear();
+        }
+        map.insert(id.clone(), op);
+        Ok(id)
+    }
+
+    fn take_prepared(&self, prep_id: &str) -> Result<PreparedOp, String> {
+        let mut map = self
+            .prepared
+            .lock()
+            .map_err(|_| "prepared map poisoned".to_owned())?;
+        map.remove(prep_id)
+            .ok_or_else(|| "prepared transaction expired or already consumed".to_owned())
+    }
+}
+
+fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
+    json!({
+        "name": w.name,
+        "address": w.address,
+        "walletType": w.wallet_type,
+        "network": w.network,
+        "protected": !w.watch_only(),
+    })
+}
+
+fn format_history_op(op: &HistoryOperation) -> serde_json::Value {
+    let summary = match &op.kind {
+        HistoryOperationKind::Payment {
+            from,
+            to,
+            amount,
+            asset,
+        } => {
+            let amt = amount.as_deref().unwrap_or("?");
+            let code = asset
+                .as_ref()
+                .map(|a| a.identity())
+                .unwrap_or_else(|| "XLM".to_owned());
+            format!(
+                "Payment {} {} ({} -> {})",
+                amt,
+                code,
+                from.as_deref().map(|s| &s[..s.len().min(6)]).unwrap_or("?"),
+                to.as_deref().map(|s| &s[..s.len().min(6)]).unwrap_or("?")
+            )
+        }
+        HistoryOperationKind::CreateAccount {
+            account,
+            starting_balance,
+            ..
+        } => format!(
+            "CreateAccount {} XLM -> {}",
+            starting_balance.as_deref().unwrap_or("?"),
+            account
+                .as_deref()
+                .map(|s| &s[..s.len().min(8)])
+                .unwrap_or("?")
+        ),
+        HistoryOperationKind::ChangeTrust { asset, limit } => {
+            let label = match asset {
+                fresnica_client::HistoryTrustAsset::Classic(a) => a.identity(),
+                fresnica_client::HistoryTrustAsset::LiquidityPool { liquidity_pool_id } => {
+                    format!("LP:{}..", &liquidity_pool_id[..liquidity_pool_id.len().min(8)])
+                }
+                fresnica_client::HistoryTrustAsset::Unknown => "asset".to_owned(),
+            };
+            format!("ChangeTrust {} (limit {})", label, limit.as_deref().unwrap_or("max"))
+        }
+        HistoryOperationKind::ManageSellOffer {
+            amount,
+            selling_asset,
+            buying_asset,
+            price,
+            ..
+        }
+        | HistoryOperationKind::ManageBuyOffer {
+            amount,
+            selling_asset,
+            buying_asset,
+            price,
+            ..
+        } => format!(
+            "{} {} {} for {} @ {}",
+            op.kind.operation_type(),
+            amount.as_deref().unwrap_or("?"),
+            selling_asset
+                .as_ref()
+                .map(|a| a.identity())
+                .unwrap_or_else(|| "?".to_owned()),
+            buying_asset
+                .as_ref()
+                .map(|a| a.identity())
+                .unwrap_or_else(|| "?".to_owned()),
+            price.as_deref().unwrap_or("?")
+        ),
+        other => other.operation_type().to_owned(),
+    };
+    json!({
+        "operationId": op.operation_id,
+        "type": op.kind.operation_type(),
+        "txHash": op.transaction_hash,
+        "createdAt": op.created_at,
+        "summary": summary,
+    })
+}
+
+/// Thin NSH bridge over `fresnica-client` + `fresnica-sdk` + `redb` mobile dApp store.
+#[class]
+pub struct FresnicaBridge {
+    inner: Arc<BridgeInner>,
+}
+
+#[class]
+impl FresnicaBridge {
+    /// Opens `fresnica-client` storage (`WalletStorage`, `ContactStore`, `PendingTransactionStore`) and `redb` dApp store.
+    pub fn new() -> Result<Self, String> {
+        let inner = BridgeInner::open(nsh_core::data_dir())?;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    /// Whether storage is persisted on device (`true`) or isolated in-memory for headless tests (`false`).
+    #[getter]
+    pub fn persistent(&self) -> bool {
+        self.inner.persistent
+    }
+
+    /// Returns Fresnica SDK & Core client API versions as JSON.
+    pub fn sdk_version(&self) -> String {
+        let v = FresnicaSdk::new().version();
+        json!({
+            "sdkApiVersion": v.sdk_api_version,
+            "coreClientApiVersion": v.core_client_api_version,
+        })
+        .to_string()
+    }
+
+    /// Validates a Stellar Classic (`G...`) or Contract (`C...`) address via `fresnica-sdk`.
+    pub fn parse_account(&self, address: String) -> Result<String, String> {
+        let id = FresnicaSdk::new()
+            .parse_account(address)
+            .map_err(|e| e.to_string())?;
+        let kind = match id.kind {
+            SdkAccountKind::Classic => "classic",
+            SdkAccountKind::Contract => "contract",
+        };
+        Ok(json!({
+            "kind": kind,
+            "address": id.address,
+            "publicKey": id.public_key,
+        })
+        .to_string())
+    }
+
+    /// Lists wallets on `network` from `fresnica_client::WalletStorage`.
+    pub fn list_wallets(&self, network: String) -> Result<String, String> {
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let rows: Vec<serde_json::Value> = client.wallets()?.iter().map(wallet_to_json).collect();
+        serde_json::to_string(&rows).map_err(|e| e.to_string())
+    }
+
+    /// Imports and saves a watch-only Classic `G...` wallet via `fresnica-client`.
+    pub fn add_watch_wallet(
+        &self,
+        network: String,
+        name: String,
+        address: String,
+    ) -> Result<String, String> {
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let record = import_watch_record(name.trim(), &network, address.trim())?;
+        storage.save(&record, false)?;
+        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+    }
+
+    /// Generates a new 12-word mnemonic wallet protected with `passcode` via `fresnica-client`.
+    pub fn create_mnemonic_wallet(
+        &self,
+        network: String,
+        name: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let passcode = Zeroizing::new(passcode);
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let (record, phrase) = create_mnemonic_record(
+            name.trim(),
+            &network,
+            "",
+            0,
+            "english",
+            128,
+            passcode.as_str(),
+        )?;
+        storage.save(&record, false)?;
+        Ok(json!({
+            "wallet": wallet_to_json(&record),
+            "phrase": phrase.as_str(),
+        })
+        .to_string())
+    }
+
+    /// Imports and protects an existing `S...` secret key via `fresnica-client`.
+    pub fn import_secret_wallet(
+        &self,
+        network: String,
+        name: String,
+        secret: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let secret = Zeroizing::new(secret);
+        let passcode = Zeroizing::new(passcode);
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let record = import_secret_record(
+            name.trim(),
+            &network,
+            secret.as_str().trim(),
+            passcode.as_str(),
+        )?;
+        storage.save(&record, false)?;
+        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+    }
+
+    /// Deletes a wallet from `WalletStorage` and atomically clears its `redb` dApp grants & cache.
+    pub fn remove_wallet(&self, network: String, name: String) -> Result<bool, String> {
+        let storage = WalletStorage::new(&self.inner.home)?;
+        storage.delete(name.trim())?;
+        self.inner.dapp_store.clear_wallet_scope(&network, name.trim())?;
+        Ok(true)
+    }
+
+    /// Verifies `passcode` against the named wallet using `fresnica-client::wallet::verify_passcode`.
+    pub fn verify_wallet_passcode(
+        &self,
+        network: String,
+        name: String,
+        passcode: String,
+    ) -> Result<bool, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        match verify_passcode(&record, passcode.as_str()) {
+            Ok(()) => Ok(true),
+            Err(msg) if msg.to_lowercase().contains("passcode") || msg.to_lowercase().contains("passphrase") => {
+                Ok(false)
+            }
+            Err(msg) => Err(msg),
+        }
+    }
+
+    /// Signs a UTF-8 message according to SEP-53 via `FresnicaClient::sign_sep53_message`.
+    pub fn sign_sep53_message(
+        &self,
+        network: String,
+        name: String,
+        passcode: String,
+        message: String,
+    ) -> Result<String, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let sig = client.sign_sep53_message(
+            Some(name.trim()),
+            message.as_bytes(),
+            Some(passcode.as_str()),
+            &[],
+        )?;
+        Ok(json!({
+            "walletName": sig.wallet_name,
+            "signerPublicKey": sig.signer_public_key,
+            "signature": STANDARD.encode(sig.signature),
+        })
+        .to_string())
+    }
+
+    /// Lists contacts stored by `fresnica_client::contacts::ContactStore`.
+    pub fn list_contacts(&self) -> Result<String, String> {
+        let list = ContactStore::for_home(&self.inner.home).list()?;
+        serde_json::to_string(&list).map_err(|e| e.to_string())
+    }
+
+    /// Adds a validated contact via `ContactStore`.
+    pub fn add_contact(
+        &self,
+        name: String,
+        address: String,
+        memo: String,
+    ) -> Result<String, String> {
+        let memo_opt = (!memo.trim().is_empty()).then(|| memo.trim());
+        let saved = ContactStore::for_home(&self.inner.home).add(
+            name.trim(),
+            address.trim(),
+            memo_opt,
+        )?;
+        serde_json::to_string(&saved).map_err(|e| e.to_string())
+    }
+
+    /// Removes a contact by name via `ContactStore`.
+    pub fn remove_contact(&self, name: String) -> Result<bool, String> {
+        ContactStore::for_home(&self.inner.home).remove(name.trim())?;
+        Ok(true)
+    }
+
+    /// Lists pending transactions recorded by `fresnica-client` on `network`.
+    pub fn list_pending_transactions(&self, network: String) -> Result<String, String> {
+        let path = self.inner.home.join("pending-transactions.json");
+        if !path.is_file() {
+            return Ok("[]".to_owned());
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let items: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
+        let filtered: Vec<serde_json::Value> = items
+            .into_iter()
+            .filter(|v| v.get("network").and_then(|n| n.as_str()) == Some(network.as_str()))
+            .collect();
+        serde_json::to_string(&filtered).map_err(|e| e.to_string())
+    }
+
+    /// Lists granted strict-HTTPS dApp origins for `(network, wallet_name)` from `redb`.
+    pub fn list_dapp_grants(&self, network: String, wallet_name: String) -> Result<String, String> {
+        let rows = self
+            .inner
+            .dapp_store
+            .list_dapp_grants(&network, wallet_name.trim())?;
+        serde_json::to_string(&rows).map_err(|e| e.to_string())
+    }
+
+    /// Normalizes and grants an `https://` origin for `(network, wallet_name)` in `redb`.
+    pub fn grant_dapp_origin(
+        &self,
+        network: String,
+        wallet_name: String,
+        origin: String,
+        scopes_json: String,
+    ) -> Result<String, String> {
+        let scopes: Vec<String> =
+            serde_json::from_str(&scopes_json).map_err(|e| format!("invalid scopes json: {e}"))?;
+        let saved = self.inner.dapp_store.grant_dapp_origin(
+            &network,
+            wallet_name.trim(),
+            &origin,
+            scopes,
+        )?;
+        serde_json::to_string(&saved).map_err(|e| e.to_string())
+    }
+
+    /// Revokes a granted `https://` origin for `(network, wallet_name)` in `redb`.
+    pub fn revoke_dapp_origin(
+        &self,
+        network: String,
+        wallet_name: String,
+        origin: String,
+    ) -> Result<bool, String> {
+        self.inner
+            .dapp_store
+            .revoke_dapp_origin(&network, wallet_name.trim(), &origin)
+    }
+
+    /// Builds a canonical `web+stellar:pay?...` SEP-0007 URI.
+    pub fn build_sep7_pay_uri(&self, params_json: String) -> Result<String, String> {
+        build_sep7_pay_uri(&params_json)
+    }
+
+    /// Parses a Stellar `G...` address or `web+stellar:pay?...` URI (rejects callbacks).
+    pub fn parse_sep7_uri(&self, raw: String) -> Result<String, String> {
+        Ok(parse_sep7_uri(&raw)?.to_string())
+    }
+
+    /// Decodes an external base64 TransactionEnvelope for dApp review.
+    pub fn inspect_external_xdr(&self, tx_xdr_b64: String, network: String) -> Result<String, String> {
+        Ok(inspect_external_xdr(&tx_xdr_b64, &network)?.to_string())
+    }
+
+    /// Signs an external base64 TransactionEnvelope using `fresnica_client::sign_transaction_xdr_with_passcode` (Testnet only).
+    pub fn sign_external_xdr(
+        &self,
+        network: String,
+        wallet_name: String,
+        passcode: String,
+        tx_xdr_b64: String,
+    ) -> Result<String, String> {
+        if network != "testnet" {
+            return Err("Mainnet external signing is locked in preview builds".to_owned());
+        }
+        let passcode = Zeroizing::new(passcode);
+        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        let raw_bytes = STANDARD
+            .decode(tx_xdr_b64.trim())
+            .map_err(|e| format!("invalid base64 XDR: {e}"))?;
+        let signed = sign_transaction_xdr_with_passcode(
+            &record,
+            &network,
+            raw_bytes,
+            passcode.as_str(),
+        )?;
+        Ok(json!({ "signedXdr": STANDARD.encode(signed) }).to_string())
+    }
+
+    /// Fetches live account state & balances via `FresnicaClient::account` + `balances` off the UI thread (with `redb` offline cache).
+    pub async fn fetch_balances(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let cache_key = format!("cache:{network}:{wallet_name}:balances");
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            match (client.account(Some(wallet_name.trim())), client.balances(Some(wallet_name.trim()))) {
+                (Ok(acct_snap), Ok(bal_snap)) => {
+                    let assets: Vec<serde_json::Value> = bal_snap
+                        .balances
+                        .iter()
+                        .map(|b| {
+                            json!({
+                                "identity": b.asset.identity(),
+                                "balance": b.balance,
+                                "sellingLiabilities": b.selling_liabilities,
+                                "buyingLiabilities": b.buying_liabilities,
+                            })
+                        })
+                        .collect();
+                    let xlm = bal_snap
+                        .balances
+                        .iter()
+                        .find(|b| matches!(b.asset, fresnica_client::BalanceAsset::Native))
+                        .map(|b| b.balance.clone())
+                        .unwrap_or_else(|| "0".to_owned());
+                    let payload = json!({
+                        "exists": true,
+                        "fromCache": false,
+                        "sequence": acct_snap.account.sequence.to_string(),
+                        "subentryCount": acct_snap.account.subentry_count,
+                        "xlmBalance": xlm,
+                        "assets": assets,
+                    })
+                    .to_string();
+                    let _ = inner.dapp_store.set_cache(&cache_key, &payload);
+                    Ok(payload)
+                }
+                (Err(err), _) | (_, Err(err)) => {
+                    if let Ok(Some(cached_str)) = inner.dapp_store.get_cache(&cache_key) {
+                        if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&cached_str) {
+                            val["fromCache"] = json!(true);
+                            val["warning"] = json!(err);
+                            return Ok(val.to_string());
+                        }
+                    }
+                    Err(err)
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Fetches confirmed operations via `FresnicaClient::history` off the UI thread (with `redb` cache).
+    pub async fn fetch_history(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        limit: u32,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let cache_key = format!("cache:{network}:{wallet_name}:history");
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            match client.history(Some(wallet_name.trim()), (limit as usize).clamp(1, 50)) {
+                Ok(hist) => {
+                    let ops: Vec<serde_json::Value> =
+                        hist.operations.iter().map(format_history_op).collect();
+                    let payload = json!({ "fromCache": false, "operations": ops }).to_string();
+                    let _ = inner.dapp_store.set_cache(&cache_key, &payload);
+                    Ok(payload)
+                }
+                Err(err) => {
+                    if let Ok(Some(cached_str)) = inner.dapp_store.get_cache(&cache_key) {
+                        if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&cached_str) {
+                            val["fromCache"] = json!(true);
+                            val["warning"] = json!(err);
+                            return Ok(val.to_string());
+                        }
+                    }
+                    Err(err)
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Requests Testnet Friendbot funding (`https://friendbot.stellar.org`) off the UI thread.
+    pub async fn fund_testnet_friendbot(
+        this: Instance<FresnicaBridge>,
+        address: String,
+    ) -> Result<bool, String> {
+        let _ = this;
+        blocking(move || {
+            let url = format!("https://friendbot.stellar.org/?addr={}", address.trim());
+            match ureq::get(&url).call() {
+                Ok(_) => Ok(true),
+                Err(e) => Err(format!("Friendbot error: {e}")),
+            }
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a Payment (auto-detecting CreateAccount vs Payment and checking reserves) via `FresnicaClient::prepare_payment`.
+    pub async fn prepare_payment(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        destination: String,
+        amount: String,
+        memo: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let req = PaymentRequest {
+                wallet: Some(wallet_name.trim().to_owned()),
+                amount: amount.trim().to_owned(),
+                asset: "XLM".to_owned(),
+                destination: destination.trim().to_owned(),
+                memo: (!memo.trim().is_empty()).then(|| memo.trim().to_owned()),
+            };
+            let prepared = client.prepare_payment(&req)?;
+            let review = json!({
+                "operation": prepared.review.operation.label(),
+                "walletName": prepared.review.wallet_name,
+                "source": prepared.review.source,
+                "destination": prepared.review.destination,
+                "contactName": prepared.review.contact_name,
+                "amount": prepared.review.amount,
+                "asset": prepared.review.asset,
+                "feeXlm": prepared.review.fee_xlm,
+                "network": prepared.review.network,
+                "memo": prepared.review.memo.as_ref().map(|m| format!("{}:{}", m.memo_type, m.value)),
+            });
+            let prep_id = inner.store_prepared(
+                "pay",
+                PreparedOp::Payment {
+                    network,
+                    prepared,
+                },
+            )?;
+            Ok(json!({ "prepId": prep_id, "review": review }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Submits a previously prepared payment on Testnet via `FresnicaClient::submit_payment`.
+    pub async fn submit_prepared_payment(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        if network != "testnet" {
+            return Err("Mainnet submission is locked in preview builds".to_owned());
+        }
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let passcode = Zeroizing::new(passcode);
+        blocking(move || {
+            let PreparedOp::Payment {
+                network: prep_net,
+                prepared,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not a payment".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared payment network mismatch".to_owned());
+            }
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let sub = client.submit_payment(&prepared, passcode.as_str())?;
+            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a Trustline change (`add`, `limit`, `remove`) via `FresnicaClient::prepare_trustline`.
+    pub async fn prepare_trustline(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        asset: String,
+        action_kind: String,
+        limit: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let action = match action_kind.trim().to_ascii_lowercase().as_str() {
+                "remove" => TrustlineAction::Remove,
+                "limit" => TrustlineAction::SetLimit {
+                    limit: limit.trim().to_owned(),
+                },
+                _ => TrustlineAction::Add {
+                    limit: (!limit.trim().is_empty()).then(|| limit.trim().to_owned()),
+                },
+            };
+            let prepared = client.prepare_trustline(&TrustlineRequest {
+                wallet: Some(wallet_name.trim().to_owned()),
+                asset: asset.trim().to_owned(),
+                action,
+            })?;
+            let review = json!({
+                "operation": prepared.review.operation.label(),
+                "asset": prepared.review.asset,
+                "limit": prepared.review.limit,
+                "feeXlm": prepared.review.fee_xlm,
+                "network": prepared.review.network,
+            });
+            let prep_id = inner.store_prepared(
+                "trust",
+                PreparedOp::Trustline {
+                    network,
+                    prepared,
+                },
+            )?;
+            Ok(json!({ "prepId": prep_id, "review": review }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Submits a previously prepared trustline change on Testnet via `FresnicaClient::submit_trustline`.
+    pub async fn submit_prepared_trustline(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        if network != "testnet" {
+            return Err("Mainnet submission is locked in preview builds".to_owned());
+        }
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let passcode = Zeroizing::new(passcode);
+        blocking(move || {
+            let PreparedOp::Trustline {
+                network: prep_net,
+                prepared,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not a trustline".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared trustline network mismatch".to_owned());
+            }
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let sub = client.submit_trustline(&prepared, passcode.as_str())?;
+            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a SDEX offer (`buy` or `sell`) via `FresnicaClient::prepare_offer`.
+    pub async fn prepare_offer(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        side_str: String,
+        base: String,
+        counter: String,
+        amount: String,
+        price: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let side = if side_str.trim().eq_ignore_ascii_case("buy") {
+                OfferSide::Buy
+            } else {
+                OfferSide::Sell
+            };
+            let prepared = client.prepare_offer(&OfferRequest::Create {
+                wallet: Some(wallet_name.trim().to_owned()),
+                side,
+                base: base.trim().to_owned(),
+                counter: counter.trim().to_owned(),
+                amount: amount.trim().to_owned(),
+                price: price.trim().to_owned(),
+                allow_trustline: false,
+            })?;
+            let summary = match &prepared.review.details {
+                OfferReviewDetails::Trade {
+                    side,
+                    base,
+                    counter,
+                    amount,
+                    price,
+                    total,
+                    ..
+                } => format!("{} {} {} @ {} {} (total {})", side.label(), amount, base, price, counter, total),
+                OfferReviewDetails::Cancel { selling, buying } => format!("Cancel {selling}/{buying}"),
+            };
+            let review = json!({
+                "action": prepared.review.action.label(),
+                "operation": prepared.review.operation.label(),
+                "summary": summary,
+                "feeXlm": prepared.review.fee_xlm,
+                "network": prepared.review.network,
+            });
+            let prep_id = inner.store_prepared(
+                "offer",
+                PreparedOp::Offer {
+                    network,
+                    prepared,
+                },
+            )?;
+            Ok(json!({ "prepId": prep_id, "review": review }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Submits a previously prepared SDEX offer on Testnet via `FresnicaClient::submit_offer`.
+    pub async fn submit_prepared_offer(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        if network != "testnet" {
+            return Err("Mainnet submission is locked in preview builds".to_owned());
+        }
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let passcode = Zeroizing::new(passcode);
+        blocking(move || {
+            let PreparedOp::Offer {
+                network: prep_net,
+                prepared,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not an offer".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared offer network mismatch".to_owned());
+            }
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let sub = client.submit_offer(&prepared, passcode.as_str())?;
+            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Queries the live SDEX order book via `FresnicaClient::order_book`.
+    pub async fn fetch_order_book(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        base: String,
+        counter: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let ob = client.order_book(base.trim(), counter.trim())?;
+            serde_json::to_string(&ob).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Inspects a Soroban smart contract ABI via `FresnicaClient::contract_interface` (`stellar-rpc-client` + `soroban-spec-tools`).
+    pub async fn inspect_contract(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        contract_id: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = FresnicaClient::new(&inner.home, &network)?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| format!("tokio rt error: {e}"))?;
+            let iface = rt.block_on(client.contract_interface(contract_id.trim()))?;
+            let funcs: Vec<serde_json::Value> = iface
+                .functions
+                .iter()
+                .map(|f| {
+                    json!({
+                        "name": f.name,
+                        "outputs": f.outputs.iter().map(|o| format!("{o:?}")).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "contractId": iface.contract_id,
+                "functions": funcs,
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WATCH_ADDR: &str = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
+    const CONTACT_ADDR: &str = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
+
+    #[test]
+    fn bridge_wraps_fresnica_client_wallets_contacts_sep53_and_dapps() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        assert!(!b.persistent());
+        assert!(b.sdk_version().contains("sdkApiVersion"));
+        assert!(b.parse_account("BAD".to_owned()).is_err());
+
+        let w_json = b
+            .create_mnemonic_wallet(
+                "testnet".to_owned(),
+                "MainWallet".to_owned(),
+                "pass-123".to_owned(),
+            )
+            .unwrap();
+        let w_val: serde_json::Value = serde_json::from_str(&w_json).unwrap();
+        assert_eq!(w_val["wallet"]["name"], "MainWallet");
+        assert_eq!(w_val["phrase"].as_str().unwrap().split_whitespace().count(), 12);
+
+        assert!(
+            b.verify_wallet_passcode(
+                "testnet".to_owned(),
+                "MainWallet".to_owned(),
+                "pass-123".to_owned()
+            )
+            .unwrap()
+        );
+        assert!(
+            !b.verify_wallet_passcode(
+                "testnet".to_owned(),
+                "MainWallet".to_owned(),
+                "wrong".to_owned()
+            )
+            .unwrap()
+        );
+
+        let sig_json = b
+            .sign_sep53_message(
+                "testnet".to_owned(),
+                "MainWallet".to_owned(),
+                "pass-123".to_owned(),
+                "hello fresnica".to_owned(),
+            )
+            .unwrap();
+        assert!(sig_json.contains("signature"));
+
+        b.add_watch_wallet(
+            "testnet".to_owned(),
+            "Watch".to_owned(),
+            WATCH_ADDR.to_owned(),
+        )
+        .unwrap();
+        let listed: Vec<serde_json::Value> =
+            serde_json::from_str(&b.list_wallets("testnet".to_owned()).unwrap()).unwrap();
+        assert_eq!(listed.len(), 2);
+
+        b.add_contact(
+            "Alice".to_owned(),
+            CONTACT_ADDR.to_owned(),
+            "memo-1".to_owned(),
+        )
+        .unwrap();
+        let contacts: Vec<serde_json::Value> =
+            serde_json::from_str(&b.list_contacts().unwrap()).unwrap();
+        assert_eq!(contacts.len(), 1);
+        assert!(b.remove_contact("Alice".to_owned()).unwrap());
+
+        b.grant_dapp_origin(
+            "testnet".to_owned(),
+            "MainWallet".to_owned(),
+            "https://app.stellar.org".to_owned(),
+            "[\"getPublicKey\"]".to_owned(),
+        )
+        .unwrap();
+        assert!(b.remove_wallet("testnet".to_owned(), "MainWallet".to_owned()).unwrap());
+        let grants: Vec<serde_json::Value> = serde_json::from_str(
+            &b.list_dapp_grants("testnet".to_owned(), "MainWallet".to_owned())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(grants.len(), 0);
+    }
+}

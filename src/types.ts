@@ -13,87 +13,122 @@ export interface ParsedAccount {
   publicKey: string;
 }
 
-export interface WalletAccount {
-  id: string;
-  network: NetworkId;
-  label: string;
+export interface WalletSummary {
+  name: string;
   address: string;
-  kind: "classic" | "contract";
+  walletType: string;
+  network: NetworkId;
   protected: boolean;
-  envelopeJson?: string;
-  createdAt: number;
+}
+
+export interface BalanceAsset {
+  identity: string;
+  balance: string;
+  sellingLiabilities?: string;
+  buyingLiabilities?: string;
+}
+
+export interface BalanceSnapshot {
+  exists: boolean;
+  fromCache: boolean;
+  sequence: string;
+  subentryCount: number;
+  xlmBalance: string;
+  assets: BalanceAsset[];
+  warning?: string;
+}
+
+export interface HistoryOperation {
+  operationId: string;
+  type: string;
+  txHash: string;
+  createdAt: string;
+  summary: string;
+}
+
+export interface HistorySnapshot {
+  fromCache: boolean;
+  operations: HistoryOperation[];
+  warning?: string;
+}
+
+export interface PendingTx {
+  network: string;
+  account: string;
+  tx_hash: string;
+  kind: string;
+  submitted_at: string;
+}
+
+export interface SessionSubmission {
+  id: string;
+  kind: string;
+  status: string;
+  summary: string;
+  hash: string;
+  ledger?: number;
+}
+
+export interface PaymentReview {
+  operation: string;
+  walletName: string;
+  source: string;
+  destination: string;
+  contactName?: string | null;
+  amount: string;
+  asset: string;
+  feeXlm: string;
+  network: string;
+  memo?: string | null;
+}
+
+export interface TrustlineReview {
+  operation: string;
+  asset: string;
+  limit?: string | null;
+  feeXlm: string;
+  network: string;
+}
+
+export interface OfferReview {
+  action: string;
+  operation: string;
+  summary: string;
+  feeXlm: string;
+  network: string;
+}
+
+export interface OrderBookLevel {
+  amount: string;
+  price: string;
+  price_n: number;
+  price_d: number;
+}
+
+export interface OrderBookSnapshot {
+  base: string;
+  counter: string;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+}
+
+export interface ContractInterfaceInfo {
+  contractId: string;
+  functions: Array<{ name: string; outputs: string[] }>;
+}
+
+export interface ContactRecord {
+  name: string;
+  address: string;
+  memo?: string | null;
 }
 
 export interface DappGrant {
   network: NetworkId;
-  accountId: string;
+  walletName: string;
   origin: string;
   scopes: string[];
   grantedAt: number;
-}
-
-export interface ContactRecord {
-  id: string;
-  name: string;
-  address: string;
-  memoType?: string | null;
-  memoValue?: string | null;
-  network: NetworkId;
-}
-
-export interface SubmissionEntry {
-  txHash: string;
-  network: NetworkId;
-  accountId: string;
-  kind: string;
-  status: string;
-  summary: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface BalanceAsset {
-  code: string;
-  issuer: string | null;
-  balance: string;
-  isNative: boolean;
-}
-
-export interface AccountSnapshot {
-  address: string;
-  exists: boolean;
-  sequence: string;
-  baseFee: number;
-  xlmBalance: string;
-  assets: BalanceAsset[];
-  subentryCount: number;
-  updatedAt: string;
-  fromCache?: boolean;
-}
-
-export interface HorizonOperation {
-  id: string;
-  type: string;
-  createdAt: string;
-  txHash: string;
-  successful: boolean;
-  summary: string;
-}
-
-export interface TxBuildResult {
-  unsignedXdr: string;
-  txHashHex: string;
-  summary: string;
-}
-
-export interface InspectedTransaction {
-  txHashHex: string;
-  sourceAccount: string;
-  feeStroops: number;
-  sequence: number;
-  memo: string;
-  signatureCount: number;
-  operations: Array<{ kind: string; summary: string }>;
 }
 
 export interface ParsedSep7Uri {
@@ -105,16 +140,21 @@ export interface ParsedSep7Uri {
   message?: string | null;
 }
 
-export interface ClaimableBalanceRecord {
-  id: string;
-  asset: string;
-  amount: string;
+export interface InspectedExternalXdr {
+  txHashHex: string;
+  feeStroops: number;
+  sequence: number;
+  signatureCount: number;
+  operations: string[];
 }
 
-export interface OfferRecord {
-  id: string;
-  selling: string;
-  buying: string;
-  amount: string;
-  price: string;
+export interface Sep53SignatureResult {
+  walletName: string;
+  signerPublicKey: string;
+  signature: string;
+}
+
+export interface SubmitResult {
+  hash: string;
+  ledger?: number;
 }

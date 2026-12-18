@@ -4,7 +4,7 @@ use qrcode::QrCode;
 use qrcode::render::svg;
 use serde_json::json;
 
-use crate::stellar::FresnicaTx;
+use crate::sep7::parse_sep7_uri;
 
 /// Pure-Rust QR code generator (`qrcode`) and decoder (`image` + `rqrr`).
 #[module]
@@ -54,9 +54,7 @@ impl FresnicaQr {
         let (_, content) = grid
             .decode()
             .map_err(|e| format!("failed to decode QR grid: {e}"))?;
-        let parsed = FresnicaTx::parse_sep7_uri(content.clone())
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+        let parsed = parse_sep7_uri(&content).ok();
         Ok(json!({
             "raw": content,
             "parsed": parsed,

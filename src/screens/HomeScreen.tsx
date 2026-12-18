@@ -1,24 +1,24 @@
 import { Clipboard, Text, View, signal } from "nsh";
 import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
 import {
-  accounts,
-  addWatchOnlyAccount,
-  createProtectedAccount,
-  deleteSelectedAccount,
+  addWatchOnlyWallet,
+  balanceSnapshot,
+  createProtectedWallet,
   discreetMode,
   fundSelectedTestnetAccount,
-  importSecretAccount,
+  importSecretWallet,
   lastCreatedMnemonic,
   network,
   palette,
   receiveMode,
   refreshHorizon,
-  selectAccount,
-  selectedAccount,
+  removeSelectedWallet,
+  selectWallet,
+  selectedWallet,
   sendMode,
   shortAddress,
-  snapshot,
   statusBanner,
+  wallets,
 } from "../state/wallet";
 
 type AddMode = "watch" | "create" | "import";
@@ -31,21 +31,21 @@ export function HomeScreen() {
   const passcodeInput = signal("");
 
   const handleAddWatch = () => {
-    if (addWatchOnlyAccount(addressInput(), labelInput())) {
+    if (addWatchOnlyWallet(addressInput(), labelInput())) {
       addressInput.set("");
       labelInput.set("");
     }
   };
 
   const handleCreateWallet = () => {
-    if (createProtectedAccount(labelInput(), passcodeInput())) {
+    if (createProtectedWallet(labelInput(), passcodeInput())) {
       labelInput.set("");
       passcodeInput.set("");
     }
   };
 
   const handleImportSecret = () => {
-    if (importSecretAccount(labelInput(), secretInput(), passcodeInput())) {
+    if (importSecretWallet(labelInput(), secretInput(), passcodeInput())) {
       labelInput.set("");
       secretInput.set("");
       passcodeInput.set("");
@@ -59,7 +59,7 @@ export function HomeScreen() {
           <Card gap={8}>
             <SectionTitle
               title="Backup recovery phrase"
-              subtitle={`Generated for ${shortAddress(backup().address)}`}
+              subtitle={`${backup().name} · ${shortAddress(backup().address)}`}
             />
             <Text style={{ fontSize: 13, color: palette().accentOrange, fontWeight: "600" }}>
               {backup().phrase}
@@ -82,32 +82,32 @@ export function HomeScreen() {
       </If>
 
       <If
-        when={selectedAccount()}
+        when={selectedWallet()}
         else={
           <Card>
             <SectionTitle
-              title={`No ${network()} account yet`}
+              title={`No ${network()} wallet yet`}
               subtitle="Add a watch-only Stellar address or create/import a protected wallet below."
             />
           </Card>
         }
       >
-        {(acct) => (
+        {(w) => (
           <Card gap={10}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <View style={{ gap: 2 }}>
                 <Text style={{ fontSize: 16, fontWeight: "700", color: palette().contentPrimary }}>
-                  {acct().label}
+                  {w().name}
                 </Text>
                 <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                  {`${shortAddress(acct().address)} · ${acct().protected ? "Protected signer" : "Watch-only"}`}
+                  {`${shortAddress(w().address)} · ${w().protected ? "Protected signer" : "Watch-only"}`}
                 </Text>
               </View>
               <SecondaryButton
                 label="Copy address"
                 onPress={() => {
-                  void Clipboard.writeText(acct().address);
-                  statusBanner.set(`Copied ${shortAddress(acct().address)}`);
+                  void Clipboard.writeText(w().address);
+                  statusBanner.set(`Copied ${shortAddress(w().address)}`);
                 }}
               />
             </View>
@@ -126,11 +126,11 @@ export function HomeScreen() {
               <Text style={{ fontSize: 24, fontWeight: "700", color: palette().contentPrimary }}>
                 {discreetMode()
                   ? "•••• XLM"
-                  : snapshot()
-                    ? `${snapshot()!.xlmBalance} XLM`
+                  : balanceSnapshot()
+                    ? `${balanceSnapshot()!.xlmBalance} XLM`
                     : "Not loaded"}
               </Text>
-              <If when={snapshot()}>
+              <If when={balanceSnapshot()}>
                 {(snap) => (
                   <Text style={{ fontSize: 11, color: palette().contentMuted }}>
                     {snap().exists
@@ -141,9 +141,27 @@ export function HomeScreen() {
               </If>
             </View>
 
+            <If when={(balanceSnapshot()?.assets.filter((a) => a.identity !== "XLM").length ?? 0) > 0}>
+              <View style={{ gap: 4 }}>
+                <Text style={{ fontSize: 12, fontWeight: "600", color: palette().contentSecondary }}>
+                  Issued Assets
+                </Text>
+                <Each
+                  of={balanceSnapshot()!.assets.filter((a) => a.identity !== "XLM")}
+                  key={(a) => a.identity}
+                >
+                  {(asset) => (
+                    <Text style={{ fontSize: 12, color: palette().contentPrimary }}>
+                      {discreetMode() ? `${asset().identity}: ••••` : `${asset().identity}: ${asset().balance}`}
+                    </Text>
+                  )}
+                </Each>
+              </View>
+            </If>
+
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
               <PrimaryButton label="Refresh" onPress={() => void refreshHorizon()} />
-              <PrimaryButton label="Send / Sign" onPress={() => sendMode.set(true)} />
+              <PrimaryButton label="Send / Trade" onPress={() => sendMode.set(true)} />
               <SecondaryButton label="Receive QR" onPress={() => receiveMode.set(true)} />
               <If when={network() === "testnet"}>
                 <SecondaryButton
@@ -152,62 +170,39 @@ export function HomeScreen() {
                 />
               </If>
               <SecondaryButton
-                label="Remove account"
+                label="Remove wallet"
                 danger={true}
-                onPress={() => deleteSelectedAccount()}
+                onPress={removeSelectedWallet}
               />
             </View>
-
-            <If when={(snapshot()?.assets.length ?? 0) > 0}>
-              <View style={{ gap: 6, paddingTop: 4 }}>
-                <Text style={{ fontSize: 13, fontWeight: "600", color: palette().contentSecondary }}>
-                  Assets
-                </Text>
-                <Each of={snapshot()?.assets ?? []} key={(a) => `${a.code}:${a.issuer ?? "native"}`}>
-                  {(asset) => (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        paddingVertical: 6,
-                        borderTopWidth: 1,
-                        borderColor: palette().border,
-                      }}
-                    >
-                      <Text style={{ color: palette().contentPrimary, fontWeight: "600" }}>
-                        {asset().isNative ? "XLM (Native)" : `${asset().code} · ${shortAddress(asset().issuer ?? "")}`}
-                      </Text>
-                      <Text style={{ color: palette().contentPrimary }}>
-                        {discreetMode() ? "••••" : asset().balance}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
           </Card>
         )}
       </If>
 
-      <If when={accounts().length > 1}>
+      <If when={wallets().length > 1}>
         <Card gap={8}>
-          <SectionTitle title="Accounts on this network" />
-          <Each of={accounts()} key={(a) => a.id}>
-            {(item) => (
-              <SecondaryButton
-                label={`${item().label} (${shortAddress(item().address)})${item().id === selectedAccount()?.id ? " ✓" : ""}`}
-                onPress={() => selectAccount(item().id)}
-              />
-            )}
-          </Each>
+          <SectionTitle title="Wallets" />
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <Each of={wallets()} key={(w) => w.name}>
+              {(item) => (
+                <SecondaryButton
+                  label={`${item().name} (${shortAddress(item().address)})`}
+                  onPress={() => selectWallet(item().name)}
+                />
+              )}
+            </Each>
+          </View>
         </Card>
       </If>
 
       <Card gap={10}>
-        <SectionTitle title="Add wallet or watch account" />
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        <SectionTitle
+          title="Add wallet or watch account"
+          subtitle="Stored in fresnica-client WalletStorage (zero plaintext secrets)"
+        />
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           <SecondaryButton
-            label={addMode() === "watch" ? "Watch G... ✓" : "Watch G..."}
+            label={addMode() === "watch" ? "Watch-only ✓" : "Watch-only"}
             onPress={() => addMode.set("watch")}
           />
           <SecondaryButton
@@ -215,14 +210,14 @@ export function HomeScreen() {
             onPress={() => addMode.set("create")}
           />
           <SecondaryButton
-            label={addMode() === "import" ? "Import S... ✓" : "Import S..."}
+            label={addMode() === "import" ? "Import secret ✓" : "Import secret"}
             onPress={() => addMode.set("import")}
           />
         </View>
 
         <FieldInput
-          label="Account label"
-          placeholder="e.g. Main Wallet"
+          label="Wallet name"
+          placeholder="Primary"
           value={labelInput()}
           onChange={(v) => labelInput.set(v)}
         />
@@ -231,7 +226,7 @@ export function HomeScreen() {
           <View style={{ gap: 10 }}>
             <FieldInput
               label="Public Stellar address"
-              placeholder="G... or C..."
+              placeholder="G..."
               value={addressInput()}
               onChange={(v) => addressInput.set(v)}
             />
@@ -243,7 +238,7 @@ export function HomeScreen() {
           <View style={{ gap: 10 }}>
             <FieldInput
               label="Passcode"
-              placeholder="Passcode to protect wallet"
+              placeholder="At least 4 characters"
               value={passcodeInput()}
               masked={true}
               onChange={(v) => passcodeInput.set(v)}
@@ -255,7 +250,7 @@ export function HomeScreen() {
         <If when={addMode() === "import"}>
           <View style={{ gap: 10 }}>
             <FieldInput
-              label="Secret key"
+              label="Secret key (S...)"
               placeholder="S..."
               value={secretInput()}
               masked={true}
@@ -263,12 +258,12 @@ export function HomeScreen() {
             />
             <FieldInput
               label="Passcode"
-              placeholder="Passcode to protect secret"
+              placeholder="Protect imported key"
               value={passcodeInput()}
               masked={true}
               onChange={(v) => passcodeInput.set(v)}
             />
-            <PrimaryButton label="Import protected wallet" onPress={handleImportSecret} />
+            <PrimaryButton label="Import secret key" onPress={handleImportSecret} />
           </View>
         </If>
       </Card>

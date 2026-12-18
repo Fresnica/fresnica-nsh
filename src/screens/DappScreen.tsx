@@ -1,17 +1,15 @@
 import { Text, View, WebView, signal } from "nsh";
-import { FresnicaTx } from "fresnica/native";
 import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
-import { networkPassphrase } from "../horizon";
 import {
   dappGrants,
   grantDapp,
-  network,
+  inspectExternalXdr,
   palette,
   revokeDapp,
-  selectedAccount,
+  selectedWallet,
   shortAddress,
-  signAndJournalMessage,
-  signAndSubmitTestnetXdr,
+  signExternalXdr,
+  signSep53Message,
 } from "../state/wallet";
 
 const BRIDGE_JS = `
@@ -75,10 +73,8 @@ export function DappScreen() {
       }
       let decodedSummary: string | undefined;
       if (msg.method === "signTransaction") {
-        const rev = JSON.parse(
-          FresnicaTx.inspectTransactionXdr(msg.xdr ?? "", networkPassphrase(network())),
-        ) as { feeStroops: number; operations: Array<{ summary: string }> };
-        decodedSummary = `${rev.operations.map((o) => o.summary).join("; ")} (fee ${rev.feeStroops} stroops)`;
+        const rev = inspectExternalXdr(msg.xdr ?? "");
+        decodedSummary = `${rev.operations.join(", ")} (fee ${rev.feeStroops} stroops, seq ${rev.sequence})`;
       }
       pendingReq.set({
         id: msg.id,
@@ -96,40 +92,32 @@ export function DappScreen() {
     }
   };
 
-  const handleApprovePending = async () => {
+  const handleApprovePending = () => {
     const req = pendingReq();
-    const acct = selectedAccount();
-    if (!req || !acct) return;
+    const w = selectedWallet();
+    if (!req || !w) return;
     if (req.method === "getPublicKey") {
-      bridgeMessage.set(`Shared ${shortAddress(acct.address)} with ${req.origin}`);
+      bridgeMessage.set(`Shared ${shortAddress(w.address)} with ${req.origin}`);
       pendingReq.set(null);
       return;
     }
-    if (req.method === "signTransaction") {
-      const res = await signAndSubmitTestnetXdr(
-        req.xdr,
-        dappPasscode(),
-        "dapp-tx",
-        req.decodedSummary ?? req.origin,
-        false,
-      );
-      if (!res.ok) {
-        bridgeMessage.set(res.error ?? "Transaction rejected");
-        return;
+    try {
+      if (req.method === "signTransaction") {
+        const signedXdr = signExternalXdr(
+          req.xdr,
+          dappPasscode(),
+          req.decodedSummary ?? req.origin,
+        );
+        bridgeMessage.set(`Signed tx for ${req.origin}: ${signedXdr.slice(0, 32)}...`);
+      } else {
+        const res = signSep53Message(req.message, dappPasscode());
+        bridgeMessage.set(`Signed SEP-53 message for ${req.origin}: ${res.signature}`);
       }
-      bridgeMessage.set(`Signed tx for ${req.origin}: ${res.signedXdr?.slice(0, 32)}...`);
       dappPasscode.set("");
       pendingReq.set(null);
-      return;
+    } catch (err) {
+      bridgeMessage.set(err instanceof Error ? err.message : String(err));
     }
-    const res = signAndJournalMessage(req.message, dappPasscode(), "dapp-sep53");
-    if (!res.ok) {
-      bridgeMessage.set(res.error ?? "Signature rejected");
-      return;
-    }
-    bridgeMessage.set(`Signed SEP-53 message for ${req.origin}: ${res.signature}`);
-    dappPasscode.set("");
-    pendingReq.set(null);
   };
 
   return (
@@ -138,9 +126,9 @@ export function DappScreen() {
         <SectionTitle
           title="Controlled dApp Browser"
           subtitle={
-            selectedAccount()
-              ? `Exact HTTPS origin isolation for ${shortAddress(selectedAccount()!.address)}`
-              : "Select or create an account first"
+            selectedWallet()
+              ? `Exact HTTPS origin isolation for ${selectedWallet()!.name} (${shortAddress(selectedWallet()!.address)})`
+              : "Select or create a wallet first"
           }
         />
         <FieldInput
@@ -181,7 +169,7 @@ export function DappScreen() {
               </View>
             </If>
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <PrimaryButton label="Approve request" onPress={() => void handleApprovePending()} />
+              <PrimaryButton label="Approve request" onPress={handleApprovePending} />
               <SecondaryButton
                 label="Reject"
                 onPress={() => {
@@ -229,11 +217,11 @@ export function DappScreen() {
           when={dappGrants().length > 0}
           else={
             <Text style={{ fontSize: 13, color: palette().contentMuted }}>
-              No granted dApp origins for this account.
+              No granted dApp origins for this wallet.
             </Text>
           }
         >
-          <Each of={dappGrants()} key={(g) => `${g.accountId}:${g.origin}`}>
+          <Each of={dappGrants()} key={(g) => `${g.walletName}:${g.origin}`}>
             {(grant) => (
               <View
                 style={{

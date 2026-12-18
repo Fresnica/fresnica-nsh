@@ -172,7 +172,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install APK ===", flush=True)
+    print("=== 1. Install APK (0.3.0) ===", flush=True)
     subprocess.run(ADB + ["uninstall", PKG], capture_output=True, timeout=20)
     adb("install", str(APK_PATH), timeout=60)
 
@@ -183,24 +183,24 @@ def main():
 
     tap_label("Settings", exact=True, scroll=False)
     wait_for_text("Fresnica SDK v5", timeout=15)
+    wait_for_text("device-persistent", timeout=15, scroll=True)
     screenshot("02_settings_sdk")
 
-    print("=== 3. Create 12-word protected wallet on Home ===", flush=True)
+    print("=== 3. Create 12-word protected wallet via fresnica-client ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
     wait_for_text("Add wallet or watch account", timeout=15, scroll=True)
     tap_label("Create new", exact=False, scroll=True)
-    fill_input("Account label", "E2EWallet")
+    fill_input("Wallet name", "E2EWallet")
     fill_input("Passcode", "passe2e2026")
     tap_label("Generate 12-word wallet", exact=True, scroll=True)
 
-    # Scroll back up to verify header & backup
     swipe_up_list()
     swipe_up_list()
     wait_for_text("Protected signer", timeout=15)
     wait_for_text("Backup recovery phrase", timeout=15)
     screenshot("03_wallet_created")
 
-    print("=== 4. Force-stop & cold relaunch -> verify redb persistence ===", flush=True)
+    print("=== 4. Force-stop & cold relaunch -> verify WalletStorage persistence ===", flush=True)
     relaunch_ms = launch(cold=True)
     wait_for_text("E2EWallet", timeout=20)
     wait_for_text("Protected signer", timeout=20)
@@ -223,42 +223,44 @@ def main():
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("https://app.stellar.org", timeout=15, scroll=True)
 
-    print("=== 7. Live Testnet Friendbot + Payment XDR build/sign/submit ===", flush=True)
+    print("=== 7. Live Testnet Friendbot + fresnica-client Prepare/Sign/Submit ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
     tap_label("Fund via Friendbot", exact=True, scroll=True)
     live_submitted = False
     try:
-        wait_for_text("Seq:", timeout=35)
+        wait_for_text("Seq:", timeout=40)
         print("FRIENDBOT_OK: 10000 XLM funded", flush=True)
         screenshot("07_friendbot_funded")
-        tap_label("Send / Sign", exact=True, scroll=True)
+
+        tap_label("Send / Trade", exact=True, scroll=True)
         fill_input("Destination address", DEST_TESTNET)
         fill_input("Amount (XLM)", "5")
-        tap_label("Op: Payment (standard)", exact=True, scroll=True)
-        tap_label("Build unsigned XDR", exact=True, scroll=True)
-        wait_for_text("Rust XDR Review", timeout=15, scroll=True)
+        tap_label("Prepare Payment", exact=True, scroll=True)
+        wait_for_text("fresnica-client Payment Review", timeout=30, scroll=True)
+        wait_for_text("fee 0.00001 XLM", timeout=10, scroll=True)
         fill_input("Signing passcode", "passe2e2026")
         tap_label("Sign & Submit (Testnet)", exact=True, scroll=True)
-        wait_for_text("Submitted to Testnet!", timeout=35, scroll=True)
+        wait_for_text("Submitted to Testnet!", timeout=40, scroll=True)
         live_submitted = True
         print("LIVE_TESTNET_SUBMIT_OK", flush=True)
         screenshot("08_testnet_submitted")
     except Exception as exc:
         print(f"LIVE_TESTNET_FALLBACK (offline or Horizon timeout): {exc}", flush=True)
         tap_label("Home", exact=True, scroll=False)
-        tap_label("Send / Sign", exact=True, scroll=True)
-        fill_input("Destination address", DEST_TESTNET)
-        fill_input("Amount (XLM)", "1")
-        tap_label("Build unsigned XDR", exact=True, scroll=True)
-        wait_for_text("Rust XDR Review", timeout=15, scroll=True)
+        tap_label("Send / Trade", exact=True, scroll=True)
+        tap_label("SEP-53 Sign", exact=False, scroll=False)
+        fill_input("Message to sign", "Offline E2E check")
         fill_input("Signing passcode", "passe2e2026")
-        tap_label("Sign locally only", exact=True, scroll=True)
-        wait_for_text("Signed locally:", timeout=15, scroll=True)
-        screenshot("08_signed_local")
+        tap_label("Sign SEP-53 Message", exact=True, scroll=True)
+        wait_for_text("SEP-53 signature:", timeout=15, scroll=True)
+        screenshot("08_sep53_local")
 
     tap_label("Activity", exact=True, scroll=False)
-    wait_for_text("Local submission journal", timeout=15, scroll=True)
-    wait_for_text("submitted" if live_submitted else "signed-local", timeout=15, scroll=True)
+    wait_for_text("Pending & recent submissions", timeout=15, scroll=True)
+    if live_submitted:
+        wait_for_text("submitted", timeout=15, scroll=True)
+    else:
+        wait_for_text("signed-local", timeout=15, scroll=True)
     screenshot("09_activity_journal")
 
     logs = adb("logcat", "-d", timeout=20)

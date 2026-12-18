@@ -1,41 +1,37 @@
 import { Storage, computed, signal } from "nsh";
-import { FresnicaCrypto, FresnicaQr, FresnicaStore } from "fresnica/native";
-import {
-  fetchAccountSnapshot,
-  fetchClaimableBalances,
-  fetchOffers,
-  fetchOperations,
-  fundWithFriendbot,
-  networkPassphrase,
-  submitTransactionXdr,
-} from "../horizon";
+import { FresnicaBridge, FresnicaQr } from "fresnica/native";
 import { paletteOf } from "../theme";
 import type {
-  AccountSnapshot,
-  ClaimableBalanceRecord,
+  BalanceSnapshot,
   ContactRecord,
+  ContractInterfaceInfo,
   DappGrant,
-  HorizonOperation,
+  HistoryOperation,
+  HistorySnapshot,
+  InspectedExternalXdr,
   NetworkId,
-  OfferRecord,
-  ParsedAccount,
+  OfferReview,
+  OrderBookSnapshot,
   ParsedSep7Uri,
+  PaymentReview,
+  PendingTx,
   SdkVersionInfo,
-  SubmissionEntry,
+  Sep53SignatureResult,
+  SessionSubmission,
+  SubmitResult,
   TabId,
   ThemeMode,
-  WalletAccount,
+  TrustlineReview,
+  WalletSummary,
 } from "../types";
 
-let _store: FresnicaStore | null = null;
-export function getStore(): FresnicaStore {
-  if (!_store) _store = new FresnicaStore();
-  return _store;
+let _bridge: FresnicaBridge | null = null;
+export function getBridge(): FresnicaBridge {
+  if (!_bridge) _bridge = new FresnicaBridge();
+  return _bridge;
 }
 
-const PREFS_KEY = "fresnica:prefs:v1";
-
-export const sdkVersion: SdkVersionInfo = JSON.parse(FresnicaCrypto.version()) as SdkVersionInfo;
+const PREFS_KEY = "fresnica:prefs:v2";
 
 export const activeTab = signal<TabId>("home");
 export const sendMode = signal<boolean>(false);
@@ -45,23 +41,24 @@ export const themeMode = signal<ThemeMode>("light");
 export const discreetMode = signal<boolean>(false);
 export const palette = computed(() => paletteOf(themeMode()));
 
-export const accounts = signal<WalletAccount[]>([]);
-export const selectedAccountId = signal<string | null>(null);
-export const selectedAccount = computed(
-  () => accounts().find((a) => a.id === selectedAccountId()) ?? accounts()[0] ?? null,
+export const wallets = signal<WalletSummary[]>([]);
+export const selectedWalletName = signal<string | null>(null);
+export const selectedWallet = computed(
+  () => wallets().find((w) => w.name === selectedWalletName()) ?? wallets()[0] ?? null,
 );
 
-export const snapshot = signal<AccountSnapshot | null>(null);
-export const operations = signal<HorizonOperation[]>([]);
-export const claimables = signal<ClaimableBalanceRecord[]>([]);
-export const offers = signal<OfferRecord[]>([]);
-export const submissions = signal<SubmissionEntry[]>([]);
+export const balanceSnapshot = signal<BalanceSnapshot | null>(null);
+export const historyOps = signal<HistoryOperation[]>([]);
+export const pendingTxs = signal<PendingTx[]>([]);
+export const sessionSubmissions = signal<SessionSubmission[]>([]);
 export const dappGrants = signal<DappGrant[]>([]);
 export const contacts = signal<ContactRecord[]>([]);
+export const sdkVersion = signal<SdkVersionInfo>({ sdkApiVersion: 5, coreClientApiVersion: 1 });
+export const storagePersistent = signal<boolean>(false);
 
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
-export const lastCreatedMnemonic = signal<{ address: string; phrase: string } | null>(null);
+export const lastCreatedMnemonic = signal<{ name: string; address: string; phrase: string } | null>(null);
 
 export function shortAddress(address: string): string {
   if (address.length <= 12) return address;
@@ -76,6 +73,7 @@ async function savePrefs(): Promise<void> {
         network: network(),
         themeMode: themeMode(),
         discreetMode: discreetMode(),
+        selectedWalletName: selectedWalletName(),
       }),
     );
   } catch {
@@ -83,27 +81,28 @@ async function savePrefs(): Promise<void> {
   }
 }
 
-export function reloadAccountScopedState(): void {
+export function reloadWalletScopedState(): void {
+  const b = getBridge();
   const net = network();
-  const list = JSON.parse(getStore().listAccounts(net)) as WalletAccount[];
-  accounts.set(list);
-  const current = list.find((a) => a.id === selectedAccountId()) ?? list[0] ?? null;
-  selectedAccountId.set(current ? current.id : null);
+  const list = JSON.parse(b.listWallets(net)) as WalletSummary[];
+  wallets.set(list);
+  const current = list.find((w) => w.name === selectedWalletName()) ?? list[0] ?? null;
+  selectedWalletName.set(current ? current.name : null);
 
+  pendingTxs.set(JSON.parse(b.listPendingTransactions(net)) as PendingTx[]);
   if (current) {
-    dappGrants.set(JSON.parse(getStore().listDappGrants(net, current.id)) as DappGrant[]);
-    submissions.set(JSON.parse(getStore().listSubmissions(net, current.id)) as SubmissionEntry[]);
+    dappGrants.set(JSON.parse(b.listDappGrants(net, current.name)) as DappGrant[]);
   } else {
     dappGrants.set([]);
-    submissions.set([]);
-    claimables.set([]);
-    offers.set([]);
-    snapshot.set(null);
-    operations.set([]);
+    balanceSnapshot.set(null);
+    historyOps.set([]);
   }
 }
 
 export async function bootstrapWallet(): Promise<void> {
+  const b = getBridge();
+  sdkVersion.set(JSON.parse(b.sdkVersion()) as SdkVersionInfo);
+  storagePersistent.set(b.persistent);
   try {
     const raw = await Storage.getItem(PREFS_KEY);
     if (raw) {
@@ -111,6 +110,7 @@ export async function bootstrapWallet(): Promise<void> {
         network?: NetworkId;
         themeMode?: ThemeMode;
         discreetMode?: boolean;
+        selectedWalletName?: string | null;
       };
       if (parsed.network === "testnet" || parsed.network === "mainnet") {
         network.set(parsed.network);
@@ -121,36 +121,38 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.discreetMode === "boolean") {
         discreetMode.set(parsed.discreetMode);
       }
+      if (typeof parsed.selectedWalletName === "string") {
+        selectedWalletName.set(parsed.selectedWalletName);
+      }
     }
   } catch {
-    // Ignore corrupt pref
+    // Ignore corrupt prefs
   }
-  contacts.set(JSON.parse(getStore().listContacts()) as ContactRecord[]);
-  reloadAccountScopedState();
+  contacts.set(JSON.parse(b.listContacts()) as ContactRecord[]);
+  reloadWalletScopedState();
 }
 
-export function selectAccount(accountId: string): void {
-  selectedAccountId.set(accountId);
+export function selectWallet(name: string): void {
+  selectedWalletName.set(name);
   sendMode.set(false);
   receiveMode.set(false);
-  snapshot.set(null);
-  operations.set([]);
-  claimables.set([]);
-  offers.set([]);
-  reloadAccountScopedState();
+  balanceSnapshot.set(null);
+  historyOps.set([]);
+  reloadWalletScopedState();
+  void savePrefs();
 }
 
 export async function setNetwork(next: NetworkId): Promise<void> {
   if (network() === next) return;
   network.set(next);
-  selectedAccountId.set(null);
+  selectedWalletName.set(null);
   sendMode.set(false);
   receiveMode.set(false);
-  snapshot.set(null);
-  operations.set([]);
+  balanceSnapshot.set(null);
+  historyOps.set([]);
   errorBanner.set(null);
   statusBanner.set(`Switched to ${next}`);
-  reloadAccountScopedState();
+  reloadWalletScopedState();
   await savePrefs();
 }
 
@@ -164,28 +166,23 @@ export async function toggleDiscreet(): Promise<void> {
   await savePrefs();
 }
 
-export function addWatchOnlyAccount(addressInput: string, labelInput: string): boolean {
+function defaultWalletName(prefix: string): string {
+  const n = wallets().length + 1;
+  return `${prefix}-${n}`;
+}
+
+export function addWatchOnlyWallet(addressInput: string, nameInput: string): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
-    const parsed = JSON.parse(FresnicaCrypto.parseAccount(addressInput.trim())) as ParsedAccount;
-    const id = `${parsed.address.slice(0, 8)}-${Date.now()}`;
+    const label = nameInput.trim() || defaultWalletName("Watch");
     const saved = JSON.parse(
-      getStore().upsertAccount(
-        JSON.stringify({
-          id,
-          network: network(),
-          label: labelInput.trim() || "Watch account",
-          address: parsed.address,
-          kind: parsed.kind,
-          protected: false,
-          createdAt: Date.now(),
-        }),
-      ),
-    ) as WalletAccount;
-    reloadAccountScopedState();
-    selectedAccountId.set(saved.id);
-    statusBanner.set(`Added watch-only account ${shortAddress(saved.address)}`);
+      getBridge().addWatchWallet(network(), label, addressInput.trim()),
+    ) as WalletSummary;
+    selectedWalletName.set(saved.name);
+    reloadWalletScopedState();
+    void savePrefs();
+    statusBanner.set(`Added watch-only wallet ${saved.name} (${shortAddress(saved.address)})`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -193,34 +190,23 @@ export function addWatchOnlyAccount(addressInput: string, labelInput: string): b
   }
 }
 
-export function createProtectedAccount(labelInput: string, passcode: string): boolean {
+export function createProtectedWallet(nameInput: string, passcode: string): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
-    const res = JSON.parse(FresnicaCrypto.generateWallet(12, passcode)) as {
-      phrase: string;
-      publicKey: string;
-      envelopeJson: string;
-    };
-    const id = `${res.publicKey.slice(0, 8)}-${Date.now()}`;
-    const saved = JSON.parse(
-      getStore().upsertAccount(
-        JSON.stringify({
-          id,
-          network: network(),
-          label: labelInput.trim() || "Protected wallet",
-          address: res.publicKey,
-          kind: "classic",
-          protected: true,
-          envelopeJson: res.envelopeJson,
-          createdAt: Date.now(),
-        }),
-      ),
-    ) as WalletAccount;
-    lastCreatedMnemonic.set({ address: res.publicKey, phrase: res.phrase });
-    reloadAccountScopedState();
-    selectedAccountId.set(saved.id);
-    statusBanner.set(`Created protected wallet ${shortAddress(saved.address)}`);
+    const label = nameInput.trim() || defaultWalletName("Wallet");
+    const res = JSON.parse(
+      getBridge().createMnemonicWallet(network(), label, passcode),
+    ) as { wallet: WalletSummary; phrase: string };
+    lastCreatedMnemonic.set({
+      name: res.wallet.name,
+      address: res.wallet.address,
+      phrase: res.phrase,
+    });
+    selectedWalletName.set(res.wallet.name);
+    reloadWalletScopedState();
+    void savePrefs();
+    statusBanner.set(`Created protected wallet ${res.wallet.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -228,32 +214,22 @@ export function createProtectedAccount(labelInput: string, passcode: string): bo
   }
 }
 
-export function importSecretAccount(labelInput: string, secret: string, passcode: string): boolean {
+export function importSecretWallet(
+  nameInput: string,
+  secret: string,
+  passcode: string,
+): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
-    const res = JSON.parse(FresnicaCrypto.importSecret(secret.trim(), passcode)) as {
-      publicKey: string;
-      envelopeJson: string;
-    };
-    const id = `${res.publicKey.slice(0, 8)}-${Date.now()}`;
+    const label = nameInput.trim() || defaultWalletName("Imported");
     const saved = JSON.parse(
-      getStore().upsertAccount(
-        JSON.stringify({
-          id,
-          network: network(),
-          label: labelInput.trim() || "Imported wallet",
-          address: res.publicKey,
-          kind: "classic",
-          protected: true,
-          envelopeJson: res.envelopeJson,
-          createdAt: Date.now(),
-        }),
-      ),
-    ) as WalletAccount;
-    reloadAccountScopedState();
-    selectedAccountId.set(saved.id);
-    statusBanner.set(`Imported protected wallet ${shortAddress(saved.address)}`);
+      getBridge().importSecretWallet(network(), label, secret.trim(), passcode),
+    ) as WalletSummary;
+    selectedWalletName.set(saved.name);
+    reloadWalletScopedState();
+    void savePrefs();
+    statusBanner.set(`Imported protected wallet ${saved.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -261,193 +237,271 @@ export function importSecretAccount(labelInput: string, secret: string, passcode
   }
 }
 
-export function deleteSelectedAccount(): void {
-  const acct = selectedAccount();
-  if (!acct) return;
+export function removeSelectedWallet(): void {
+  const w = selectedWallet();
+  if (!w) return;
   errorBanner.set(null);
-  getStore().removeAccount(network(), acct.id);
-  lastCreatedMnemonic.set(null);
-  reloadAccountScopedState();
-  statusBanner.set(`Removed account ${shortAddress(acct.address)} and cleared scoped grants`);
+  try {
+    getBridge().removeWallet(network(), w.name);
+    if (lastCreatedMnemonic()?.name === w.name) {
+      lastCreatedMnemonic.set(null);
+    }
+    selectedWalletName.set(null);
+    balanceSnapshot.set(null);
+    historyOps.set([]);
+    reloadWalletScopedState();
+    void savePrefs();
+    statusBanner.set(`Removed wallet ${w.name}`);
+  } catch (err) {
+    errorBanner.set(err instanceof Error ? err.message : String(err));
+  }
 }
 
 export async function refreshHorizon(): Promise<void> {
-  const acct = selectedAccount();
-  if (!acct) return;
+  const w = selectedWallet();
+  if (!w) {
+    errorBanner.set("Add or select a wallet before refreshing");
+    return;
+  }
   errorBanner.set(null);
-  const net = network();
-  const [snapRes, opsRes, claimList, offerList] = await Promise.all([
-    fetchAccountSnapshot(getStore(), net, acct.id, acct.address),
-    fetchOperations(getStore(), net, acct.id, acct.address),
-    fetchClaimableBalances(net, acct.address),
-    fetchOffers(net, acct.address),
-  ]);
-  if (snapRes.snapshot) snapshot.set(snapRes.snapshot);
-  operations.set(opsRes.operations);
-  claimables.set(claimList);
-  offers.set(offerList);
-  if (snapRes.error) errorBanner.set(snapRes.error);
-  else statusBanner.set(`Updated balances for ${shortAddress(acct.address)}`);
+  statusBanner.set(`Syncing ${w.name} on ${network()}...`);
+  const b = getBridge();
+  try {
+    const balRaw = await b.fetchBalances(network(), w.name);
+    const bal = JSON.parse(balRaw) as BalanceSnapshot;
+    balanceSnapshot.set(bal);
+    if (bal.fromCache && bal.warning) {
+      statusBanner.set(`Offline cache loaded (${bal.warning})`);
+    } else {
+      statusBanner.set(`Synced ${bal.xlmBalance} XLM · Seq ${bal.sequence}`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const lower = msg.toLowerCase();
+    if (lower.includes("404") || lower.includes("not found") || lower.includes("does not exist")) {
+      balanceSnapshot.set({
+        exists: false,
+        fromCache: false,
+        sequence: "0",
+        subentryCount: 0,
+        xlmBalance: "0",
+        assets: [],
+      });
+      statusBanner.set(`Account ${shortAddress(w.address)} is unfunded on ${network()}`);
+    } else {
+      errorBanner.set(msg);
+      statusBanner.set(null);
+      return;
+    }
+  }
+
+  try {
+    const histRaw = await b.fetchHistory(network(), w.name, 20);
+    const hist = JSON.parse(histRaw) as HistorySnapshot;
+    historyOps.set(hist.operations);
+  } catch {
+    historyOps.set([]);
+  }
+  pendingTxs.set(JSON.parse(b.listPendingTransactions(network())) as PendingTx[]);
 }
 
 export async function fundSelectedTestnetAccount(): Promise<void> {
-  const acct = selectedAccount();
-  if (!acct) return;
+  const w = selectedWallet();
+  if (!w) return;
   if (network() !== "testnet") {
-    errorBanner.set("Friendbot only supports Testnet");
+    errorBanner.set("Friendbot funding is available on Testnet only");
     return;
   }
   errorBanner.set(null);
-  statusBanner.set("Requesting Testnet Friendbot funding...");
-  const res = await fundWithFriendbot(acct.address);
-  if (!res.ok) {
-    errorBanner.set(res.error ?? "Friendbot funding failed");
-    return;
-  }
-  statusBanner.set(`Friendbot funded ${shortAddress(acct.address)}`);
-  await refreshHorizon();
-}
-
-export function signAndJournalMessage(
-  messageText: string,
-  passcode: string,
-  kind = "sep53-message",
-): { ok: boolean; signature?: string; error?: string } {
-  const acct = selectedAccount();
-  if (!acct || !acct.protected || !acct.envelopeJson) {
-    return { ok: false, error: "Selected account has no protected signer" };
-  }
-  if (network() !== "testnet") {
-    return { ok: false, error: "Mainnet signing is locked in read-only preview mode" };
-  }
+  statusBanner.set(`Funding ${shortAddress(w.address)} via Friendbot...`);
   try {
-    const valid = FresnicaCrypto.verifyPasscode(acct.envelopeJson, acct.address, passcode);
-    if (!valid) {
-      return { ok: false, error: "Incorrect passcode" };
-    }
-    const msgB64 = btoa(messageText);
-    const signed = JSON.parse(
-      FresnicaCrypto.signMessage(acct.envelopeJson, acct.address, passcode, msgB64),
-    ) as { signature: string };
-    const txHash = `${kind}-${Date.now()}`;
-    getStore().recordSubmission(
-      JSON.stringify({
-        txHash,
-        network: network(),
-        accountId: acct.id,
-        kind,
-        status: "signed-local",
-        summary: `${kind}: ${messageText.slice(0, 40)}`,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }),
-    );
-    reloadAccountScopedState();
-    return { ok: true, signature: signed.signature };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-export async function signAndSubmitTestnetXdr(
-  unsignedXdrB64: string,
-  passcode: string,
-  kind: string,
-  summary: string,
-  submitToNetwork: boolean,
-): Promise<{ ok: boolean; signedXdr?: string; hash?: string; ledger?: number; error?: string }> {
-  const acct = selectedAccount();
-  if (!acct || !acct.protected || !acct.envelopeJson) {
-    return { ok: false, error: "Selected account has no protected signer" };
-  }
-  if (network() !== "testnet") {
-    return { ok: false, error: "Mainnet transaction signing is locked in read-only preview mode" };
-  }
-  try {
-    const valid = FresnicaCrypto.verifyPasscode(acct.envelopeJson, acct.address, passcode);
-    if (!valid) {
-      return { ok: false, error: "Incorrect passcode" };
-    }
-    const signed = JSON.parse(
-      FresnicaCrypto.signTransactionXdr(
-        acct.envelopeJson,
-        acct.address,
-        passcode,
-        unsignedXdrB64,
-        networkPassphrase(network()),
-      ),
-    ) as { signedXdr: string };
-
-    if (!submitToNetwork) {
-      const localHash = `xdr-${Date.now()}`;
-      getStore().recordSubmission(
-        JSON.stringify({
-          txHash: localHash,
-          network: network(),
-          accountId: acct.id,
-          kind,
-          status: "signed-local",
-          summary,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        }),
-      );
-      reloadAccountScopedState();
-      return { ok: true, signedXdr: signed.signedXdr, hash: localHash };
-    }
-
-    const pendingKey = `pending-${Date.now()}`;
-    getStore().recordSubmission(
-      JSON.stringify({
-        txHash: pendingKey,
-        network: network(),
-        accountId: acct.id,
-        kind,
-        status: "pending",
-        summary,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }),
-    );
-    reloadAccountScopedState();
-
-    const subRes = await submitTransactionXdr(network(), signed.signedXdr);
-    if (!subRes.ok) {
-      getStore().recordSubmission(
-        JSON.stringify({
-          txHash: pendingKey,
-          network: network(),
-          accountId: acct.id,
-          kind,
-          status: "failed",
-          summary: `${summary} (${subRes.error ?? "rejected"})`,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        }),
-      );
-      reloadAccountScopedState();
-      return { ok: false, signedXdr: signed.signedXdr, error: subRes.error };
-    }
-
-    const realHash = subRes.hash ?? pendingKey;
-    getStore().recordSubmission(
-      JSON.stringify({
-        txHash: realHash,
-        network: network(),
-        accountId: acct.id,
-        kind,
-        status: "submitted",
-        summary: `${summary} · ledger ${subRes.ledger ?? "?"}`,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }),
-    );
-    reloadAccountScopedState();
+    await getBridge().fundTestnetFriendbot(w.address);
     await refreshHorizon();
-    return { ok: true, signedXdr: signed.signedXdr, hash: realHash, ledger: subRes.ledger };
+    statusBanner.set(`Funded ${w.name} on Testnet`);
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    errorBanner.set(err instanceof Error ? err.message : String(err));
   }
+}
+
+export function pushSessionSubmission(entry: SessionSubmission): void {
+  sessionSubmissions.set([entry, ...sessionSubmissions()].slice(0, 20));
+}
+
+export async function preparePaymentOp(
+  destination: string,
+  amount: string,
+  memo: string,
+): Promise<{ prepId: string; review: PaymentReview }> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().preparePayment(
+    network(),
+    w.name,
+    destination.trim(),
+    amount.trim(),
+    memo.trim(),
+  );
+  return JSON.parse(raw) as { prepId: string; review: PaymentReview };
+}
+
+export async function submitPaymentOp(
+  prepId: string,
+  passcode: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const raw = await getBridge().submitPreparedPayment(network(), prepId, passcode);
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `pay-${Date.now()}`,
+    kind: "payment",
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function prepareTrustlineOp(
+  asset: string,
+  actionKind: "add" | "limit" | "remove",
+  limit: string,
+): Promise<{ prepId: string; review: TrustlineReview }> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().prepareTrustline(
+    network(),
+    w.name,
+    asset.trim(),
+    actionKind,
+    limit.trim(),
+  );
+  return JSON.parse(raw) as { prepId: string; review: TrustlineReview };
+}
+
+export async function submitTrustlineOp(
+  prepId: string,
+  passcode: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const raw = await getBridge().submitPreparedTrustline(network(), prepId, passcode);
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `trust-${Date.now()}`,
+    kind: "change_trust",
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function prepareOfferOp(
+  side: "buy" | "sell",
+  base: string,
+  counter: string,
+  amount: string,
+  price: string,
+): Promise<{ prepId: string; review: OfferReview }> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().prepareOffer(
+    network(),
+    w.name,
+    side,
+    base.trim(),
+    counter.trim(),
+    amount.trim(),
+    price.trim(),
+  );
+  return JSON.parse(raw) as { prepId: string; review: OfferReview };
+}
+
+export async function submitOfferOp(
+  prepId: string,
+  passcode: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const raw = await getBridge().submitPreparedOffer(network(), prepId, passcode);
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `offer-${Date.now()}`,
+    kind: "offer",
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function loadOrderBook(base: string, counter: string): Promise<OrderBookSnapshot> {
+  const raw = await getBridge().fetchOrderBook(network(), base.trim(), counter.trim());
+  return JSON.parse(raw) as OrderBookSnapshot;
+}
+
+export async function inspectContractAbi(contractId: string): Promise<ContractInterfaceInfo> {
+  const raw = await getBridge().inspectContract(network(), contractId.trim());
+  return JSON.parse(raw) as ContractInterfaceInfo;
+}
+
+export function signSep53Message(message: string, passcode: string): Sep53SignatureResult {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = getBridge().signSep53Message(network(), w.name, passcode, message);
+  const res = JSON.parse(raw) as Sep53SignatureResult;
+  pushSessionSubmission({
+    id: `sep53-${Date.now()}`,
+    kind: "sep53-message",
+    status: "signed-local",
+    summary: `SEP-53 signed (${message.slice(0, 28)})`,
+    hash: res.signature.slice(0, 20),
+  });
+  return res;
+}
+
+export function inspectExternalXdr(txXdrB64: string): InspectedExternalXdr {
+  return JSON.parse(getBridge().inspectExternalXdr(txXdrB64, network())) as InspectedExternalXdr;
+}
+
+export function signExternalXdr(
+  txXdrB64: string,
+  passcode: string,
+  summary: string,
+): string {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const res = JSON.parse(
+    getBridge().signExternalXdr(network(), w.name, passcode, txXdrB64),
+  ) as { signedXdr: string };
+  pushSessionSubmission({
+    id: `dapp-tx-${Date.now()}`,
+    kind: "dapp-xdr",
+    status: "signed-local",
+    summary,
+    hash: res.signedXdr.slice(0, 20),
+  });
+  return res.signedXdr;
+}
+
+export function parseSep7Uri(raw: string): ParsedSep7Uri {
+  return JSON.parse(getBridge().parseSep7Uri(raw)) as ParsedSep7Uri;
+}
+
+export function buildSep7PayUri(params: {
+  destination: string;
+  amount?: string;
+  memo?: string;
+  network?: NetworkId;
+}): string {
+  return getBridge().buildSep7PayUri(JSON.stringify(params));
 }
 
 export async function decodeQrFromPickedFile(
@@ -462,21 +516,21 @@ export async function decodeQrFromPickedFile(
 }
 
 export function grantDapp(originInput: string): boolean {
-  const acct = selectedAccount();
-  if (!acct) {
-    errorBanner.set("Select or create an account before granting dApp access");
+  const w = selectedWallet();
+  if (!w) {
+    errorBanner.set("Select or create a wallet before granting dApp access");
     return false;
   }
   errorBanner.set(null);
   try {
-    getStore().grantDappOrigin(
+    getBridge().grantDappOrigin(
       network(),
-      acct.id,
+      w.name,
       originInput,
       JSON.stringify(["getPublicKey", "signMessage", "signTransaction"]),
     );
-    reloadAccountScopedState();
-    statusBanner.set(`Granted ${originInput} to ${shortAddress(acct.address)}`);
+    reloadWalletScopedState();
+    statusBanner.set(`Granted ${originInput} to ${w.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -485,28 +539,21 @@ export function grantDapp(originInput: string): boolean {
 }
 
 export function revokeDapp(origin: string): void {
-  const acct = selectedAccount();
-  if (!acct) return;
-  getStore().revokeDappOrigin(network(), acct.id, origin);
-  reloadAccountScopedState();
+  const w = selectedWallet();
+  if (!w) return;
+  getBridge().revokeDappOrigin(network(), w.name, origin);
+  reloadWalletScopedState();
   statusBanner.set(`Revoked ${origin}`);
 }
 
 export function addContact(name: string, addressInput: string, memoValue: string): boolean {
   errorBanner.set(null);
   try {
-    const parsed = JSON.parse(FresnicaCrypto.parseAccount(addressInput.trim())) as ParsedAccount;
-    const contact: ContactRecord = {
-      id: `c-${Date.now()}`,
-      name: name.trim(),
-      address: parsed.address,
-      memoType: memoValue.trim() ? "text" : null,
-      memoValue: memoValue.trim() || null,
-      network: network(),
-    };
-    getStore().upsertContact(JSON.stringify(contact));
-    contacts.set(JSON.parse(getStore().listContacts()) as ContactRecord[]);
-    statusBanner.set(`Saved contact ${contact.name}`);
+    const saved = JSON.parse(
+      getBridge().addContact(name.trim(), addressInput.trim(), memoValue.trim()),
+    ) as ContactRecord;
+    contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
+    statusBanner.set(`Saved contact ${saved.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -514,8 +561,8 @@ export function addContact(name: string, addressInput: string, memoValue: string
   }
 }
 
-export function removeContact(id: string): void {
-  getStore().removeContact(id);
-  contacts.set(JSON.parse(getStore().listContacts()) as ContactRecord[]);
-  statusBanner.set("Removed contact");
+export function removeContact(name: string): void {
+  getBridge().removeContact(name);
+  contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
+  statusBanner.set(`Removed contact ${name}`);
 }

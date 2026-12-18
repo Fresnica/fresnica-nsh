@@ -1,12 +1,13 @@
 import { Text, View } from "nsh";
 import { Card, PrimaryButton, SectionTitle } from "../components/Ui";
 import {
-  operations,
+  historyOps,
   palette,
+  pendingTxs,
   refreshHorizon,
-  selectedAccount,
+  selectedWallet,
+  sessionSubmissions,
   shortAddress,
-  submissions,
 } from "../state/wallet";
 
 export function ActivityScreen() {
@@ -17,23 +18,23 @@ export function ActivityScreen() {
           <SectionTitle
             title="Ledger activity"
             subtitle={
-              selectedAccount()
-                ? shortAddress(selectedAccount()!.address)
-                : "Select an account on Home"
+              selectedWallet()
+                ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
+                : "Select a wallet on Home"
             }
           />
           <PrimaryButton label="Refresh activity" onPress={() => void refreshHorizon()} />
         </View>
 
         <If
-          when={operations().length > 0}
+          when={historyOps().length > 0}
           else={
             <Text style={{ fontSize: 13, color: palette().contentMuted }}>
               No Horizon operations loaded yet.
             </Text>
           }
         >
-          <Each of={operations()} key={(op) => op.id}>
+          <Each of={historyOps()} key={(op) => op.operationId}>
             {(op) => (
               <View
                 style={{
@@ -47,7 +48,7 @@ export function ActivityScreen() {
                   {op().summary}
                 </Text>
                 <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                  {`${op().type} · ${op().successful ? "Confirmed" : "Failed"} · ${op().createdAt}`}
+                  {`${op().createdAt} · ${op().txHash.slice(0, 12)}...`}
                 </Text>
               </View>
             )}
@@ -55,38 +56,59 @@ export function ActivityScreen() {
         </If>
       </Card>
 
-      <Card gap={8}>
+      <Card gap={10}>
         <SectionTitle
-          title="Local submission journal (redb)"
-          subtitle="Stored atomically per account and cleared on account removal"
+          title="Pending & recent submissions"
+          subtitle="fresnica-client pending-transactions.json + local session log"
         />
         <If
-          when={submissions().length > 0}
+          when={pendingTxs().length === 0 && sessionSubmissions().length === 0}
           else={
-            <Text style={{ fontSize: 13, color: palette().contentMuted }}>
-              No local signing records for this account.
-            </Text>
+            <View style={{ gap: 8 }}>
+              <Each of={pendingTxs()} key={(p) => p.tx_hash}>
+                {(p) => (
+                  <View
+                    style={{
+                      borderTopWidth: 1,
+                      borderColor: palette().border,
+                      paddingTop: 8,
+                      gap: 2,
+                    }}
+                  >
+                    <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
+                      {`Pending ${p().kind} · ${shortAddress(p().account)}`}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
+                      {`${p().submitted_at} · ${p().tx_hash}`}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+              <Each of={sessionSubmissions()} key={(s) => s.id}>
+                {(entry) => (
+                  <View
+                    style={{
+                      borderTopWidth: 1,
+                      borderColor: palette().border,
+                      paddingTop: 8,
+                      gap: 2,
+                    }}
+                  >
+                    <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
+                      {entry().summary}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
+                      {`${entry().kind} · ${entry().status} · ${entry().hash}`}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
           }
         >
-          <Each of={submissions()} key={(entry) => entry.txHash}>
-            {(entry) => (
-              <View
-                style={{
-                  borderTopWidth: 1,
-                  borderColor: palette().border,
-                  paddingTop: 8,
-                  gap: 2,
-                }}
-              >
-                <Text style={{ fontWeight: "600", color: palette().contentPrimary }}>
-                  {entry().summary}
-                </Text>
-                <Text style={{ fontSize: 12, color: palette().contentSecondary }}>
-                  {`${entry().kind} · ${entry().status} · ${entry().txHash}`}
-                </Text>
-              </View>
-            )}
-          </Each>
+          <Text style={{ fontSize: 13, color: palette().contentMuted }}>
+            No pending or session transactions recorded yet.
+          </Text>
         </If>
       </Card>
     </View>

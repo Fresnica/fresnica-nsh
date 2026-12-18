@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.2.0",
-  "build": 2,
+  "version": "0.3.0",
+  "build": 3,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -45,6 +45,17 @@
           ],
           "methods": [
             "GET"
+          ],
+          "pathPrefix": "/"
+        },
+        {
+          "host": "soroban-testnet.stellar.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET",
+            "POST"
           ],
           "pathPrefix": "/"
         }

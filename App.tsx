@@ -125,9 +125,7 @@ export function FresnicaApp() {
           {(msg) => (
             <View
               style={{
-                backgroundColor: palette().surfaceRaised,
-                borderBottomWidth: 1,
-                borderColor: palette().border,
+                backgroundColor: palette().accentBlueContainer,
                 paddingHorizontal: 16,
                 paddingVertical: 6,
                 flexDirection: "row",
@@ -135,72 +133,67 @@ export function FresnicaApp() {
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: palette().primary, fontSize: 12, flex: 1 }}>{msg()}</Text>
+              <Text style={{ color: palette().accentBlue, fontSize: 12, flex: 1 }}>{msg()}</Text>
               <Button onPress={() => statusBanner.set(null)}>
-                <Text style={{ color: palette().contentSecondary, fontSize: 12 }}>Clear</Text>
+                <Text style={{ color: palette().accentBlue, fontWeight: "700", fontSize: 12 }}>
+                  OK
+                </Text>
               </Button>
             </View>
           )}
         </If>
 
-        <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
-          <If when={!sendMode()} else={<SendScreen />}>
-            <If when={!receiveMode()} else={<ReceiveScreen />}>
-              <View>
-                <If when={activeTab() === "home"}>
-                  <HomeScreen />
-                </If>
-                <If when={activeTab() === "activity"}>
-                  <ActivityScreen />
-                </If>
-                <If when={activeTab() === "dapps"}>
-                  <DappScreen />
-                </If>
-                <If when={activeTab() === "settings"}>
-                  <SettingsScreen />
-                </If>
-              </View>
-            </If>
+        <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 16 }}>
+          <If when={activeTab() === "home" && sendMode()}>
+            <SendScreen />
+          </If>
+          <If when={activeTab() === "home" && !sendMode() && receiveMode()}>
+            <ReceiveScreen />
+          </If>
+          <If when={activeTab() === "home" && !sendMode() && !receiveMode()}>
+            <HomeScreen />
+          </If>
+          <If when={activeTab() === "activity"}>
+            <ActivityScreen />
+          </If>
+          <If when={activeTab() === "dapps"}>
+            <DappScreen />
+          </If>
+          <If when={activeTab() === "settings"}>
+            <SettingsScreen />
           </If>
         </Scroll>
 
         <View
           style={{
             flexDirection: "row",
-            backgroundColor: palette().surface,
             borderTopWidth: 1,
             borderColor: palette().border,
-            paddingVertical: 8,
-            paddingHorizontal: 8,
-            gap: 6,
+            backgroundColor: palette().surface,
           }}
         >
           <Each of={TABS} key={(t) => t.id}>
             {(tab) => (
               <Button
+                style={{
+                  flex: 1,
+                  paddingVertical: 12,
+                  alignItems: "center",
+                  backgroundColor:
+                    activeTab() === tab().id ? palette().accentBlueContainer : palette().surface,
+                }}
                 onPress={() => {
                   sendMode.set(false);
                   receiveMode.set(false);
                   activeTab.set(tab().id);
                 }}
-                style={{
-                  flex: 1,
-                  alignItems: "center",
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor:
-                    activeTab() === tab().id && !sendMode() && !receiveMode()
-                      ? palette().background
-                      : palette().surface,
-                }}
               >
                 <Text
                   style={{
                     fontSize: 13,
-                    fontWeight:
-                      activeTab() === tab().id && !sendMode() && !receiveMode() ? "700" : "500",
+                    fontWeight: activeTab() === tab().id ? "700" : "500",
                     color:
-                      activeTab() === tab().id && !sendMode() && !receiveMode()
+                      activeTab() === tab().id
                         ? palette().primary
                         : palette().contentSecondary,
                   }}
