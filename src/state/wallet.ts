@@ -1,20 +1,25 @@
 import { Storage, computed, signal } from "nsh";
-import { FresnicaCrypto, FresnicaStore } from "fresnica/native";
-
-let _store: FresnicaStore | null = null;
-export function getStore(): FresnicaStore {
-  if (!_store) _store = new FresnicaStore();
-  return _store;
-}
-import { fetchAccountSnapshot, fetchOperations, networkPassphrase } from "../horizon";
+import { FresnicaCrypto, FresnicaQr, FresnicaStore } from "fresnica/native";
+import {
+  fetchAccountSnapshot,
+  fetchClaimableBalances,
+  fetchOffers,
+  fetchOperations,
+  fundWithFriendbot,
+  networkPassphrase,
+  submitTransactionXdr,
+} from "../horizon";
 import { paletteOf } from "../theme";
 import type {
   AccountSnapshot,
+  ClaimableBalanceRecord,
   ContactRecord,
   DappGrant,
   HorizonOperation,
   NetworkId,
+  OfferRecord,
   ParsedAccount,
+  ParsedSep7Uri,
   SdkVersionInfo,
   SubmissionEntry,
   TabId,
@@ -22,12 +27,19 @@ import type {
   WalletAccount,
 } from "../types";
 
+let _store: FresnicaStore | null = null;
+export function getStore(): FresnicaStore {
+  if (!_store) _store = new FresnicaStore();
+  return _store;
+}
+
 const PREFS_KEY = "fresnica:prefs:v1";
 
 export const sdkVersion: SdkVersionInfo = JSON.parse(FresnicaCrypto.version()) as SdkVersionInfo;
 
 export const activeTab = signal<TabId>("home");
 export const sendMode = signal<boolean>(false);
+export const receiveMode = signal<boolean>(false);
 export const network = signal<NetworkId>("testnet");
 export const themeMode = signal<ThemeMode>("light");
 export const discreetMode = signal<boolean>(false);
@@ -41,6 +53,8 @@ export const selectedAccount = computed(
 
 export const snapshot = signal<AccountSnapshot | null>(null);
 export const operations = signal<HorizonOperation[]>([]);
+export const claimables = signal<ClaimableBalanceRecord[]>([]);
+export const offers = signal<OfferRecord[]>([]);
 export const submissions = signal<SubmissionEntry[]>([]);
 export const dappGrants = signal<DappGrant[]>([]);
 export const contacts = signal<ContactRecord[]>([]);
@@ -73,20 +87,17 @@ export function reloadAccountScopedState(): void {
   const net = network();
   const list = JSON.parse(getStore().listAccounts(net)) as WalletAccount[];
   accounts.set(list);
-  const current =
-    list.find((a) => a.id === selectedAccountId()) ?? list[0] ?? null;
+  const current = list.find((a) => a.id === selectedAccountId()) ?? list[0] ?? null;
   selectedAccountId.set(current ? current.id : null);
 
   if (current) {
-    dappGrants.set(
-      JSON.parse(getStore().listDappGrants(net, current.id)) as DappGrant[],
-    );
-    submissions.set(
-      JSON.parse(getStore().listSubmissions(net, current.id)) as SubmissionEntry[],
-    );
+    dappGrants.set(JSON.parse(getStore().listDappGrants(net, current.id)) as DappGrant[]);
+    submissions.set(JSON.parse(getStore().listSubmissions(net, current.id)) as SubmissionEntry[]);
   } else {
     dappGrants.set([]);
     submissions.set([]);
+    claimables.set([]);
+    offers.set([]);
     snapshot.set(null);
     operations.set([]);
   }
@@ -121,8 +132,11 @@ export async function bootstrapWallet(): Promise<void> {
 export function selectAccount(accountId: string): void {
   selectedAccountId.set(accountId);
   sendMode.set(false);
+  receiveMode.set(false);
   snapshot.set(null);
   operations.set([]);
+  claimables.set([]);
+  offers.set([]);
   reloadAccountScopedState();
 }
 
@@ -131,6 +145,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   network.set(next);
   selectedAccountId.set(null);
   sendMode.set(false);
+  receiveMode.set(false);
   snapshot.set(null);
   operations.set([]);
   errorBanner.set(null);
@@ -260,14 +275,37 @@ export async function refreshHorizon(): Promise<void> {
   const acct = selectedAccount();
   if (!acct) return;
   errorBanner.set(null);
-  const [snapRes, opsRes] = await Promise.all([
-    fetchAccountSnapshot(getStore(), network(), acct.id, acct.address),
-    fetchOperations(getStore(), network(), acct.id, acct.address),
+  const net = network();
+  const [snapRes, opsRes, claimList, offerList] = await Promise.all([
+    fetchAccountSnapshot(getStore(), net, acct.id, acct.address),
+    fetchOperations(getStore(), net, acct.id, acct.address),
+    fetchClaimableBalances(net, acct.address),
+    fetchOffers(net, acct.address),
   ]);
   if (snapRes.snapshot) snapshot.set(snapRes.snapshot);
   operations.set(opsRes.operations);
+  claimables.set(claimList);
+  offers.set(offerList);
   if (snapRes.error) errorBanner.set(snapRes.error);
   else statusBanner.set(`Updated balances for ${shortAddress(acct.address)}`);
+}
+
+export async function fundSelectedTestnetAccount(): Promise<void> {
+  const acct = selectedAccount();
+  if (!acct) return;
+  if (network() !== "testnet") {
+    errorBanner.set("Friendbot only supports Testnet");
+    return;
+  }
+  errorBanner.set(null);
+  statusBanner.set("Requesting Testnet Friendbot funding...");
+  const res = await fundWithFriendbot(acct.address);
+  if (!res.ok) {
+    errorBanner.set(res.error ?? "Friendbot funding failed");
+    return;
+  }
+  statusBanner.set(`Friendbot funded ${shortAddress(acct.address)}`);
+  await refreshHorizon();
 }
 
 export function signAndJournalMessage(
@@ -311,10 +349,13 @@ export function signAndJournalMessage(
   }
 }
 
-export function signTransactionXdrPreview(
-  txXdrB64: string,
+export async function signAndSubmitTestnetXdr(
+  unsignedXdrB64: string,
   passcode: string,
-): { ok: boolean; signedXdr?: string; error?: string } {
+  kind: string,
+  summary: string,
+  submitToNetwork: boolean,
+): Promise<{ ok: boolean; signedXdr?: string; hash?: string; ledger?: number; error?: string }> {
   const acct = selectedAccount();
   if (!acct || !acct.protected || !acct.envelopeJson) {
     return { ok: false, error: "Selected account has no protected signer" };
@@ -323,32 +364,101 @@ export function signTransactionXdrPreview(
     return { ok: false, error: "Mainnet transaction signing is locked in read-only preview mode" };
   }
   try {
+    const valid = FresnicaCrypto.verifyPasscode(acct.envelopeJson, acct.address, passcode);
+    if (!valid) {
+      return { ok: false, error: "Incorrect passcode" };
+    }
     const signed = JSON.parse(
       FresnicaCrypto.signTransactionXdr(
         acct.envelopeJson,
         acct.address,
         passcode,
-        txXdrB64,
+        unsignedXdrB64,
         networkPassphrase(network()),
       ),
     ) as { signedXdr: string };
+
+    if (!submitToNetwork) {
+      const localHash = `xdr-${Date.now()}`;
+      getStore().recordSubmission(
+        JSON.stringify({
+          txHash: localHash,
+          network: network(),
+          accountId: acct.id,
+          kind,
+          status: "signed-local",
+          summary,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }),
+      );
+      reloadAccountScopedState();
+      return { ok: true, signedXdr: signed.signedXdr, hash: localHash };
+    }
+
+    const pendingKey = `pending-${Date.now()}`;
     getStore().recordSubmission(
       JSON.stringify({
-        txHash: `xdr-${Date.now()}`,
+        txHash: pendingKey,
         network: network(),
         accountId: acct.id,
-        kind: "transaction-xdr",
-        status: "signed-local",
-        summary: `Signed Testnet XDR (${txXdrB64.length} chars)`,
+        kind,
+        status: "pending",
+        summary,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       }),
     );
     reloadAccountScopedState();
-    return { ok: true, signedXdr: signed.signedXdr };
+
+    const subRes = await submitTransactionXdr(network(), signed.signedXdr);
+    if (!subRes.ok) {
+      getStore().recordSubmission(
+        JSON.stringify({
+          txHash: pendingKey,
+          network: network(),
+          accountId: acct.id,
+          kind,
+          status: "failed",
+          summary: `${summary} (${subRes.error ?? "rejected"})`,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }),
+      );
+      reloadAccountScopedState();
+      return { ok: false, signedXdr: signed.signedXdr, error: subRes.error };
+    }
+
+    const realHash = subRes.hash ?? pendingKey;
+    getStore().recordSubmission(
+      JSON.stringify({
+        txHash: realHash,
+        network: network(),
+        accountId: acct.id,
+        kind,
+        status: "submitted",
+        summary: `${summary} · ledger ${subRes.ledger ?? "?"}`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    );
+    reloadAccountScopedState();
+    await refreshHorizon();
+    return { ok: true, signedXdr: signed.signedXdr, hash: realHash, ledger: subRes.ledger };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+export async function decodeQrFromPickedFile(
+  file: File,
+): Promise<{ raw: string; parsed?: ParsedSep7Uri | null }> {
+  const buf = await file.arrayBuffer();
+  const b64 = Buffer.from(new Uint8Array(buf)).toString("base64");
+  return JSON.parse(FresnicaQr.decodeImageBase64(b64)) as {
+    raw: string;
+    parsed?: ParsedSep7Uri | null;
+  };
 }
 
 export function grantDapp(originInput: string): boolean {
@@ -363,7 +473,7 @@ export function grantDapp(originInput: string): boolean {
       network(),
       acct.id,
       originInput,
-      JSON.stringify(["getPublicKey", "signMessage"]),
+      JSON.stringify(["getPublicKey", "signMessage", "signTransaction"]),
     );
     reloadAccountScopedState();
     statusBanner.set(`Granted ${originInput} to ${shortAddress(acct.address)}`);

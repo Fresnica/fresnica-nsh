@@ -1,13 +1,17 @@
 import { Text, View, WebView, signal } from "nsh";
+import { FresnicaTx } from "fresnica/native";
 import { Card, FieldInput, PrimaryButton, SecondaryButton, SectionTitle } from "../components/Ui";
+import { networkPassphrase } from "../horizon";
 import {
   dappGrants,
   grantDapp,
+  network,
   palette,
   revokeDapp,
   selectedAccount,
   shortAddress,
   signAndJournalMessage,
+  signAndSubmitTestnetXdr,
 } from "../state/wallet";
 
 const BRIDGE_JS = `
@@ -20,15 +24,13 @@ const BRIDGE_JS = `
       const id = String(seq++);
       return new Promise(function(resolve, reject) {
         pending.set(id, { resolve, reject });
-        window.nsh && window.nsh.postMessage(JSON.stringify({ id: id, method: payload.method, message: payload.message || "" }));
+        window.nsh && window.nsh.postMessage(JSON.stringify({
+          id: id,
+          method: payload.method,
+          message: payload.message || "",
+          xdr: payload.xdr || ""
+        }));
       });
-    },
-    __resolve: function(id, ok, value) {
-      const p = pending.get(id);
-      if (!p) return;
-      pending.delete(id);
-      if (ok) p.resolve(value);
-      else p.reject(new Error(String(value)));
     }
   };
 })();
@@ -38,8 +40,10 @@ true;
 interface PendingRequest {
   id: string;
   origin: string;
-  method: "getPublicKey" | "signMessage";
+  method: "getPublicKey" | "signMessage" | "signTransaction";
   message: string;
+  xdr: string;
+  decodedSummary?: string;
 }
 
 export function DappScreen() {
@@ -60,28 +64,61 @@ export function DappScreen() {
     const active = openedOrigin();
     if (!active || !isGranted(active)) return;
     try {
-      const msg = JSON.parse(raw) as { id?: string; method?: string; message?: string };
-      if (!msg.id || (msg.method !== "getPublicKey" && msg.method !== "signMessage")) {
+      const msg = JSON.parse(raw) as { id?: string; method?: string; message?: string; xdr?: string };
+      if (
+        !msg.id ||
+        (msg.method !== "getPublicKey" &&
+          msg.method !== "signMessage" &&
+          msg.method !== "signTransaction")
+      ) {
         return;
+      }
+      let decodedSummary: string | undefined;
+      if (msg.method === "signTransaction") {
+        const rev = JSON.parse(
+          FresnicaTx.inspectTransactionXdr(msg.xdr ?? "", networkPassphrase(network())),
+        ) as { feeStroops: number; operations: Array<{ summary: string }> };
+        decodedSummary = `${rev.operations.map((o) => o.summary).join("; ")} (fee ${rev.feeStroops} stroops)`;
       }
       pendingReq.set({
         id: msg.id,
         origin: active,
         method: msg.method,
         message: msg.message ?? "",
+        xdr: msg.xdr ?? "",
+        decodedSummary,
       });
       bridgeMessage.set(null);
-    } catch {
-      // Ignore malformed WebView postMessage
+    } catch (err) {
+      bridgeMessage.set(
+        `Rejected invalid dApp request: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
-  const handleApprovePending = () => {
+  const handleApprovePending = async () => {
     const req = pendingReq();
     const acct = selectedAccount();
     if (!req || !acct) return;
     if (req.method === "getPublicKey") {
       bridgeMessage.set(`Shared ${shortAddress(acct.address)} with ${req.origin}`);
+      pendingReq.set(null);
+      return;
+    }
+    if (req.method === "signTransaction") {
+      const res = await signAndSubmitTestnetXdr(
+        req.xdr,
+        dappPasscode(),
+        "dapp-tx",
+        req.decodedSummary ?? req.origin,
+        false,
+      );
+      if (!res.ok) {
+        bridgeMessage.set(res.error ?? "Transaction rejected");
+        return;
+      }
+      bridgeMessage.set(`Signed tx for ${req.origin}: ${res.signedXdr?.slice(0, 32)}...`);
+      dappPasscode.set("");
       pendingReq.set(null);
       return;
     }
@@ -127,10 +164,12 @@ export function DappScreen() {
               title={`Approve ${req().method}?`}
               subtitle={`Origin: ${req().origin}`}
             />
-            <If when={req().method === "signMessage"}>
+            <If when={req().method === "signMessage" || req().method === "signTransaction"}>
               <View style={{ gap: 8 }}>
                 <Text style={{ fontSize: 12, color: palette().contentBody }}>
-                  {`Message: ${req().message}`}
+                  {req().method === "signTransaction"
+                    ? `Decoded Rust XDR: ${req().decodedSummary ?? ""}`
+                    : `Message: ${req().message}`}
                 </Text>
                 <FieldInput
                   label="dApp signing passcode"
@@ -142,7 +181,7 @@ export function DappScreen() {
               </View>
             </If>
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <PrimaryButton label="Approve request" onPress={handleApprovePending} />
+              <PrimaryButton label="Approve request" onPress={() => void handleApprovePending()} />
               <SecondaryButton
                 label="Reject"
                 onPress={() => {

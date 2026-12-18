@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "nsh-extra",
+      "version": "0.9.0",
+      "path": "../work/nsh-poc-20261214/nsh/crates/nsh-extra",
+      "module": "nsh-extra"
+    }
+  ]
+}

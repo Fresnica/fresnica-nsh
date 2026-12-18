@@ -62,6 +62,8 @@ export interface BalanceAsset {
 export interface AccountSnapshot {
   address: string;
   exists: boolean;
+  sequence: string;
+  baseFee: number;
   xlmBalance: string;
   assets: BalanceAsset[];
   subentryCount: number;
@@ -76,4 +78,43 @@ export interface HorizonOperation {
   txHash: string;
   successful: boolean;
   summary: string;
+}
+
+export interface TxBuildResult {
+  unsignedXdr: string;
+  txHashHex: string;
+  summary: string;
+}
+
+export interface InspectedTransaction {
+  txHashHex: string;
+  sourceAccount: string;
+  feeStroops: number;
+  sequence: number;
+  memo: string;
+  signatureCount: number;
+  operations: Array<{ kind: string; summary: string }>;
+}
+
+export interface ParsedSep7Uri {
+  kind: string;
+  destination: string;
+  amount?: string | null;
+  memo?: string | null;
+  memoType?: string | null;
+  message?: string | null;
+}
+
+export interface ClaimableBalanceRecord {
+  id: string;
+  asset: string;
+  amount: string;
+}
+
+export interface OfferRecord {
+  id: string;
+  selling: string;
+  buying: string;
+  amount: string;
+  price: string;
 }

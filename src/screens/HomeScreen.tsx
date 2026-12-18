@@ -6,10 +6,12 @@ import {
   createProtectedAccount,
   deleteSelectedAccount,
   discreetMode,
+  fundSelectedTestnetAccount,
   importSecretAccount,
   lastCreatedMnemonic,
   network,
   palette,
+  receiveMode,
   refreshHorizon,
   selectAccount,
   selectedAccount,
@@ -132,7 +134,7 @@ export function HomeScreen() {
                 {(snap) => (
                   <Text style={{ fontSize: 11, color: palette().contentMuted }}>
                     {snap().exists
-                      ? `Subentries: ${snap().subentryCount}${snap().fromCache ? " · cached" : ""}`
+                      ? `Seq: ${snap().sequence} · Subentries: ${snap().subentryCount}${snap().fromCache ? " · cached" : ""}`
                       : "Account unfunded on ledger"}
                   </Text>
                 )}
@@ -142,6 +144,13 @@ export function HomeScreen() {
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
               <PrimaryButton label="Refresh" onPress={() => void refreshHorizon()} />
               <PrimaryButton label="Send / Sign" onPress={() => sendMode.set(true)} />
+              <SecondaryButton label="Receive QR" onPress={() => receiveMode.set(true)} />
+              <If when={network() === "testnet"}>
+                <SecondaryButton
+                  label="Fund via Friendbot"
+                  onPress={() => void fundSelectedTestnetAccount()}
+                />
+              </If>
               <SecondaryButton
                 label="Remove account"
                 danger={true}

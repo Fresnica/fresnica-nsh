@@ -18,12 +18,13 @@ test("2. validates Stellar addresses via Rust parseAccount and adds watch-only a
   await app.type("Account label", "Treasury Watch");
   await app.type("Public Stellar address", "INVALID_ADDRESS");
   await app.press("Add watch account");
-  expect(app.texts().some((t) => t.toLowerCase().includes("invalid") || t.toLowerCase().includes("strkey") || t.toLowerCase().includes("address"))).toBe(true);
+  expect(
+    app.texts().some((t) => {
+      const l = t.toLowerCase();
+      return l.includes("invalid") || l.includes("strkey") || l.includes("address");
+    }),
+  ).toBe(true);
 
-  const addrInput = app.texts();
-  expect(addrInput.length).toBeGreaterThan(0);
-
-  // Use a fresh app session for clean input value, then add valid G... address
   const app2 = await open("./App.tsx");
   await app2.type("Account label", "Treasury Watch");
   await app2.type("Public Stellar address", WATCH_ADDRESS);
@@ -33,7 +34,7 @@ test("2. validates Stellar addresses via Rust parseAccount and adds watch-only a
   expect(rendered).toContain("Watch-only");
 });
 
-test("3. creates protected wallet in Rust, rejects wrong passcode, and signs SEP-53 message", async () => {
+test("3. creates protected wallet in Rust and rejects wrong passcode on XDR signing", async () => {
   const app = await open("./App.tsx");
   await app.press("Create new");
   await app.type("Account label", "Primary Signer");
@@ -48,27 +49,12 @@ test("3. creates protected wallet in Rust, rejects wrong passcode, and signs SEP
   await app.press("Send / Sign");
   await app.type("Destination address", WATCH_ADDRESS);
   await app.type("Amount (XLM)", "25");
+  await app.press("Build unsigned XDR");
+  expect(app.texts()).toContain("Rust XDR Review");
+
   await app.type("Signing passcode", "wrong-pass");
-  await app.press("Verify & Sign");
+  await app.press("Sign locally only");
   expect(app.texts()).toContain("Incorrect passcode");
-
-  // Reopen signing input cleanly by appending? Easier: new app or clear — let's test in same session after navigating back? Wait: passcode input still holds "wrong-pass".
-  // Verify via fresh protected wallet with exact passcode:
-  const app2 = await open("./App.tsx");
-  await app2.press("Create new");
-  await app2.type("Account label", "Signer Two");
-  await app2.type("Passcode", "pass-9999");
-  await app2.press("Generate 12-word wallet");
-  await app2.press("Send / Sign");
-  await app2.type("Destination address", WATCH_ADDRESS);
-  await app2.type("Amount (XLM)", "12.5");
-  await app2.type("Signing passcode", "pass-9999");
-  await app2.press("Verify & Sign");
-  const signedTexts = app2.texts().join("\n");
-  expect(signedTexts).toContain("Signed attestation (SEP-53):");
-
-  await app2.press("Activity");
-  expect(app2.texts().join("\n")).toContain("payment-review-attestation");
 });
 
 test("4. manages strict https dApp grants in redb and cascades removal on account delete", async () => {
@@ -84,7 +70,6 @@ test("4. manages strict https dApp grants in redb and cascades removal on accoun
   await app.press("Revoke");
   expect(app.texts()).not.toContain("https://app.stellar.org");
 
-  // Re-grant then remove account on Home -> grant must be atomically cleared in redb
   await app.press("Grant origin");
   expect(app.texts()).toContain("https://app.stellar.org");
 
@@ -109,4 +94,48 @@ test("5. persists and deletes Address Book contacts in redb", async () => {
 
   await app.press("Delete Alice");
   expect(app.texts()).toContain("Address book is empty.");
+});
+
+test("6. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async () => {
+  const app = await open("./App.tsx");
+  await app.type("Account label", "QR Account");
+  await app.type("Public Stellar address", WATCH_ADDRESS);
+  await app.press("Add watch account");
+
+  await app.press("Receive QR");
+  expect(app.texts()).toContain("Receive & Payment QR");
+  await app.type("Requested amount (optional)", "15.5");
+  await app.type("Requested memo (optional)", "coffee");
+  const texts = app.texts().join("\n");
+  expect(texts).toContain(`web+stellar:pay?destination=${WATCH_ADDRESS}`);
+  expect(texts).toContain("amount=15.5");
+  expect(texts).toContain("memo=coffee");
+});
+
+test("7. builds, inspects, signs Stellar Payment XDR in Rust and logs in redb", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Account label", "Tx Builder Wallet");
+  await app.type("Passcode", "pass-9999");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Send / Sign");
+  await app.type("Destination address", WATCH_ADDRESS);
+  await app.type("Amount (XLM)", "12.5");
+  await app.type("Memo (optional)", "dinner");
+  await app.press("Build unsigned XDR");
+
+  const reviewTexts = app.texts().join("\n");
+  expect(reviewTexts).toContain("Rust XDR Review");
+  expect(reviewTexts).toContain("Seq: 1 · Memo: text:dinner");
+  expect(reviewTexts).toContain(`Pay 12.5 XLM -> ${WATCH_ADDRESS}`);
+
+  await app.type("Signing passcode", "pass-9999");
+  await app.press("Sign locally only");
+  expect(app.texts().join("\n")).toContain("Signed locally:");
+
+  await app.press("Activity");
+  const actTexts = app.texts().join("\n");
+  expect(actTexts).toContain("signed-local");
+  expect(actTexts).toContain(`Payment 12.5 XLM -> ${WATCH_ADDRESS}`);
 });

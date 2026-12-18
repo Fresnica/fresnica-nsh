@@ -4,6 +4,7 @@ import { Window } from "nsh/desktop";
 import { ActivityScreen } from "./src/screens/ActivityScreen";
 import { DappScreen } from "./src/screens/DappScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
+import { ReceiveScreen } from "./src/screens/ReceiveScreen";
 import { SendScreen } from "./src/screens/SendScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 import {
@@ -12,6 +13,7 @@ import {
   errorBanner,
   network,
   palette,
+  receiveMode,
   sendMode,
   statusBanner,
 } from "./src/state/wallet";
@@ -142,24 +144,23 @@ export function FresnicaApp() {
         </If>
 
         <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
-          <If
-            when={!sendMode()}
-            else={<SendScreen />}
-          >
-            <View>
-              <If when={activeTab() === "home"}>
-                <HomeScreen />
-              </If>
-              <If when={activeTab() === "activity"}>
-                <ActivityScreen />
-              </If>
-              <If when={activeTab() === "dapps"}>
-                <DappScreen />
-              </If>
-              <If when={activeTab() === "settings"}>
-                <SettingsScreen />
-              </If>
-            </View>
+          <If when={!sendMode()} else={<SendScreen />}>
+            <If when={!receiveMode()} else={<ReceiveScreen />}>
+              <View>
+                <If when={activeTab() === "home"}>
+                  <HomeScreen />
+                </If>
+                <If when={activeTab() === "activity"}>
+                  <ActivityScreen />
+                </If>
+                <If when={activeTab() === "dapps"}>
+                  <DappScreen />
+                </If>
+                <If when={activeTab() === "settings"}>
+                  <SettingsScreen />
+                </If>
+              </View>
+            </If>
           </If>
         </Scroll>
 
@@ -179,6 +180,7 @@ export function FresnicaApp() {
               <Button
                 onPress={() => {
                   sendMode.set(false);
+                  receiveMode.set(false);
                   activeTab.set(tab().id);
                 }}
                 style={{
@@ -187,7 +189,7 @@ export function FresnicaApp() {
                   paddingVertical: 8,
                   borderRadius: 8,
                   backgroundColor:
-                    activeTab() === tab().id && !sendMode()
+                    activeTab() === tab().id && !sendMode() && !receiveMode()
                       ? palette().background
                       : palette().surface,
                 }}
@@ -195,9 +197,10 @@ export function FresnicaApp() {
                 <Text
                   style={{
                     fontSize: 13,
-                    fontWeight: activeTab() === tab().id && !sendMode() ? "700" : "500",
+                    fontWeight:
+                      activeTab() === tab().id && !sendMode() && !receiveMode() ? "700" : "500",
                     color:
-                      activeTab() === tab().id && !sendMode()
+                      activeTab() === tab().id && !sendMode() && !receiveMode()
                         ? palette().primary
                         : palette().contentSecondary,
                   }}
