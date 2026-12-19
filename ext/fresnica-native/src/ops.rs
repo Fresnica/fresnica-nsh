@@ -447,6 +447,152 @@ fn extract_origin(url: &str) -> String {
     }
 }
 
+
+/// Deterministic `redb` cache key for a persisted dApp icon.
+pub fn dapp_icon_cache_key(icon_url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(icon_url.trim().as_bytes());
+    format!("cache:dapp_icon:{}", hex::encode(hasher.finalize()))
+}
+
+/// Validates that an icon URL is a public HTTPS URL (rejecting loopback, LAN, and non-HTTPS URLs).
+pub fn validate_public_https_icon_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed
+        .split_once("://")
+        .ok_or_else(|| "icon URL must use https".to_owned())?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return Err("icon URL must use https".to_owned());
+    }
+    if rest.is_empty() || rest.contains('@') || rest.chars().any(char::is_whitespace) {
+        return Err("invalid icon URL".to_owned());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('[') || authority.contains(']') {
+        return Err("invalid host in icon URL".to_owned());
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(authority)
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || !host.contains('.')
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return Err("non-public host in icon URL".to_owned());
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        if ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+        {
+            return Err("private IP host in icon URL".to_owned());
+        }
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Validates and encodes downloaded PNG/JPEG/SVG icon bytes into a compact `data:` URI for local persistence.
+pub fn encode_dapp_icon_bytes(bytes: &[u8], content_type: Option<&str>) -> Result<String, String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::io::Cursor;
+
+    const MAX_ICON_BYTES: usize = 512 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_ICON_BYTES {
+        return Err("icon payload empty or exceeds 512KB limit".to_owned());
+    }
+
+    let ct_lower = content_type.unwrap_or("").to_ascii_lowercase();
+    let looks_svg = ct_lower.contains("image/svg+xml")
+        || std::str::from_utf8(bytes)
+            .ok()
+            .map(|s| {
+                let t = s.trim_start();
+                (t.starts_with("<svg") || t.starts_with("<?xml")) && t.contains("<svg")
+            })
+            .unwrap_or(false);
+
+    if looks_svg {
+        let raw_svg = std::str::from_utf8(bytes)
+            .map_err(|_| "invalid UTF-8 in SVG icon".to_owned())?
+            .trim();
+        let lower = raw_svg.to_ascii_lowercase();
+        for forbidden in [
+            "<script",
+            "</script",
+            "foreignobject",
+            "javascript:",
+            "vbscript:",
+            "data:text/html",
+            "onload=",
+            "onerror=",
+            "onclick=",
+            "onmouseover=",
+        ] {
+            if lower.contains(forbidden) {
+                return Err(format!("unsafe SVG icon content ({forbidden})"));
+            }
+        }
+        let svg_start = raw_svg
+            .find("<svg")
+            .ok_or_else(|| "missing <svg> root".to_owned())?;
+        let mut svg = raw_svg[svg_start..].to_owned();
+        if !svg.contains("xmlns=") {
+            svg = svg.replacen("<svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"", 1);
+        }
+        return Ok(format!(
+            "data:image/svg+xml;base64,{}",
+            STANDARD.encode(svg.as_bytes())
+        ));
+    }
+
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("unsupported dApp icon image: {e}"))?;
+    let resized = if img.width() > 96 || img.height() > 96 {
+        img.resize(96, 96, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let mut png_buf = Vec::new();
+    resized
+        .write_to(&mut Cursor::new(&mut png_buf), image::ImageFormat::Png)
+        .map_err(|e| format!("encode dApp icon PNG failed: {e}"))?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(&png_buf)
+    ))
+}
+
+/// Downloads a remote dApp icon once and encodes it into a compact `data:` URI.
+pub fn fetch_and_encode_dapp_icon(icon_url: &str) -> Result<String, String> {
+    let url = validate_public_https_icon_url(icon_url)?;
+    let mut resp = ureq::get(&url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .build()
+        .call()
+        .map_err(|e| format!("dApp icon fetch error: {e}"))?;
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let bytes = resp
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_vec()
+        .map_err(|e| format!("dApp icon read error: {e}"))?;
+    encode_dapp_icon_bytes(&bytes, content_type.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,5 +616,35 @@ mod tests {
         let lp_op = build_lp_withdraw_operation(&lp_hex, "5.25", "0", "0").unwrap();
         assert!(matches!(lp_op, OperationBody::LiquidityPoolWithdraw(_)));
         assert!(build_lp_withdraw_operation(&lp_hex, "5.25", "-1", "0").is_err());
+    }
+
+    #[test]
+    fn validates_and_encodes_dapp_icons_safely() {
+        assert!(validate_public_https_icon_url("https://cdn.example.org/app.png").is_ok());
+        assert!(validate_public_https_icon_url("http://cdn.example.org/app.png").is_err());
+        assert!(validate_public_https_icon_url("https://127.0.0.1/app.png").is_err());
+        assert!(validate_public_https_icon_url("https://localhost/app.png").is_err());
+        assert!(validate_public_https_icon_url("https://192.168.1.5/app.png").is_err());
+
+        let svg = b"<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#0F7954\"/></svg>";
+        let svg_uri = encode_dapp_icon_bytes(svg, Some("image/svg+xml")).unwrap();
+        assert!(svg_uri.starts_with("data:image/svg+xml;base64,"));
+
+        let bad_svg = b"<svg><script>alert(1)</script></svg>";
+        assert!(encode_dapp_icon_bytes(bad_svg, Some("image/svg+xml")).is_err());
+
+        let img = image::RgbaImage::from_pixel(160, 160, image::Rgba([15, 121, 84, 255]));
+        let mut raw_png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut raw_png), image::ImageFormat::Png)
+            .unwrap();
+        let png_uri = encode_dapp_icon_bytes(&raw_png, Some("image/png")).unwrap();
+        assert!(png_uri.starts_with("data:image/png;base64,"));
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let decoded = STANDARD
+            .decode(png_uri.trim_start_matches("data:image/png;base64,"))
+            .unwrap();
+        let out_img = image::load_from_memory(&decoded).unwrap();
+        assert!(out_img.width() <= 96 && out_img.height() <= 96);
     }
 }

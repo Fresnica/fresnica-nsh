@@ -1,4 +1,4 @@
-import { Clipboard, Scroll, Text, View, WebView, computed, effect, signal, type WebViewRef } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, WebView, computed, effect, signal, type WebViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { t } from "../i18n";
 import {
@@ -11,6 +11,8 @@ import {
   canUseBiometricTxSigning,
   dappCatalog,
   dappGrants,
+  dappIconCache,
+  ensureDappIcon,
   fetchDappCatalog,
   grantDapp,
   inspectExternalXdr,
@@ -116,6 +118,53 @@ interface PendingRequest {
 
 type DappTab = "discover" | "myApps" | "recent";
 
+function DappIconTile(props: { name: string; color: string; iconUrl?: string }) {
+  const cachedUri = () => (props.iconUrl ? dappIconCache()[props.iconUrl] : undefined);
+  effect(() => {
+    const url = props.iconUrl;
+    if (url && !dappIconCache()[url]) {
+      void Promise.resolve().then(() => ensureDappIcon(url));
+    }
+  });
+  return (
+    <If
+      when={Boolean(cachedUri())}
+      else={
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 12,
+            backgroundColor: props.color,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ fontSize: 18, fontWeight: "700", color: "#FFFFFF" }}>
+            {props.name.slice(0, 1).toUpperCase()}
+          </Text>
+        </View>
+      }
+    >
+      <View
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 12,
+          backgroundColor: appTheme().colors.surfaceMuted,
+          borderWidth: 1,
+          borderColor: appTheme().colors.border,
+          alignItems: "center",
+          justifyContent: "center",
+          overflow: "hidden",
+        }}
+      >
+        <Image src={cachedUri() ?? ""} style={{ width: 44, height: 44, borderRadius: 12 }} />
+      </View>
+    </If>
+  );
+}
+
 export function DappDiscoverScreen() {
   const segment = signal<DappTab>("discover");
   const query = signal("");
@@ -145,10 +194,13 @@ export function DappDiscoverScreen() {
       name: d.name,
       category: d.category || "defi",
       origin: d.origin,
-      description: d.origin.replace("https://", ""),
+      description: d.description || d.origin.replace("https://", ""),
       color: "#0F7954",
+      iconUrl: d.iconUrl ?? undefined,
     }));
-    const source = live.length > 0 ? live : CURATED_LIST;
+    const source = live.length > 0
+      ? live
+      : CURATED_LIST.map((item) => ({ ...item, iconUrl: undefined as string | undefined }));
     const cat = category();
     const q = query().trim().toLowerCase();
     return source.filter((item) => {
@@ -218,20 +270,11 @@ export function DappDiscoverScreen() {
                   {(item) => (
                     <ListRow
                       leading={
-                        <View
-                          style={{
-                            width: 44,
-                            height: 44,
-                            borderRadius: 12,
-                            backgroundColor: item().color,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text style={{ fontSize: 18, fontWeight: "700", color: "#FFFFFF" }}>
-                            {item().name.slice(0, 1).toUpperCase()}
-                          </Text>
-                        </View>
+                        <DappIconTile
+                          name={item().name}
+                          color={item().color}
+                          iconUrl={item().iconUrl}
+                        />
                       }
                       title={item().name}
                       subtitle={item().description}
