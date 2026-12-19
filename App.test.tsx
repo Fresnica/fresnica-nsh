@@ -12,12 +12,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.9.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.10.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.9.0");
+  expect(aboutText).toContain("0.10.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.9.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.10.0)."""
 import os
 import pathlib
 import re
@@ -191,7 +191,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.9.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.10.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -230,7 +230,7 @@ def main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.9.0", timeout=15)
+    wait_for_text("0.10.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
