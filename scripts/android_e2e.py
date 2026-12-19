@@ -106,18 +106,31 @@ def wait_for_text(needle: str, timeout: int = 25, scroll: bool = False):
 
 
 def tap_switch(label: str):
-    root = dump_tree()
-    hits = [
-        n for n in match_nodes(root, label, exact=False)
-        if "Switch" in n.get("class", "") or n.get("clickable") == "true" or n.get("checkable") == "true"
-    ]
-    if not hits:
-        hits = match_nodes(root, label, exact=False)
-    assert hits, f"Switch {label!r} not found; visible={sorted(set(all_texts(root)))[:30]}"
-    cx, cy, b = node_center(hits[-1])
-    shell("input", "tap", str(cx), str(cy))
-    print(f"TAP_SWITCH {label!r} at ({cx},{cy}) bounds={b}", flush=True)
-    time.sleep(0.6)
+    moves = [None, "up", "up", "down", "down"]
+    for mv in moves:
+        if mv == "up":
+            swipe_up_list()
+        elif mv == "down":
+            swipe_down_list()
+        root = dump_tree()
+        hits = [
+            n for n in match_nodes(root, label, exact=True)
+            if "Switch" in n.get("class", "") or n.get("clickable") == "true" or n.get("checkable") == "true"
+        ]
+        if not hits:
+            hits = [
+                n for n in match_nodes(root, label, exact=False)
+                if "Switch" in n.get("class", "") or n.get("clickable") == "true" or n.get("checkable") == "true"
+            ]
+        if not hits:
+            hits = match_nodes(root, label, exact=True)
+        if hits:
+            cx, cy, b = node_center(hits[-1])
+            shell("input", "tap", str(cx), str(cy))
+            print(f"TAP_SWITCH {label!r} at ({cx},{cy}) bounds={b}", flush=True)
+            time.sleep(0.6)
+            return
+    raise AssertionError(f"Switch {label!r} not found; visible={sorted(set(all_texts(root)))[:30]}")
 
 
 def tap_label(label: str, exact: bool = False, scroll: bool = True):
@@ -187,11 +200,11 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install APK (0.4.0) ===", flush=True)
+    print("=== 1. Install APK (0.5.0) ===", flush=True)
     subprocess.run(ADB + ["uninstall", PKG], capture_output=True, timeout=20)
     adb("install", str(APK_PATH), timeout=60)
 
-    print("=== 2. Cold launch, Settings SDK & Interface Flow 1.1 theme check ===", flush=True)
+    print("=== 2. Cold launch, Settings SDK, Dark theme & Accent seed check ===", flush=True)
     cold_ms = launch(cold=True)
     wait_for_text("Testnet", timeout=20)
     screenshot("01_home_initial")
@@ -203,7 +216,11 @@ def main():
     swipe_up_list()
     tap_switch("Dark Appearance (Interface Flow 1.1)")
     wait_for_text("#101312 Dark emerald", timeout=15)
-    screenshot("02_settings_dark_theme")
+    tap_label("Ocean", exact=True, scroll=False)
+    wait_for_text("(ocean)", timeout=15, scroll=True)
+    screenshot("02_settings_dark_ocean")
+    swipe_up_list()
+    tap_label("Emerald", exact=True, scroll=False)
     tap_switch("Dark Appearance (Interface Flow 1.1)")
 
     print("=== 3. Create 12-word protected wallet via fresnica-client ===", flush=True)
@@ -220,13 +237,12 @@ def main():
     wait_for_text("Backup recovery phrase", timeout=15)
     screenshot("03_wallet_created")
 
-    print("=== 4. Account Details: Reveal backup & Change Passcode (reprotect) ===", flush=True)
+    print("=== 4. Account Details: Reveal backup, Reprotect & HD Derivation ===", flush=True)
     tap_label("Account Details", exact=True, scroll=True)
     wait_for_text("Reveal Recovery Material", timeout=15, scroll=True)
     fill_input("Reveal passcode", "passe2e2026")
     tap_label("Reveal backup", exact=True, scroll=True)
     wait_for_text("12-word Recovery Phrase", timeout=15, scroll=True)
-    screenshot("03b_account_details_reveal")
     tap_label("Hide backup", exact=True, scroll=True)
 
     fill_input("Current passcode", "passe2e2026")
@@ -234,23 +250,45 @@ def main():
     tap_label("Update passcode", exact=True, scroll=True)
     wait_for_text("Passcode updated in WalletStorage", timeout=15, scroll=True)
 
+    fill_input("Derived wallet name", "E2EWallet-HD1")
+    fill_input("Source passcode", "passe2e2027")
+    tap_label("Derive HD account", exact=True, scroll=True)
+    wait_for_text("Derived HD wallet E2EWallet-HD1 (#1)", timeout=15, scroll=False)
+    screenshot("03c_hd_derived")
+
     swipe_up_list()
     swipe_up_list()
     tap_label("Back", exact=True, scroll=False)
 
-    print("=== 5. Force-stop & cold relaunch -> verify WalletStorage persistence ===", flush=True)
+    print("=== 5. Switch Wallet BottomSheet & App Lock Gate ===", flush=True)
+    tap_label("Switch Wallet", exact=False, scroll=False)
+    wait_for_text("Select Wallet", timeout=15, scroll=False)
+    tap_label("E2EWallet", exact=True, scroll=False)
+    wait_for_text("Protected signer", timeout=15)
+
+    tap_label("Settings", exact=True, scroll=False)
+    tap_switch("App Lock")
+    tap_label("Lock App now", exact=True, scroll=True)
+    wait_for_text("Fresnica Locked", timeout=15)
+    screenshot("04a_app_locked")
+    fill_input("Unlock passcode", "passe2e2027")
+    tap_label("Unlock", exact=True, scroll=False)
+    wait_for_text("Network & Appearance", timeout=15)
+    tap_switch("App Lock")
+
+    print("=== 6. Force-stop & cold relaunch -> verify WalletStorage persistence ===", flush=True)
     relaunch_ms = launch(cold=True)
     wait_for_text("E2EWallet", timeout=20)
     wait_for_text("Protected signer", timeout=20)
     screenshot("04_persisted_after_restart")
 
-    print("=== 6. Receive QR SEP-0007 URI & SVG render ===", flush=True)
+    print("=== 7. Receive QR SEP-0007 URI & SVG render ===", flush=True)
     tap_label("Receive QR", exact=True, scroll=True)
     wait_for_text("web+stellar:pay?", timeout=15)
     screenshot("05_receive_qr")
     tap_label("Back", exact=True, scroll=False)
 
-    print("=== 7. dApps grant & redb persistence across restart ===", flush=True)
+    print("=== 8. dApps grant & redb persistence across restart ===", flush=True)
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("Controlled dApp Browser", timeout=15)
     tap_label("Grant origin", exact=True, scroll=False)
@@ -261,7 +299,7 @@ def main():
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("https://app.stellar.org", timeout=15, scroll=True)
 
-    print("=== 8. Live Testnet Friendbot + Prepare/Sign (with reprotected passcode)/Submit + TransactionResult ===", flush=True)
+    print("=== 9. Live Testnet Friendbot + Prepare/Sign/Submit + TransactionResult ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
     tap_label("Fund via Friendbot", exact=True, scroll=True)
     live_submitted = False

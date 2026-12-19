@@ -232,3 +232,71 @@ export interface SubmitResult {
   hash: string;
   ledger?: number;
 }
+
+export interface SwapQuotePath {
+  destinationAmount: string;
+  destMin: string;
+  path: string[];
+}
+
+export interface SwapQuoteResult {
+  sourceAsset: string;
+  sourceAmount: string;
+  destAsset: string;
+  slippageBps: number;
+  quotes: SwapQuotePath[];
+}
+
+export interface ClaimableBalanceRecord {
+  id: string;
+  asset: string;
+  amount: string;
+  sponsor?: string | null;
+  claimantsCount: number;
+}
+
+export interface LiquidityPoolReserve {
+  asset: string;
+  amount: string;
+}
+
+export interface LiquidityPoolRecord {
+  poolId: string;
+  shares: string;
+  totalShares: string;
+  reserves: LiquidityPoolReserve[];
+}
+
+export interface CustomTxReview {
+  operation: string;
+  summary: string;
+  feeXlm: string;
+  network: string;
+}
+
+export interface DappCatalogItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  origin: string;
+  url: string;
+  iconUrl?: string | null;
+}
+
+export interface NetworkConfigInfo {
+  network: NetworkId;
+  horizonUrl: string;
+  rpcUrl?: string | null;
+  customHorizonUrl?: string | null;
+  customRpcUrl?: string | null;
+  mainnetWriteEnabled: boolean;
+}
+
+export interface BackupChallenge {
+  walletName: string;
+  address: string;
+  phrase: string;
+  wordIdxA: number;
+  wordIdxB: number;
+}

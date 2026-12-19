@@ -1,6 +1,33 @@
 import type { Theme } from "nsh";
 import type { ThemeMode } from "../types";
 
+export type ThemeAccentId = "emerald" | "ocean" | "violet" | "amber";
+
+const ACCENTS: Record<
+  ThemeAccentId,
+  {
+    light: { primary: string; pressed: string; subtle: string; onSubtle: string };
+    dark: { primary: string; pressed: string; subtle: string; onSubtle: string };
+  }
+> = {
+  emerald: {
+    light: { primary: "#0F7954", pressed: "#0C6748", subtle: "#E6F2EC", onSubtle: "#075C43" },
+    dark: { primary: "#00CA8A", pressed: "#00A875", subtle: "#20372D", onSubtle: "#B2F5DC" },
+  },
+  ocean: {
+    light: { primary: "#0D6EFD", pressed: "#0A58CA", subtle: "#E7F1FF", onSubtle: "#084298" },
+    dark: { primary: "#3B82F6", pressed: "#2563EB", subtle: "#172554", onSubtle: "#BFDBFE" },
+  },
+  violet: {
+    light: { primary: "#6D28D9", pressed: "#5B21B6", subtle: "#F3E8FF", onSubtle: "#4C1D95" },
+    dark: { primary: "#A78BFA", pressed: "#8B5CF6", subtle: "#2E1065", onSubtle: "#DDD6FE" },
+  },
+  amber: {
+    light: { primary: "#B45309", pressed: "#92400E", subtle: "#FEF3C7", onSubtle: "#78350F" },
+    dark: { primary: "#F59E0B", pressed: "#D97706", subtle: "#451A03", onSubtle: "#FDE68A" },
+  },
+};
+
 export interface ThemeColors {
   primary: string;
   secondary: string;
@@ -36,20 +63,8 @@ export interface ThemeColors {
 
 export interface FresnicaAppTheme {
   colors: ThemeColors;
-  spacing: {
-    xs: number;
-    sm: number;
-    md: number;
-    lg: number;
-    xl: number;
-    xxl: number;
-  };
-  radii: {
-    sm: number;
-    md: number;
-    lg: number;
-    pill: number;
-  };
+  spacing: { xs: number; sm: number; md: number; lg: number; xl: number; xxl: number };
+  radii: { sm: number; md: number; lg: number; pill: number };
   typography: {
     eyebrow: { fontSize: number; lineHeight: number; fontWeight: "700" };
     title: { fontSize: number; lineHeight: number; fontWeight: "700" };
@@ -61,72 +76,6 @@ export interface FresnicaAppTheme {
   };
   statusBarContent: "dark" | "light";
 }
-
-const LIGHT_COLORS: ThemeColors = {
-  primary: "#0F7954",
-  secondary: "#181D41",
-  background: "#F9F9FB",
-  surface: "#FFFFFF",
-  surfaceMuted: "#F3F6FA",
-  surfaceStrong: "#181D41",
-  textPrimary: "#1A1C1D",
-  textSecondary: "#3F4942",
-  textTertiary: "#8A948E",
-  border: "#E3E3E5",
-  separatorSubtle: "#EDEEF0",
-  actionPrimary: "#0F7954",
-  actionPrimaryPressed: "#0C6748",
-  actionPrimarySubtle: "#E6F2EC",
-  actionPrimarySoft: "#E6F2EC",
-  actionPrimaryMuted: "#E6F2EC",
-  actionPrimaryOutline: "#0F7954",
-  onActionPrimary: "#FFFFFF",
-  onActionPrimarySubtle: "#075C43",
-  onSurfaceStrong: "#FFFFFF",
-  onSurfaceStrongMuted: "#D7D9E3",
-  overlayBackdrop: "rgba(24, 29, 65, 0.42)",
-  negative: "#8F4238",
-  negativeMuted: "#F9EDEB",
-  onDanger: "#FFFFFF",
-  incoming: "#2563EB",
-  positive: "#075C43",
-  positiveMuted: "#E6F2EC",
-  warning: "#C98500",
-  warningMuted: "#FEF7E6",
-};
-
-const DARK_COLORS: ThemeColors = {
-  primary: "#00CA8A",
-  secondary: "#181D41",
-  background: "#101312",
-  surface: "#171B19",
-  surfaceMuted: "#202623",
-  surfaceStrong: "#181D41",
-  textPrimary: "#F4F7F5",
-  textSecondary: "#C5CEC8",
-  textTertiary: "#8E9A93",
-  border: "#303934",
-  separatorSubtle: "#252C28",
-  actionPrimary: "#00CA8A",
-  actionPrimaryPressed: "#00A875",
-  actionPrimarySubtle: "#20372D",
-  actionPrimarySoft: "#20372D",
-  actionPrimaryMuted: "#20372D",
-  actionPrimaryOutline: "#00CA8A",
-  onActionPrimary: "#101312",
-  onActionPrimarySubtle: "#B2F5DC",
-  onSurfaceStrong: "#FFFFFF",
-  onSurfaceStrongMuted: "#D7D9E3",
-  overlayBackdrop: "rgba(24, 29, 65, 0.58)",
-  negative: "#E07A6E",
-  negativeMuted: "#331D1A",
-  onDanger: "#FFFFFF",
-  incoming: "#60A5FA",
-  positive: "#B2F5DC",
-  positiveMuted: "#20372D",
-  warning: "#F8BF4C",
-  warningMuted: "#2E2614",
-};
 
 const SHARED_METRICS = {
   spacing: { xs: 4, sm: 8, md: 16, lg: 20, xl: 28, xxl: 40 },
@@ -142,52 +91,116 @@ const SHARED_METRICS = {
   },
 };
 
-export const fresnicaLightTheme: FresnicaAppTheme = {
-  colors: LIGHT_COLORS,
-  ...SHARED_METRICS,
-  statusBarContent: "dark",
-};
-
-export const fresnicaDarkTheme: FresnicaAppTheme = {
-  colors: DARK_COLORS,
-  ...SHARED_METRICS,
-  statusBarContent: "light",
-};
-
-export function appThemeOf(mode: ThemeMode): FresnicaAppTheme {
-  return mode === "dark" ? fresnicaDarkTheme : fresnicaLightTheme;
+export function appThemeOf(mode: ThemeMode, accent: ThemeAccentId = "emerald"): FresnicaAppTheme {
+  const a = ACCENTS[accent][mode];
+  if (mode === "dark") {
+    return {
+      colors: {
+        primary: a.primary,
+        secondary: "#181D41",
+        background: "#101312",
+        surface: "#171B19",
+        surfaceMuted: "#202623",
+        surfaceStrong: "#181D41",
+        textPrimary: "#F4F7F5",
+        textSecondary: "#C5CEC8",
+        textTertiary: "#8E9A93",
+        border: "#303934",
+        separatorSubtle: "#252C28",
+        actionPrimary: a.primary,
+        actionPrimaryPressed: a.pressed,
+        actionPrimarySubtle: a.subtle,
+        actionPrimarySoft: a.subtle,
+        actionPrimaryMuted: a.subtle,
+        actionPrimaryOutline: a.primary,
+        onActionPrimary: "#101312",
+        onActionPrimarySubtle: a.onSubtle,
+        onSurfaceStrong: "#FFFFFF",
+        onSurfaceStrongMuted: "#D7D9E3",
+        overlayBackdrop: "rgba(24, 29, 65, 0.58)",
+        negative: "#E07A6E",
+        negativeMuted: "#331D1A",
+        onDanger: "#FFFFFF",
+        incoming: "#60A5FA",
+        positive: a.onSubtle,
+        positiveMuted: a.subtle,
+        warning: "#F8BF4C",
+        warningMuted: "#2E2614",
+      },
+      ...SHARED_METRICS,
+      statusBarContent: "light",
+    };
+  }
+  return {
+    colors: {
+      primary: a.primary,
+      secondary: "#181D41",
+      background: "#F9F9FB",
+      surface: "#FFFFFF",
+      surfaceMuted: "#F3F6FA",
+      surfaceStrong: "#181D41",
+      textPrimary: "#1A1C1D",
+      textSecondary: "#3F4942",
+      textTertiary: "#8A948E",
+      border: "#E3E3E5",
+      separatorSubtle: "#EDEEF0",
+      actionPrimary: a.primary,
+      actionPrimaryPressed: a.pressed,
+      actionPrimarySubtle: a.subtle,
+      actionPrimarySoft: a.subtle,
+      actionPrimaryMuted: a.subtle,
+      actionPrimaryOutline: a.primary,
+      onActionPrimary: "#FFFFFF",
+      onActionPrimarySubtle: a.onSubtle,
+      onSurfaceStrong: "#FFFFFF",
+      onSurfaceStrongMuted: "#D7D9E3",
+      overlayBackdrop: "rgba(24, 29, 65, 0.42)",
+      negative: "#8F4238",
+      negativeMuted: "#F9EDEB",
+      onDanger: "#FFFFFF",
+      incoming: "#2563EB",
+      positive: a.onSubtle,
+      positiveMuted: a.subtle,
+      warning: "#C98500",
+      warningMuted: "#FEF7E6",
+    },
+    ...SHARED_METRICS,
+    statusBarContent: "dark",
+  };
 }
 
-export function toNshTheme(mode: ThemeMode): Theme {
-  const c = mode === "dark" ? DARK_COLORS : LIGHT_COLORS;
+export function toNshTheme(mode: ThemeMode, accent: ThemeAccentId = "emerald"): Theme {
+  const lt = appThemeOf("light", accent).colors;
+  const dk = appThemeOf("dark", accent).colors;
+  void mode;
   return {
     cssVars: {
       theme: { radius: "10px" },
       light: {
-        background: LIGHT_COLORS.background,
-        foreground: LIGHT_COLORS.textPrimary,
-        card: LIGHT_COLORS.surface,
-        "card-foreground": LIGHT_COLORS.textPrimary,
-        primary: LIGHT_COLORS.actionPrimary,
-        "primary-foreground": LIGHT_COLORS.onActionPrimary,
-        secondary: LIGHT_COLORS.actionPrimarySubtle,
-        "secondary-foreground": LIGHT_COLORS.onActionPrimarySubtle,
-        destructive: LIGHT_COLORS.negative,
-        "destructive-foreground": LIGHT_COLORS.onDanger,
-        border: LIGHT_COLORS.border,
+        background: lt.background,
+        foreground: lt.textPrimary,
+        card: lt.surface,
+        "card-foreground": lt.textPrimary,
+        primary: lt.actionPrimary,
+        "primary-foreground": lt.onActionPrimary,
+        secondary: lt.actionPrimarySubtle,
+        "secondary-foreground": lt.onActionPrimarySubtle,
+        destructive: lt.negative,
+        "destructive-foreground": lt.onDanger,
+        border: lt.border,
       },
       dark: {
-        background: DARK_COLORS.background,
-        foreground: DARK_COLORS.textPrimary,
-        card: DARK_COLORS.surface,
-        "card-foreground": DARK_COLORS.textPrimary,
-        primary: DARK_COLORS.actionPrimary,
-        "primary-foreground": DARK_COLORS.onActionPrimary,
-        secondary: DARK_COLORS.actionPrimarySubtle,
-        "secondary-foreground": DARK_COLORS.onActionPrimarySubtle,
-        destructive: DARK_COLORS.negative,
-        "destructive-foreground": DARK_COLORS.onDanger,
-        border: DARK_COLORS.border,
+        background: dk.background,
+        foreground: dk.textPrimary,
+        card: dk.surface,
+        "card-foreground": dk.textPrimary,
+        primary: dk.actionPrimary,
+        "primary-foreground": dk.onActionPrimary,
+        secondary: dk.actionPrimarySubtle,
+        "secondary-foreground": dk.onActionPrimarySubtle,
+        destructive: dk.negative,
+        "destructive-foreground": dk.onDanger,
+        border: dk.border,
       },
     },
   };

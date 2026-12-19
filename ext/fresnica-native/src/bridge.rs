@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -12,16 +12,19 @@ use fresnica_client::wallet::{
     verify_passcode, RevealedSigningMaterial,
 };
 use fresnica_client::{
-    FresnicaClient, HistoryOperation, HistoryOperationKind, OfferRequest,
-    OfferReviewDetails, OfferSide, PaymentRequest, PreparedOffer, PreparedPayment,
-    PreparedTrustline, TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
+    build_single_operation_envelope, format_stroops, FresnicaClient, HistoryOperation,
+    HistoryOperationKind, HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails,
+    OfferSide, PaymentRequest, PreparedOffer, PreparedPayment, PreparedTrustline,
+    TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
     sign_transaction_xdr_with_passcode,
 };
+use stellar_xdr::{Limits, WriteXdr};
 use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
 use nsh_core::prelude::*;
 use serde_json::json;
 use zeroize::Zeroizing;
 
+use crate::ops;
 use crate::sep7::{build_sep7_pay_uri, inspect_external_xdr, parse_sep7_uri};
 use crate::store::DappStore;
 
@@ -40,6 +43,11 @@ enum PreparedOp {
         network: String,
         prepared: PreparedOffer,
     },
+    CustomTx {
+        network: String,
+        wallet_name: String,
+        unsigned_xdr: Vec<u8>,
+    },
 }
 
 struct TempHomeGuard(Option<PathBuf>);
@@ -56,6 +64,8 @@ struct BridgeInner {
     home: PathBuf,
     persistent: bool,
     dapp_store: DappStore,
+    custom_endpoints: Mutex<HashMap<String, (Option<String>, Option<String>)>>,
+    mainnet_write_enabled: AtomicBool,
     prepared: Mutex<HashMap<String, PreparedOp>>,
     prep_seq: AtomicU64,
     _temp_guard: TempHomeGuard,
@@ -63,20 +73,13 @@ struct BridgeInner {
 
 impl BridgeInner {
     fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
-        match data_dir {
+        let (home, persistent, dapp_store, guard) = match data_dir {
             Some(dir) => {
                 let home = dir.join("fresnica-home");
                 fs::create_dir_all(&home)
                     .map_err(|e| format!("unable to create fresnica-home: {e}"))?;
                 let dapp_store = DappStore::open(&dir.join("fresnica-dapps.redb"))?;
-                Ok(Self {
-                    home,
-                    persistent: true,
-                    dapp_store,
-                    prepared: Mutex::new(HashMap::new()),
-                    prep_seq: AtomicU64::new(1),
-                    _temp_guard: TempHomeGuard(None),
-                })
+                (home, true, dapp_store, TempHomeGuard(None))
             }
             None => {
                 let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -89,15 +92,53 @@ impl BridgeInner {
                 fs::create_dir_all(&home)
                     .map_err(|e| format!("unable to create headless home: {e}"))?;
                 let dapp_store = DappStore::open_in_memory()?;
-                Ok(Self {
-                    home: home.clone(),
-                    persistent: false,
-                    dapp_store,
-                    prepared: Mutex::new(HashMap::new()),
-                    prep_seq: AtomicU64::new(1),
-                    _temp_guard: TempHomeGuard(Some(home)),
-                })
+                (home.clone(), false, dapp_store, TempHomeGuard(Some(home)))
             }
+        };
+        let endpoints: HashMap<String, (Option<String>, Option<String>)> = dapp_store
+            .get_cache("config:endpoints")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let mainnet_write = dapp_store
+            .get_cache("config:mainnet_write")
+            .ok()
+            .flatten()
+            .map(|s| s == "true")
+            .unwrap_or(false);
+        Ok(Self {
+            home,
+            persistent,
+            dapp_store,
+            custom_endpoints: Mutex::new(endpoints),
+            mainnet_write_enabled: AtomicBool::new(mainnet_write),
+            prepared: Mutex::new(HashMap::new()),
+            prep_seq: AtomicU64::new(1),
+            _temp_guard: guard,
+        })
+    }
+
+    fn build_client(&self, network: &str) -> Result<FresnicaClient, String> {
+        let mut profile = NetworkProfile::for_network(network)?;
+        if let Ok(map) = self.custom_endpoints.lock() {
+            if let Some((h, r)) = map.get(network) {
+                if let Some(hz) = h.as_deref() {
+                    profile = profile.with_horizon_url(hz)?;
+                }
+                if let Some(rpc) = r.as_deref() {
+                    profile = profile.with_rpc_url(rpc)?;
+                }
+            }
+        }
+        FresnicaClient::from_profile(&self.home, profile)
+    }
+
+    fn ensure_write_allowed(&self, network: &str) -> Result<(), String> {
+        if network == "testnet" || self.mainnet_write_enabled.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err("Mainnet submission is locked in preview builds".to_owned())
         }
     }
 
@@ -271,7 +312,7 @@ impl FresnicaBridge {
 
     /// Lists wallets on `network` from `fresnica_client::WalletStorage`.
     pub fn list_wallets(&self, network: String) -> Result<String, String> {
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let rows: Vec<serde_json::Value> = client.wallets()?.iter().map(wallet_to_json).collect();
         serde_json::to_string(&rows).map_err(|e| e.to_string())
     }
@@ -370,7 +411,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let secret = Zeroizing::new(secret);
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
         let updated = attach_secret_record(&record, secret.as_str().trim(), passcode.as_str())?;
         WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
@@ -387,7 +428,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let phrase = Zeroizing::new(phrase);
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
         let updated = attach_mnemonic_record(
             &record,
@@ -409,7 +450,7 @@ impl FresnicaBridge {
         passcode: String,
     ) -> Result<String, String> {
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
         let updated = detach_signer_record(&record, passcode.as_str())?;
         WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
@@ -424,7 +465,7 @@ impl FresnicaBridge {
         passcode: String,
     ) -> Result<String, String> {
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
         let payload = match reveal_record(&record, passcode.as_str())? {
             RevealedSigningMaterial::Secret { secret } => json!({
@@ -459,7 +500,7 @@ impl FresnicaBridge {
         }
         let current_passcode = Zeroizing::new(current_passcode);
         let new_passcode = Zeroizing::new(new_passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let mut record = client.resolve_wallet(Some(name.trim()))?;
         let envelope_json = record
             .secret
@@ -497,7 +538,7 @@ impl FresnicaBridge {
         passcode: String,
     ) -> Result<bool, String> {
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
         match verify_passcode(&record, passcode.as_str()) {
             Ok(()) => Ok(true),
@@ -517,7 +558,7 @@ impl FresnicaBridge {
         message: String,
     ) -> Result<String, String> {
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let sig = client.sign_sep53_message(
             Some(name.trim()),
             message.as_bytes(),
@@ -638,11 +679,9 @@ impl FresnicaBridge {
         passcode: String,
         tx_xdr_b64: String,
     ) -> Result<String, String> {
-        if network != "testnet" {
-            return Err("Mainnet external signing is locked in preview builds".to_owned());
-        }
+        self.inner.ensure_write_allowed(&network)?;
         let passcode = Zeroizing::new(passcode);
-        let client = FresnicaClient::new(&self.inner.home, &network)?;
+        let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(wallet_name.trim()))?;
         let raw_bytes = STANDARD
             .decode(tx_xdr_b64.trim())
@@ -665,7 +704,7 @@ impl FresnicaBridge {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
             let cache_key = format!("cache:{network}:{wallet_name}:balances");
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             match (client.account(Some(wallet_name.trim())), client.balances(Some(wallet_name.trim()))) {
                 (Ok(acct_snap), Ok(bal_snap)) => {
                     let assets: Vec<serde_json::Value> = bal_snap
@@ -743,7 +782,7 @@ impl FresnicaBridge {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
             let cache_key = format!("cache:{network}:{wallet_name}:history");
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             match client.history(Some(wallet_name.trim()), (limit as usize).clamp(1, 50)) {
                 Ok(hist) => {
                     let ops: Vec<serde_json::Value> =
@@ -797,7 +836,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let chosen_asset = if asset.trim().is_empty() {
                 "XLM".to_owned()
             } else {
@@ -843,9 +882,7 @@ impl FresnicaBridge {
         prep_id: String,
         passcode: String,
     ) -> Result<String, String> {
-        if network != "testnet" {
-            return Err("Mainnet submission is locked in preview builds".to_owned());
-        }
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
@@ -859,7 +896,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared payment network mismatch".to_owned());
             }
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let sub = client.submit_payment(&prepared, passcode.as_str())?;
             Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
         })
@@ -878,7 +915,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let action = match action_kind.trim().to_ascii_lowercase().as_str() {
                 "remove" => TrustlineAction::Remove,
                 "limit" => TrustlineAction::SetLimit {
@@ -920,9 +957,7 @@ impl FresnicaBridge {
         prep_id: String,
         passcode: String,
     ) -> Result<String, String> {
-        if network != "testnet" {
-            return Err("Mainnet submission is locked in preview builds".to_owned());
-        }
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
@@ -936,7 +971,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared trustline network mismatch".to_owned());
             }
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let sub = client.submit_trustline(&prepared, passcode.as_str())?;
             Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
         })
@@ -957,7 +992,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let side = if side_str.trim().eq_ignore_ascii_case("buy") {
                 OfferSide::Buy
             } else {
@@ -1011,9 +1046,7 @@ impl FresnicaBridge {
         prep_id: String,
         passcode: String,
     ) -> Result<String, String> {
-        if network != "testnet" {
-            return Err("Mainnet submission is locked in preview builds".to_owned());
-        }
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
@@ -1027,7 +1060,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared offer network mismatch".to_owned());
             }
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let sub = client.submit_offer(&prepared, passcode.as_str())?;
             Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
         })
@@ -1044,7 +1077,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let ob = client.order_book(base.trim(), counter.trim())?;
             serde_json::to_string(&ob).map_err(|e| e.to_string())
         })
@@ -1060,7 +1093,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -1095,7 +1128,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let snap = client.open_offers(Some(wallet_name.trim()), (limit as usize).clamp(1, 50))?;
             let rows: Vec<serde_json::Value> = snap
                 .offers
@@ -1130,7 +1163,7 @@ impl FresnicaBridge {
                 .trim()
                 .parse()
                 .map_err(|_| format!("invalid offer id: {offer_id}"))?;
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let prepared = client.prepare_offer(&OfferRequest::Cancel {
                 wallet: Some(wallet_name.trim().to_owned()),
                 offer_id: id_num,
@@ -1173,7 +1206,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let snap = client.pair_trades(base.trim(), counter.trim(), (limit as usize).clamp(1, 30))?;
             serde_json::to_string(&snap).map_err(|e| e.to_string())
         })
@@ -1190,7 +1223,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let snap = client.asset_catalog((limit as usize).clamp(1, 50), refresh)?;
             Ok(json!({
                 "refreshed": snap.refreshed,
@@ -1210,9 +1243,422 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
-            let client = FresnicaClient::new(&inner.home, &network)?;
+            let client = inner.build_client(&network)?;
             let disc = client.discover_anchor(asset_text.trim())?;
             serde_json::to_string(&disc).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Returns active network URLs, optional custom overrides, and Mainnet write gate status.
+    pub fn get_network_config(&self, network: String) -> Result<String, String> {
+        let client = self.inner.build_client(&network)?;
+        let (custom_h, custom_r) = self
+            .inner
+            .custom_endpoints
+            .lock()
+            .map_err(|_| "endpoints mutex poisoned".to_owned())?
+            .get(&network)
+            .cloned()
+            .unwrap_or((None, None));
+        Ok(json!({
+            "network": network,
+            "horizonUrl": client.network_profile().horizon_url(),
+            "rpcUrl": client.network_profile().rpc_url(),
+            "customHorizonUrl": custom_h,
+            "customRpcUrl": custom_r,
+            "mainnetWriteEnabled": self.inner.mainnet_write_enabled.load(Ordering::Relaxed),
+        })
+        .to_string())
+    }
+
+    /// Configures optional HTTPS custom Horizon/Soroban RPC endpoints for `network` (empty resets).
+    pub fn set_custom_endpoints(
+        &self,
+        network: String,
+        horizon_url: String,
+        rpc_url: String,
+    ) -> Result<String, String> {
+        let h_opt = (!horizon_url.trim().is_empty()).then(|| horizon_url.trim().to_owned());
+        let r_opt = (!rpc_url.trim().is_empty()).then(|| rpc_url.trim().to_owned());
+        if let Some(h) = h_opt.as_deref() {
+            if !h.starts_with("https://") {
+                return Err("Custom Horizon URL must start with https://".to_owned());
+            }
+        }
+        if let Some(r) = r_opt.as_deref() {
+            if !r.starts_with("https://") {
+                return Err("Custom RPC URL must start with https://".to_owned());
+            }
+        }
+        let mut profile = NetworkProfile::for_network(&network)?;
+        if let Some(h) = h_opt.as_deref() {
+            profile = profile.with_horizon_url(h)?;
+        }
+        if let Some(r) = r_opt.as_deref() {
+            let _ = profile.with_rpc_url(r)?;
+        }
+        {
+            let mut map = self
+                .inner
+                .custom_endpoints
+                .lock()
+                .map_err(|_| "endpoints mutex poisoned".to_owned())?;
+            if h_opt.is_none() && r_opt.is_none() {
+                map.remove(&network);
+            } else {
+                map.insert(network.clone(), (h_opt.clone(), r_opt.clone()));
+            }
+            let encoded = serde_json::to_string(&*map).map_err(|e| e.to_string())?;
+            self.inner.dapp_store.set_cache("config:endpoints", &encoded)?;
+        }
+        self.get_network_config(network)
+    }
+
+    /// Enables or disables Mainnet transaction signing/submission (persisted in `redb`).
+    pub fn set_mainnet_write_enabled(&self, enabled: bool) -> Result<bool, String> {
+        self.inner
+            .mainnet_write_enabled
+            .store(enabled, Ordering::Relaxed);
+        self.inner
+            .dapp_store
+            .set_cache("config:mainnet_write", if enabled { "true" } else { "false" })?;
+        Ok(enabled)
+    }
+
+    /// Derives a new HD sub-account (`m/44'/148'/{account_index}'`) from an existing mnemonic wallet.
+    pub fn derive_hd_wallet(
+        &self,
+        network: String,
+        source_name: String,
+        new_name: String,
+        account_index: u32,
+        passcode: String,
+    ) -> Result<String, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = self.inner.build_client(&network)?;
+        let source = client.resolve_wallet(Some(source_name.trim()))?;
+        let RevealedSigningMaterial::Mnemonic {
+            mnemonic,
+            mnemonic_passphrase,
+            language,
+            ..
+        } = reveal_record(&source, passcode.as_str())?
+        else {
+            return Err("HD derivation requires a mnemonic-backed wallet".to_owned());
+        };
+        let derived = import_mnemonic_record(
+            new_name.trim(),
+            &network,
+            mnemonic.as_str(),
+            mnemonic_passphrase.as_str(),
+            account_index as usize,
+            Some(&language),
+            passcode.as_str(),
+        )?;
+        WalletStorage::new(&self.inner.home)?.save(&derived, false)?;
+        serde_json::to_string(&wallet_to_json(&derived)).map_err(|e| e.to_string())
+    }
+
+    /// Fetches strict-send path payment swap quotes from Horizon off the UI thread.
+    pub async fn quote_swap(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        source_asset: String,
+        source_amount: String,
+        dest_asset: String,
+        slippage_bps: u32,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let res = ops::quote_strict_send_swap(
+                client.network_profile().horizon_url(),
+                &source_asset,
+                &source_amount,
+                &dest_asset,
+                slippage_bps,
+            )?;
+            Ok(res.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a `PathPaymentStrictSend` swap transaction envelope off the UI thread.
+    pub async fn prepare_swap(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        send_asset: String,
+        send_amount: String,
+        dest_asset: String,
+        dest_min: String,
+        path_json: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let path_vec: Vec<String> = serde_json::from_str(&path_json)
+                .map_err(|e| format!("invalid swap path JSON: {e}"))?;
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let acct = client.account(Some(wallet_name.trim()))?;
+            let gw = HorizonGateway::new(client.network_profile().horizon_url());
+            let params = gw.get_ledger_parameters()?;
+            let op_body = ops::build_swap_operation(
+                &wallet.address,
+                &send_asset,
+                &send_amount,
+                &dest_asset,
+                &dest_min,
+                &path_vec,
+            )?;
+            let env = build_single_operation_envelope(
+                &wallet.address,
+                op_body,
+                acct.account.sequence,
+                params.base_fee_in_stroops,
+                None,
+            )?;
+            let xdr = env.to_xdr(Limits::none()).map_err(|e| e.to_string())?;
+            let summary = format!(
+                "Swap {} {} -> min {} {}",
+                send_amount.trim(),
+                send_asset.trim(),
+                dest_min.trim(),
+                dest_asset.trim()
+            );
+            let fee_xlm = format_stroops(params.base_fee_in_stroops as i64);
+            let prep_id = inner.store_prepared(
+                "custom",
+                PreparedOp::CustomTx {
+                    network: network.clone(),
+                    wallet_name: wallet.name,
+                    unsigned_xdr: xdr,
+                },
+            )?;
+            Ok(json!({
+                "prepId": prep_id,
+                "review": {
+                    "operation": "PathPaymentStrictSend",
+                    "summary": summary,
+                    "feeXlm": fee_xlm,
+                    "network": network,
+                },
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Fetches claimable balances for `wallet_name` from Horizon.
+    pub async fn fetch_claimable_balances(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        limit: u32,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let rows = ops::fetch_claimable_balances(
+                client.network_profile().horizon_url(),
+                &wallet.address,
+                (limit as usize).clamp(1, 50),
+            )?;
+            serde_json::to_string(&rows).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a `ClaimClaimableBalance` transaction envelope.
+    pub async fn prepare_claim_balance(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        balance_id: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let acct = client.account(Some(wallet_name.trim()))?;
+            let gw = HorizonGateway::new(client.network_profile().horizon_url());
+            let params = gw.get_ledger_parameters()?;
+            let op_body = ops::build_claim_balance_operation(&balance_id)?;
+            let env = build_single_operation_envelope(
+                &wallet.address,
+                op_body,
+                acct.account.sequence,
+                params.base_fee_in_stroops,
+                None,
+            )?;
+            let xdr = env.to_xdr(Limits::none()).map_err(|e| e.to_string())?;
+            let short_id = &balance_id.trim()[..balance_id.trim().len().min(12)];
+            let summary = format!("Claim balance {short_id}...");
+            let fee_xlm = format_stroops(params.base_fee_in_stroops as i64);
+            let prep_id = inner.store_prepared(
+                "custom",
+                PreparedOp::CustomTx {
+                    network: network.clone(),
+                    wallet_name: wallet.name,
+                    unsigned_xdr: xdr,
+                },
+            )?;
+            Ok(json!({
+                "prepId": prep_id,
+                "review": {
+                    "operation": "ClaimClaimableBalance",
+                    "summary": summary,
+                    "feeXlm": fee_xlm,
+                    "network": network,
+                },
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Lists liquidity pool shares held by `wallet_name` with live pool reserves.
+    pub async fn fetch_liquidity_pools(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let rows = ops::fetch_liquidity_pools(&client, &wallet_name)?;
+            serde_json::to_string(&rows).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a `LiquidityPoolWithdraw` transaction envelope.
+    pub async fn prepare_lp_withdraw(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        pool_id: String,
+        amount: String,
+        min_a: String,
+        min_b: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let acct = client.account(Some(wallet_name.trim()))?;
+            let gw = HorizonGateway::new(client.network_profile().horizon_url());
+            let params = gw.get_ledger_parameters()?;
+            let op_body = ops::build_lp_withdraw_operation(&pool_id, &amount, &min_a, &min_b)?;
+            let env = build_single_operation_envelope(
+                &wallet.address,
+                op_body,
+                acct.account.sequence,
+                params.base_fee_in_stroops,
+                None,
+            )?;
+            let xdr = env.to_xdr(Limits::none()).map_err(|e| e.to_string())?;
+            let short_id = &pool_id.trim()[..pool_id.trim().len().min(10)];
+            let summary = format!("Withdraw {} LP shares ({short_id}...)", amount.trim());
+            let fee_xlm = format_stroops(params.base_fee_in_stroops as i64);
+            let prep_id = inner.store_prepared(
+                "custom",
+                PreparedOp::CustomTx {
+                    network: network.clone(),
+                    wallet_name: wallet.name,
+                    unsigned_xdr: xdr,
+                },
+            )?;
+            Ok(json!({
+                "prepId": prep_id,
+                "review": {
+                    "operation": "LiquidityPoolWithdraw",
+                    "summary": summary,
+                    "feeXlm": fee_xlm,
+                    "network": network,
+                },
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Signs and submits a prepared swap / claimable balance / LP withdraw transaction.
+    pub async fn submit_prepared_custom_tx(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let passcode = Zeroizing::new(passcode);
+        blocking(move || {
+            let PreparedOp::CustomTx {
+                network: prep_net,
+                wallet_name,
+                unsigned_xdr,
+                ..
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not a custom transaction".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared transaction network mismatch".to_owned());
+            }
+            let client = inner.build_client(&network)?;
+            let record = client.resolve_wallet(Some(&wallet_name))?;
+            let signed_bytes = sign_transaction_xdr_with_passcode(
+                &record,
+                &network,
+                unsigned_xdr,
+                passcode.as_str(),
+            )?;
+            let signed_b64 = STANDARD.encode(&signed_bytes);
+            let gw = HorizonGateway::new(client.network_profile().horizon_url());
+            let resp = gw.submit_transaction(&signed_b64).map_err(|e| match e {
+                fresnica_client::SubmissionError::Rejected(m) => m,
+                fresnica_client::SubmissionError::Uncertain(m) => m,
+            })?;
+            let hash = resp.get("hash").and_then(|v| v.as_str()).unwrap_or("");
+            let ledger = resp.get("ledger").and_then(|v| v.as_u64());
+            Ok(json!({ "hash": hash, "ledger": ledger }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Fetches `dapp.fchain.io/v1` directory with `redb` cache fallback.
+    pub async fn fetch_dapp_catalog(
+        this: Instance<FresnicaBridge>,
+        network: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let cache_key = format!("cache:{network}:dapp_catalog");
+            match ops::fetch_fchain_dapp_catalog(&network) {
+                Ok(rows) => {
+                    let encoded = serde_json::to_string(&rows).map_err(|e| e.to_string())?;
+                    let _ = inner.dapp_store.set_cache(&cache_key, &encoded);
+                    Ok(encoded)
+                }
+                Err(err) => {
+                    if let Ok(Some(cached)) = inner.dapp_store.get_cache(&cache_key) {
+                        Ok(cached)
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
@@ -1383,5 +1829,61 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reattached["protected"].as_bool().unwrap(), true);
+    }
+
+    #[test]
+    fn bridge_hd_derivation_and_network_config_gate() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+
+        let created: serde_json::Value = serde_json::from_str(
+            &b.create_mnemonic_wallet(
+                "testnet".to_owned(),
+                "Root".to_owned(),
+                "hd-pass-1".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let root_addr = created["wallet"]["address"].as_str().unwrap().to_owned();
+
+        let hd1: serde_json::Value = serde_json::from_str(
+            &b.derive_hd_wallet(
+                "testnet".to_owned(),
+                "Root".to_owned(),
+                "Root-HD1".to_owned(),
+                1,
+                "hd-pass-1".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_ne!(hd1["address"].as_str().unwrap(), root_addr);
+        assert_eq!(hd1["protected"].as_bool().unwrap(), true);
+
+        let cfg0: serde_json::Value =
+            serde_json::from_str(&b.get_network_config("mainnet".to_owned()).unwrap()).unwrap();
+        assert_eq!(cfg0["mainnetWriteEnabled"].as_bool().unwrap(), false);
+        assert!(b.set_mainnet_write_enabled(true).unwrap());
+        let cfg1: serde_json::Value =
+            serde_json::from_str(&b.get_network_config("mainnet".to_owned()).unwrap()).unwrap();
+        assert_eq!(cfg1["mainnetWriteEnabled"].as_bool().unwrap(), true);
+
+        assert!(b
+            .set_custom_endpoints("testnet".to_owned(), "http://insecure.local".to_owned(), "".to_owned())
+            .is_err());
+        let custom_cfg: serde_json::Value = serde_json::from_str(
+            &b.set_custom_endpoints(
+                "testnet".to_owned(),
+                "https://horizon-testnet.stellar.org".to_owned(),
+                "".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            custom_cfg["customHorizonUrl"].as_str().unwrap(),
+            "https://horizon-testnet.stellar.org"
+        );
     }
 }

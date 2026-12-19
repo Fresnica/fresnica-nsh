@@ -5,25 +5,34 @@ import {
   addWatchOnlyWallet,
   appTheme,
   balanceSnapshot,
+  claimableBalances,
   createProtectedWallet,
   discreetMode,
+  fetchClaimableBalances,
+  fetchLiquidityPools,
   fetchOpenOffers,
   fundSelectedTestnetAccount,
   importMnemonicWallet,
   importSecretWallet,
   lastCreatedMnemonic,
+  liquidityPools,
   network,
   openOffers,
+  pendingBackupChallenge,
   prepareCancelOfferOp,
+  prepareClaimBalanceOp,
+  prepareLpWithdrawOp,
   receiveMode,
   refreshHorizon,
   selectedWallet,
   sendMode,
   shortAddress,
   statusBanner,
+  submitCustomTxOp,
   submitOfferOp,
+  verifyPendingBackup,
 } from "../state/wallet";
-import type { OfferReview } from "../types";
+import type { CustomTxReview, OfferReview, SubmitResult } from "../types";
 import {
   AccountAvatar,
   FieldInput,
@@ -34,9 +43,10 @@ import {
   SegmentedControl,
   StateView,
   TokenAvatar,
+  TransactionResult,
 } from "../ui/components";
 
-type HomeCategory = "tokens" | "offers" | "add";
+type HomeCategory = "tokens" | "claimable" | "pools" | "offers";
 type AddMode = "watch" | "create" | "phrase" | "import";
 
 export function HomeScreen() {
@@ -48,10 +58,22 @@ export function HomeScreen() {
   const secretInput = signal("");
   const passcodeInput = signal("");
 
+  // Proof-of-Backup challenge
+  const backupWordA = signal("");
+  const backupWordB = signal("");
+  const backupErr = signal<string | null>(null);
+
+  // Claimable / LP / Offer actions
+  const catBusy = signal(false);
+  const catStatus = signal<string | null>(null);
+  const homeTxResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
+  const customPrep = signal<{ kind: string; prepId: string; review: CustomTxReview } | null>(null);
   const cancelPrep = signal<{ offerId: string; prepId: string; review: OfferReview } | null>(null);
-  const cancelPasscode = signal("");
-  const offerBusy = signal(false);
-  const offerStatus = signal<string | null>(null);
+  const lpPoolId = signal("");
+  const lpAmount = signal("");
+  const lpMinA = signal("0");
+  const lpMinB = signal("0");
+  const actionPasscode = signal("");
 
   const handleAddWatch = () => {
     if (addWatchOnlyWallet(addressInput(), labelInput())) {
@@ -65,6 +87,9 @@ export function HomeScreen() {
     if (createProtectedWallet(labelInput(), passcodeInput())) {
       labelInput.set("");
       passcodeInput.set("");
+      backupWordA.set("");
+      backupWordB.set("");
+      backupErr.set(null);
       category.set("tokens");
     }
   };
@@ -87,47 +112,127 @@ export function HomeScreen() {
     }
   };
 
+  const handleVerifyBackup = () => {
+    if (verifyPendingBackup(backupWordA(), backupWordB())) {
+      backupWordA.set("");
+      backupWordB.set("");
+      backupErr.set(null);
+    } else {
+      backupErr.set("Words do not match the generated phrase");
+    }
+  };
+
+  const handleLoadClaimable = async () => {
+    catStatus.set(null);
+    catBusy.set(true);
+    try {
+      await fetchClaimableBalances();
+    } catch (err) {
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
+  const handlePrepareClaim = async (balanceId: string) => {
+    catStatus.set(null);
+    homeTxResult.set(null);
+    catBusy.set(true);
+    try {
+      const prep = await prepareClaimBalanceOp(balanceId);
+      customPrep.set({ kind: "claim_balance", prepId: prep.prepId, review: prep.review });
+    } catch (err) {
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
+  const handleLoadPools = async () => {
+    catStatus.set(null);
+    catBusy.set(true);
+    try {
+      await fetchLiquidityPools();
+    } catch (err) {
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
+  const handlePrepareLpWithdraw = async (poolId: string) => {
+    catStatus.set(null);
+    homeTxResult.set(null);
+    catBusy.set(true);
+    try {
+      const prep = await prepareLpWithdrawOp(poolId, lpAmount(), lpMinA(), lpMinB());
+      customPrep.set({ kind: "lp_withdraw", prepId: prep.prepId, review: prep.review });
+    } catch (err) {
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
+  const handleSubmitCustom = async () => {
+    const prep = customPrep();
+    if (!prep) return;
+    catStatus.set(null);
+    catBusy.set(true);
+    try {
+      const res = await submitCustomTxOp(prep.prepId, actionPasscode(), prep.kind, prep.review.summary);
+      actionPasscode.set("");
+      customPrep.set(null);
+      homeTxResult.set({ title: "Transaction submitted", summary: prep.review.summary, res });
+    } catch (err) {
+      actionPasscode.set("");
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
   const handleLoadOffers = async () => {
-    offerStatus.set(null);
-    offerBusy.set(true);
+    catStatus.set(null);
+    catBusy.set(true);
     try {
       await fetchOpenOffers();
     } catch (err) {
-      offerStatus.set(err instanceof Error ? err.message : String(err));
+      catStatus.set(err instanceof Error ? err.message : String(err));
     } finally {
-      offerBusy.set(false);
+      catBusy.set(false);
     }
   };
 
   const handlePrepareCancelOffer = async (offerId: string) => {
-    offerStatus.set(null);
-    offerBusy.set(true);
+    catStatus.set(null);
+    catBusy.set(true);
     try {
       const prep = await prepareCancelOfferOp(offerId);
       cancelPrep.set({ offerId, prepId: prep.prepId, review: prep.review });
     } catch (err) {
-      offerStatus.set(err instanceof Error ? err.message : String(err));
+      catStatus.set(err instanceof Error ? err.message : String(err));
     } finally {
-      offerBusy.set(false);
+      catBusy.set(false);
     }
   };
 
   const handleSubmitCancelOffer = async () => {
     const prep = cancelPrep();
     if (!prep) return;
-    offerStatus.set(null);
-    offerBusy.set(true);
+    catStatus.set(null);
+    catBusy.set(true);
     try {
-      const res = await submitOfferOp(prep.prepId, cancelPasscode(), prep.review.summary);
-      cancelPasscode.set("");
+      const res = await submitOfferOp(prep.prepId, actionPasscode(), prep.review.summary);
+      actionPasscode.set("");
       cancelPrep.set(null);
-      offerStatus.set(`Cancelled offer #${prep.offerId} · hash ${res.hash.slice(0, 12)}...`);
+      homeTxResult.set({ title: "Offer cancelled", summary: prep.review.summary, res });
       await fetchOpenOffers();
     } catch (err) {
-      cancelPasscode.set("");
-      offerStatus.set(err instanceof Error ? err.message : String(err));
+      actionPasscode.set("");
+      catStatus.set(err instanceof Error ? err.message : String(err));
     } finally {
-      offerBusy.set(false);
+      catBusy.set(false);
     }
   };
 
@@ -135,7 +240,7 @@ export function HomeScreen() {
     <View style={{ gap: 14 }}>
       <If when={lastCreatedMnemonic()}>
         {(backup) => (
-          <FresnicaCard gap={8}>
+          <FresnicaCard gap={10}>
             <SectionTitle
               eyebrow="Pending Backup"
               title="Backup recovery phrase"
@@ -144,6 +249,33 @@ export function HomeScreen() {
             <Text style={{ fontSize: 13, color: appTheme().colors.warning, fontWeight: "600" }}>
               {backup().phrase}
             </Text>
+            <If when={pendingBackupChallenge()}>
+              {(ch) => (
+                <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderColor: appTheme().colors.separatorSubtle }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+                    Verify Backup (Proof-of-Backup)
+                  </Text>
+                  <FieldInput
+                    label={`Word #${ch().wordIdxA}`}
+                    placeholder={`Enter word #${ch().wordIdxA}`}
+                    value={backupWordA()}
+                    onChange={(v) => backupWordA.set(v)}
+                  />
+                  <FieldInput
+                    label={`Word #${ch().wordIdxB}`}
+                    placeholder={`Enter word #${ch().wordIdxB}`}
+                    value={backupWordB()}
+                    onChange={(v) => backupWordB.set(v)}
+                  />
+                  <If when={backupErr()}>
+                    {(e) => (
+                      <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>
+                    )}
+                  </If>
+                  <FresnicaButton label="Confirm backup" compact={true} onPress={handleVerifyBackup} />
+                </View>
+              )}
+            </If>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <FresnicaButton
                 label="Copy phrase"
@@ -158,10 +290,26 @@ export function HomeScreen() {
                 label="Dismiss backup"
                 variant="ghost"
                 compact={true}
-                onPress={() => lastCreatedMnemonic.set(null)}
+                onPress={() => {
+                  lastCreatedMnemonic.set(null);
+                  pendingBackupChallenge.set(null);
+                }}
               />
             </View>
           </FresnicaCard>
+        )}
+      </If>
+
+      <If when={homeTxResult()}>
+        {(tr) => (
+          <TransactionResult
+            title={tr().title}
+            summary={tr().summary}
+            hash={tr().res.hash}
+            ledger={tr().res.ledger}
+            network={network()}
+            onDone={() => homeTxResult.set(null)}
+          />
         )}
       </If>
 
@@ -252,15 +400,18 @@ export function HomeScreen() {
       <SegmentedControl
         options={[
           { id: "tokens", label: t("home.tokens") },
+          { id: "claimable", label: "Claimable" },
+          { id: "pools", label: "Pools" },
           { id: "offers", label: t("home.offers") },
-          { id: "add", label: t("home.addWallet") },
         ]}
         selected={category()}
         onSelect={(id) => {
           category.set(id);
-          if (id === "offers" && selectedWallet()) {
-            void handleLoadOffers();
-          }
+          customPrep.set(null);
+          cancelPrep.set(null);
+          if (id === "claimable" && selectedWallet()) void handleLoadClaimable();
+          if (id === "pools" && selectedWallet()) void handleLoadPools();
+          if (id === "offers" && selectedWallet()) void handleLoadOffers();
         }}
       />
 
@@ -278,7 +429,7 @@ export function HomeScreen() {
           >
             {(snap) => (
               <View>
-                <Each of={snap().assets} key={(a) => a.identity}>
+                <Each of={snap().assets.filter((a) => !a.identity.startsWith("LP:"))} key={(a) => a.identity}>
                   {(asset) => (
                     <ListRow
                       title={asset().identity.split(":")[0] ?? asset().identity}
@@ -298,24 +449,102 @@ export function HomeScreen() {
         </FresnicaCard>
       </If>
 
+      <If when={category() === "claimable"}>
+        <FresnicaCard gap={10}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <SectionTitle title="Claimable Balances" subtitle="Pending ledger balances for this account" />
+            <FresnicaButton label={catBusy() ? "..." : "Reload"} variant="secondary" compact={true} onPress={() => void handleLoadClaimable()} />
+          </View>
+          <If when={catStatus()}>
+            {(st) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{st()}</Text>}
+          </If>
+          <If
+            when={claimableBalances().length > 0}
+            else={
+              <StateView title="No claimable balances" message="Tap Reload to query Horizon claimable balances." />
+            }
+          >
+            <Each of={claimableBalances()} key={(c) => c.id}>
+              {(cb) => (
+                <ListRow
+                  title={`${cb().amount} ${cb().asset.split(":")[0] ?? cb().asset}`}
+                  subtitle={`ID: ${cb().id.slice(0, 12)}... · ${cb().claimantsCount} claimant(s)`}
+                  actionButton={
+                    <FresnicaButton
+                      label="Claim"
+                      compact={true}
+                      onPress={() => void handlePrepareClaim(cb().id)}
+                    />
+                  }
+                />
+              )}
+            </Each>
+          </If>
+        </FresnicaCard>
+      </If>
+
+      <If when={category() === "pools"}>
+        <FresnicaCard gap={10}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <SectionTitle title="Liquidity Pools" subtitle="AMM LP shares & reserves" />
+            <FresnicaButton label={catBusy() ? "..." : "Reload"} variant="secondary" compact={true} onPress={() => void handleLoadPools()} />
+          </View>
+          <If when={catStatus()}>
+            {(st) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{st()}</Text>}
+          </If>
+          <If
+            when={liquidityPools().length > 0}
+            else={
+              <StateView title="No liquidity pool shares" message="Pool shares held by this account appear here." />
+            }
+          >
+            <Each of={liquidityPools()} key={(p) => p.poolId}>
+              {(pool) => (
+                <View style={{ gap: 6 }}>
+                  <ListRow
+                    title={`Pool ${pool().poolId.slice(0, 10)}...`}
+                    subtitle={`Shares: ${pool().shares} / ${pool().totalShares}`}
+                    actionButton={
+                      <FresnicaButton
+                        label="Withdraw"
+                        variant="secondary"
+                        compact={true}
+                        onPress={() => {
+                          lpPoolId.set(pool().poolId);
+                          lpAmount.set(pool().shares);
+                        }}
+                      />
+                    }
+                  />
+                </View>
+              )}
+            </Each>
+          </If>
+          <If when={lpPoolId()}>
+            <View style={{ gap: 8, paddingTop: 8, borderTopWidth: 1, borderColor: appTheme().colors.separatorSubtle }}>
+              <FieldInput label="LP shares to withdraw" placeholder="1.0" value={lpAmount()} onChange={(v) => lpAmount.set(v)} />
+              <FieldInput label="Min asset A" placeholder="0" value={lpMinA()} onChange={(v) => lpMinA.set(v)} />
+              <FieldInput label="Min asset B" placeholder="0" value={lpMinB()} onChange={(v) => lpMinB.set(v)} />
+              <FresnicaButton label="Prepare Withdraw" onPress={() => void handlePrepareLpWithdraw(lpPoolId())} />
+            </View>
+          </If>
+        </FresnicaCard>
+      </If>
+
       <If when={category() === "offers"}>
         <FresnicaCard gap={10}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <SectionTitle title="Open SDEX Offers" subtitle="Loaded via FresnicaClient::open_offers" />
             <FresnicaButton
-              label={offerBusy() ? "Loading..." : "Reload"}
+              label={catBusy() ? "Loading..." : "Reload"}
               variant="secondary"
               compact={true}
               onPress={() => void handleLoadOffers()}
             />
           </View>
-
-          <If when={offerStatus()}>
-            {(st) => (
-              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{st()}</Text>
-            )}
+          <If when={catStatus()}>
+            {(st) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{st()}</Text>}
           </If>
-
           <If
             when={openOffers().length > 0}
             else={
@@ -342,30 +571,45 @@ export function HomeScreen() {
               )}
             </Each>
           </If>
-
-          <If when={cancelPrep()}>
-            {(prep) => (
-              <View style={{ gap: 8, paddingTop: 8, borderTopWidth: 1, borderColor: appTheme().colors.separatorSubtle }}>
-                <SectionTitle
-                  title="Confirm Offer Cancellation"
-                  subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`}
-                />
-                <FieldInput
-                  label="Cancel passcode"
-                  placeholder="Enter wallet passcode"
-                  value={cancelPasscode()}
-                  masked={true}
-                  onChange={(v) => cancelPasscode.set(v)}
-                />
-                <FresnicaButton
-                  label="Sign & Submit Cancel"
-                  disabled={offerBusy()}
-                  onPress={() => void handleSubmitCancelOffer()}
-                />
-              </View>
-            )}
-          </If>
         </FresnicaCard>
+      </If>
+
+      <If when={customPrep()}>
+        {(prep) => (
+          <FresnicaCard gap={8}>
+            <SectionTitle
+              title={`Confirm ${prep().review.operation}`}
+              subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`}
+            />
+            <FieldInput
+              label="Confirm passcode"
+              placeholder="Enter wallet passcode"
+              value={actionPasscode()}
+              masked={true}
+              onChange={(v) => actionPasscode.set(v)}
+            />
+            <FresnicaButton label="Sign & Submit" disabled={catBusy()} onPress={() => void handleSubmitCustom()} />
+          </FresnicaCard>
+        )}
+      </If>
+
+      <If when={cancelPrep()}>
+        {(prep) => (
+          <FresnicaCard gap={8}>
+            <SectionTitle
+              title="Confirm Offer Cancellation"
+              subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`}
+            />
+            <FieldInput
+              label="Cancel passcode"
+              placeholder="Enter wallet passcode"
+              value={actionPasscode()}
+              masked={true}
+              onChange={(v) => actionPasscode.set(v)}
+            />
+            <FresnicaButton label="Sign & Submit Cancel" disabled={catBusy()} onPress={() => void handleSubmitCancelOffer()} />
+          </FresnicaCard>
+        )}
       </If>
 
       <FresnicaCard gap={10}>

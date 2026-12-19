@@ -5,6 +5,7 @@ import {
   attachWalletMnemonic,
   attachWalletSecret,
   balanceSnapshot,
+  deriveHdWallet,
   detachWalletSigner,
   removeSelectedWallet,
   reprotectWalletPasscode,
@@ -37,6 +38,9 @@ export function AccountDetailsScreen() {
   const attachPasscode = signal("");
 
   const detachPasscode = signal("");
+  const hdName = signal("");
+  const hdIndex = signal("1");
+  const hdPasscode = signal("");
   const detailMsg = signal<string | null>(null);
   const detailErr = signal<string | null>(null);
 
@@ -81,6 +85,25 @@ export function AccountDetailsScreen() {
       detailMsg.set("Wallet upgraded to Protected signer");
     } catch (err) {
       attachPasscode.set("");
+      detailErr.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeriveHd = () => {
+    detailErr.set(null);
+    detailMsg.set(null);
+    const idx = parseInt(hdIndex().trim() || "1", 10);
+    if (!Number.isFinite(idx) || idx < 0) {
+      detailErr.set("Derivation index must be a non-negative integer");
+      return;
+    }
+    try {
+      const derived = deriveHdWallet(hdName(), idx, hdPasscode());
+      hdName.set("");
+      hdPasscode.set("");
+      detailMsg.set(`Derived ${derived.name} (${shortAddress(derived.address)})`);
+    } catch (err) {
+      hdPasscode.set("");
       detailErr.set(err instanceof Error ? err.message : String(err));
     }
   };
@@ -268,6 +291,36 @@ export function AccountDetailsScreen() {
                   />
                   <FresnicaButton label="Update passcode" onPress={handleReprotect} />
                 </FresnicaCard>
+
+                <If when={w().walletType === "mnemonic"}>
+                  <FresnicaCard gap={10}>
+                    <SectionTitle
+                      eyebrow="HD Derivation"
+                      title="Derive HD Sub-Account"
+                      subtitle="Derive m/44'/148'/{index}' directly from this mnemonic wallet"
+                    />
+                    <FieldInput
+                      label="Derived wallet name"
+                      placeholder="e.g. Savings-1"
+                      value={hdName()}
+                      onChange={(v) => hdName.set(v)}
+                    />
+                    <FieldInput
+                      label="Derivation index"
+                      placeholder="1"
+                      value={hdIndex()}
+                      onChange={(v) => hdIndex.set(v)}
+                    />
+                    <FieldInput
+                      label="Source passcode"
+                      placeholder="Enter current passcode"
+                      value={hdPasscode()}
+                      masked={true}
+                      onChange={(v) => hdPasscode.set(v)}
+                    />
+                    <FresnicaButton label="Derive HD account" variant="secondary" onPress={handleDeriveHd} />
+                  </FresnicaCard>
+                </If>
 
                 <FresnicaCard gap={10}>
                   <SectionTitle

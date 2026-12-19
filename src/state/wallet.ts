@@ -1,17 +1,24 @@
 import { Storage, computed, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
 import { locale, type LocaleId } from "../i18n";
-import { appThemeOf, toNshTheme } from "../ui/theme";
+import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
+import { logEvent } from "./logger";
 import type {
   AnchorDiscoveryInfo,
   AssetCatalogEntry,
+  BackupChallenge,
   BalanceSnapshot,
+  ClaimableBalanceRecord,
   ContactRecord,
   ContractInterfaceInfo,
+  CustomTxReview,
+  DappCatalogItem,
   DappGrant,
   HistoryOperation,
   HistorySnapshot,
   InspectedExternalXdr,
+  LiquidityPoolRecord,
+  NetworkConfigInfo,
   NetworkId,
   OfferReview,
   OpenOfferRecord,
@@ -25,6 +32,7 @@ import type {
   Sep53SignatureResult,
   SessionSubmission,
   SubmitResult,
+  SwapQuoteResult,
   TabId,
   ThemeMode,
   TrustlineReview,
@@ -37,7 +45,7 @@ export function getBridge(): FresnicaBridge {
   return _bridge;
 }
 
-const PREFS_KEY = "fresnica:prefs:v3";
+const PREFS_KEY = "fresnica:prefs:v4";
 
 export const activeTab = signal<TabId>("home");
 export const sendMode = signal<boolean>(false);
@@ -46,9 +54,15 @@ export const accountDetailsMode = signal<boolean>(false);
 export const accountPickerOpen = signal<boolean>(false);
 export const network = signal<NetworkId>("testnet");
 export const themeMode = signal<ThemeMode>("light");
+export const accentTheme = signal<ThemeAccentId>("emerald");
 export const discreetMode = signal<boolean>(false);
-export const appTheme = computed(() => appThemeOf(themeMode()));
+export const developerMode = signal<boolean>(false);
+export const mainnetWriteEnabled = signal<boolean>(false);
+export const appLockEnabled = signal<boolean>(false);
+export const appLocked = signal<boolean>(false);
+export const appTheme = computed(() => appThemeOf(themeMode(), accentTheme()));
 
+export const networkConfig = signal<NetworkConfigInfo | null>(null);
 export const wallets = signal<WalletSummary[]>([]);
 export const selectedWalletName = signal<string | null>(null);
 export const selectedWallet = computed(
@@ -58,7 +72,10 @@ export const selectedWallet = computed(
 export const balanceSnapshot = signal<BalanceSnapshot | null>(null);
 export const historyOps = signal<HistoryOperation[]>([]);
 export const openOffers = signal<OpenOfferRecord[]>([]);
+export const claimableBalances = signal<ClaimableBalanceRecord[]>([]);
+export const liquidityPools = signal<LiquidityPoolRecord[]>([]);
 export const assetCatalog = signal<AssetCatalogEntry[]>([]);
+export const dappCatalog = signal<DappCatalogItem[]>([]);
 export const pendingTxs = signal<PendingTx[]>([]);
 export const sessionSubmissions = signal<SessionSubmission[]>([]);
 export const dappGrants = signal<DappGrant[]>([]);
@@ -69,6 +86,7 @@ export const storagePersistent = signal<boolean>(false);
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
 export const lastCreatedMnemonic = signal<{ name: string; address: string; phrase: string } | null>(null);
+export const pendingBackupChallenge = signal<BackupChallenge | null>(null);
 
 export function shortAddress(address: string): string {
   if (address.length <= 12) return address;
@@ -77,9 +95,9 @@ export function shortAddress(address: string): string {
 
 function syncNshTheme(): void {
   try {
-    setTheme(toNshTheme(themeMode()));
+    setTheme(toNshTheme(themeMode(), accentTheme()));
   } catch {
-    // Headless or host without dynamic setTheme support
+    // Host may not support runtime setTheme
   }
 }
 
@@ -90,13 +108,26 @@ async function savePrefs(): Promise<void> {
       JSON.stringify({
         network: network(),
         themeMode: themeMode(),
+        accentTheme: accentTheme(),
         discreetMode: discreetMode(),
+        developerMode: developerMode(),
+        appLockEnabled: appLockEnabled(),
         selectedWalletName: selectedWalletName(),
         locale: locale(),
       }),
     );
   } catch {
     // Non-fatal in restricted environments
+  }
+}
+
+export function refreshNetworkConfig(): void {
+  try {
+    const cfg = JSON.parse(getBridge().getNetworkConfig(network())) as NetworkConfigInfo;
+    networkConfig.set(cfg);
+    mainnetWriteEnabled.set(cfg.mainnetWriteEnabled);
+  } catch {
+    // Ignore transient config read failure
   }
 }
 
@@ -116,6 +147,8 @@ export function reloadWalletScopedState(): void {
     balanceSnapshot.set(null);
     historyOps.set([]);
     openOffers.set([]);
+    claimableBalances.set([]);
+    liquidityPools.set([]);
   }
 }
 
@@ -129,32 +162,40 @@ export async function bootstrapWallet(): Promise<void> {
       const parsed = JSON.parse(raw) as {
         network?: NetworkId;
         themeMode?: ThemeMode;
+        accentTheme?: ThemeAccentId;
         discreetMode?: boolean;
+        developerMode?: boolean;
+        appLockEnabled?: boolean;
         selectedWalletName?: string | null;
         locale?: LocaleId;
       };
-      if (parsed.network === "testnet" || parsed.network === "mainnet") {
-        network.set(parsed.network);
+      if (parsed.network === "testnet" || parsed.network === "mainnet") network.set(parsed.network);
+      if (parsed.themeMode === "light" || parsed.themeMode === "dark") themeMode.set(parsed.themeMode);
+      if (
+        parsed.accentTheme === "emerald" ||
+        parsed.accentTheme === "ocean" ||
+        parsed.accentTheme === "violet" ||
+        parsed.accentTheme === "amber"
+      ) {
+        accentTheme.set(parsed.accentTheme);
       }
-      if (parsed.themeMode === "light" || parsed.themeMode === "dark") {
-        themeMode.set(parsed.themeMode);
-      }
-      if (typeof parsed.discreetMode === "boolean") {
-        discreetMode.set(parsed.discreetMode);
-      }
-      if (typeof parsed.selectedWalletName === "string") {
-        selectedWalletName.set(parsed.selectedWalletName);
-      }
-      if (parsed.locale === "en" || parsed.locale === "zh") {
-        locale.set(parsed.locale);
-      }
+      if (typeof parsed.discreetMode === "boolean") discreetMode.set(parsed.discreetMode);
+      if (typeof parsed.developerMode === "boolean") developerMode.set(parsed.developerMode);
+      if (typeof parsed.appLockEnabled === "boolean") appLockEnabled.set(parsed.appLockEnabled);
+      if (typeof parsed.selectedWalletName === "string") selectedWalletName.set(parsed.selectedWalletName);
+      if (parsed.locale === "en" || parsed.locale === "zh") locale.set(parsed.locale);
     }
   } catch {
     // Ignore corrupt prefs
   }
   syncNshTheme();
+  refreshNetworkConfig();
   contacts.set(JSON.parse(b.listContacts()) as ContactRecord[]);
   reloadWalletScopedState();
+  if (appLockEnabled() && wallets().some((w) => w.protected)) {
+    appLocked.set(true);
+  }
+  logEvent("boot", `Initialized ${network()} (persistent=${b.persistent})`);
 }
 
 export function clearHomeSubModes(): void {
@@ -170,8 +211,11 @@ export function selectWallet(name: string): void {
   balanceSnapshot.set(null);
   historyOps.set([]);
   openOffers.set([]);
+  claimableBalances.set([]);
+  liquidityPools.set([]);
   reloadWalletScopedState();
   void savePrefs();
+  logEvent("wallet", `Selected wallet ${name}`);
 }
 
 export async function setNetwork(next: NetworkId): Promise<void> {
@@ -182,9 +226,13 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   balanceSnapshot.set(null);
   historyOps.set([]);
   openOffers.set([]);
+  claimableBalances.set([]);
+  liquidityPools.set([]);
   errorBanner.set(null);
   statusBanner.set(`Switched to ${next}`);
+  refreshNetworkConfig();
   reloadWalletScopedState();
+  logEvent("network", `Switched network to ${next}`);
   await savePrefs();
 }
 
@@ -194,13 +242,75 @@ export async function setThemeMode(next: ThemeMode): Promise<void> {
   await savePrefs();
 }
 
-export async function toggleTheme(): Promise<void> {
-  await setThemeMode(themeMode() === "light" ? "dark" : "light");
+export async function setAccentTheme(next: ThemeAccentId): Promise<void> {
+  accentTheme.set(next);
+  syncNshTheme();
+  logEvent("ui", `Accent seed -> ${next}`);
+  await savePrefs();
 }
 
 export async function setDiscreet(next: boolean): Promise<void> {
   discreetMode.set(next);
   await savePrefs();
+}
+
+export async function setDeveloperMode(next: boolean): Promise<void> {
+  developerMode.set(next);
+  logEvent("settings", `Developer mode -> ${next}`);
+  await savePrefs();
+}
+
+export async function setAppLockEnabled(next: boolean): Promise<void> {
+  appLockEnabled.set(next);
+  if (!next) appLocked.set(false);
+  logEvent("security", `App Lock -> ${next}`);
+  await savePrefs();
+}
+
+export function lockAppNow(): void {
+  if (wallets().some((w) => w.protected)) {
+    appLocked.set(true);
+    logEvent("security", "App locked manually");
+  } else {
+    errorBanner.set("Create or import a protected wallet before locking");
+  }
+}
+
+export function unlockAppWithPasscode(passcode: string): boolean {
+  const candidates = [
+    ...(selectedWallet()?.protected ? [selectedWallet()!] : []),
+    ...wallets().filter((w) => w.protected && w.name !== selectedWallet()?.name),
+  ];
+  for (const w of candidates) {
+    try {
+      if (getBridge().verifyWalletPasscode(network(), w.name, passcode)) {
+        appLocked.set(false);
+        logEvent("security", `Unlocked app via ${w.name}`);
+        return true;
+      }
+    } catch {
+      // Keep checking remaining candidates
+    }
+  }
+  logEvent("security", "App unlock failed (invalid passcode)", "warn");
+  return false;
+}
+
+export function setCustomEndpoints(horizonUrl: string, rpcUrl: string): NetworkConfigInfo {
+  const cfg = JSON.parse(
+    getBridge().setCustomEndpoints(network(), horizonUrl.trim(), rpcUrl.trim()),
+  ) as NetworkConfigInfo;
+  networkConfig.set(cfg);
+  logEvent("network", `Custom endpoints updated for ${network()}`);
+  return cfg;
+}
+
+export function setMainnetWriteAllowed(enabled: boolean): boolean {
+  const ok = getBridge().setMainnetWriteEnabled(enabled);
+  mainnetWriteEnabled.set(ok);
+  refreshNetworkConfig();
+  logEvent("security", `Mainnet write gate -> ${ok}`, ok ? "warn" : "info");
+  return ok;
 }
 
 export async function setLocale(next: LocaleId): Promise<void> {
@@ -224,6 +334,7 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
     reloadWalletScopedState();
     void savePrefs();
     statusBanner.set(`Added watch-only wallet ${saved.name} (${shortAddress(saved.address)})`);
+    logEvent("wallet", `Added watch-only ${saved.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -244,15 +355,59 @@ export function createProtectedWallet(nameInput: string, passcode: string): bool
       address: res.wallet.address,
       phrase: res.phrase,
     });
+    pendingBackupChallenge.set({
+      walletName: res.wallet.name,
+      address: res.wallet.address,
+      phrase: res.phrase,
+      wordIdxA: 3,
+      wordIdxB: 9,
+    });
     selectedWalletName.set(res.wallet.name);
     reloadWalletScopedState();
     void savePrefs();
     statusBanner.set(`Created protected wallet ${res.wallet.name}`);
+    logEvent("wallet", `Created mnemonic wallet ${res.wallet.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
     return false;
   }
+}
+
+export function verifyPendingBackup(wordA: string, wordB: string): boolean {
+  const ch = pendingBackupChallenge();
+  if (!ch) return false;
+  const words = ch.phrase.trim().split(/\s+/);
+  const expA = (words[ch.wordIdxA - 1] ?? "").toLowerCase();
+  const expB = (words[ch.wordIdxB - 1] ?? "").toLowerCase();
+  if (wordA.trim().toLowerCase() === expA && wordB.trim().toLowerCase() === expB) {
+    pendingBackupChallenge.set(null);
+    lastCreatedMnemonic.set(null);
+    statusBanner.set(`Backup verified for ${ch.walletName}`);
+    logEvent("security", `Proof-of-backup verified for ${ch.walletName}`);
+    return true;
+  }
+  logEvent("security", `Proof-of-backup mismatch for ${ch.walletName}`, "warn");
+  return false;
+}
+
+export function deriveHdWallet(
+  newName: string,
+  accountIndex: number,
+  passcode: string,
+): WalletSummary {
+  const src = selectedWallet();
+  if (!src) throw new Error("No source wallet selected");
+  const label = newName.trim() || `${src.name}-HD${accountIndex}`;
+  const derived = JSON.parse(
+    getBridge().deriveHdWallet(network(), src.name, label, accountIndex, passcode),
+  ) as WalletSummary;
+  selectedWalletName.set(derived.name);
+  reloadWalletScopedState();
+  void savePrefs();
+  statusBanner.set(`Derived HD wallet ${derived.name} (#${accountIndex})`);
+  logEvent("wallet", `Derived HD wallet ${derived.name} idx=${accountIndex}`);
+  return derived;
 }
 
 export function importMnemonicWallet(
@@ -271,6 +426,7 @@ export function importMnemonicWallet(
     reloadWalletScopedState();
     void savePrefs();
     statusBanner.set(`Imported protected wallet ${saved.name}`);
+    logEvent("wallet", `Imported mnemonic wallet ${saved.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -294,6 +450,7 @@ export function importSecretWallet(
     reloadWalletScopedState();
     void savePrefs();
     statusBanner.set(`Imported protected wallet ${saved.name}`);
+    logEvent("wallet", `Imported secret wallet ${saved.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -356,6 +513,7 @@ export function reprotectWalletPasscode(
   );
   if (ok) {
     statusBanner.set(`Updated passcode for ${w.name}`);
+    logEvent("security", `Reprotected passcode for ${w.name}`);
   }
   return ok;
 }
@@ -366,17 +524,19 @@ export function removeSelectedWallet(): void {
   errorBanner.set(null);
   try {
     getBridge().removeWallet(network(), w.name);
-    if (lastCreatedMnemonic()?.name === w.name) {
-      lastCreatedMnemonic.set(null);
-    }
+    if (lastCreatedMnemonic()?.name === w.name) lastCreatedMnemonic.set(null);
+    if (pendingBackupChallenge()?.walletName === w.name) pendingBackupChallenge.set(null);
     selectedWalletName.set(null);
     clearHomeSubModes();
     balanceSnapshot.set(null);
     historyOps.set([]);
     openOffers.set([]);
+    claimableBalances.set([]);
+    liquidityPools.set([]);
     reloadWalletScopedState();
     void savePrefs();
     statusBanner.set(`Removed wallet ${w.name}`);
+    logEvent("wallet", `Removed wallet ${w.name}`);
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
   }
@@ -400,6 +560,7 @@ export async function refreshHorizon(): Promise<void> {
     } else {
       statusBanner.set(`Synced ${bal.xlmBalance} XLM · Seq ${bal.sequence}`);
     }
+    logEvent("horizon", `Synced ${w.name}: ${bal.xlmBalance} XLM`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const lower = msg.toLowerCase();
@@ -416,6 +577,7 @@ export async function refreshHorizon(): Promise<void> {
     } else {
       errorBanner.set(msg);
       statusBanner.set(null);
+      logEvent("horizon", msg, "error");
       return;
     }
   }
@@ -439,6 +601,24 @@ export async function fetchOpenOffers(): Promise<OpenOfferRecord[]> {
   return rows;
 }
 
+export async function fetchClaimableBalances(): Promise<ClaimableBalanceRecord[]> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().fetchClaimableBalances(network(), w.name, 20);
+  const rows = JSON.parse(raw) as ClaimableBalanceRecord[];
+  claimableBalances.set(rows);
+  return rows;
+}
+
+export async function fetchLiquidityPools(): Promise<LiquidityPoolRecord[]> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().fetchLiquidityPools(network(), w.name);
+  const rows = JSON.parse(raw) as LiquidityPoolRecord[];
+  liquidityPools.set(rows);
+  return rows;
+}
+
 export async function fundSelectedTestnetAccount(): Promise<void> {
   const w = selectedWallet();
   if (!w) return;
@@ -452,6 +632,7 @@ export async function fundSelectedTestnetAccount(): Promise<void> {
     await getBridge().fundTestnetFriendbot(w.address);
     await refreshHorizon();
     statusBanner.set(`Funded ${w.name} on Testnet`);
+    logEvent("horizon", `Friendbot funded ${w.name}`);
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
   }
@@ -495,6 +676,94 @@ export async function submitPaymentOp(
     hash: res.hash,
     ledger: res.ledger,
   });
+  logEvent("tx", `Payment submitted: ${res.hash.slice(0, 12)}`);
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function quoteSwapOp(
+  sourceAsset: string,
+  sourceAmount: string,
+  destAsset: string,
+  slippageBps: number,
+): Promise<SwapQuoteResult> {
+  const raw = await getBridge().quoteSwap(
+    network(),
+    sourceAsset.trim(),
+    sourceAmount.trim(),
+    destAsset.trim(),
+    slippageBps,
+  );
+  return JSON.parse(raw) as SwapQuoteResult;
+}
+
+export async function prepareSwapOp(
+  sendAsset: string,
+  sendAmount: string,
+  destAsset: string,
+  destMin: string,
+  path: string[],
+): Promise<{ prepId: string; review: CustomTxReview }> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().prepareSwap(
+    network(),
+    w.name,
+    sendAsset.trim(),
+    sendAmount.trim(),
+    destAsset.trim(),
+    destMin.trim(),
+    JSON.stringify(path),
+  );
+  return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
+}
+
+export async function prepareClaimBalanceOp(
+  balanceId: string,
+): Promise<{ prepId: string; review: CustomTxReview }> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().prepareClaimBalance(network(), w.name, balanceId.trim());
+  return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
+}
+
+export async function prepareLpWithdrawOp(
+  poolId: string,
+  amount: string,
+  minA: string,
+  minB: string,
+): Promise<{ prepId: string; review: CustomTxReview }> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = await getBridge().prepareLpWithdraw(
+    network(),
+    w.name,
+    poolId.trim(),
+    amount.trim(),
+    minA.trim(),
+    minB.trim(),
+  );
+  return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
+}
+
+export async function submitCustomTxOp(
+  prepId: string,
+  passcode: string,
+  kind: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const raw = await getBridge().submitPreparedCustomTx(network(), prepId, passcode);
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `${kind}-${Date.now()}`,
+    kind,
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  logEvent("tx", `${kind} submitted: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
   await refreshHorizon();
   return res;
@@ -604,6 +873,13 @@ export async function fetchAssetCatalog(refresh: boolean): Promise<AssetCatalogE
   return parsed.entries;
 }
 
+export async function fetchDappCatalog(): Promise<DappCatalogItem[]> {
+  const raw = await getBridge().fetchDappCatalog(network());
+  const rows = JSON.parse(raw) as DappCatalogItem[];
+  dappCatalog.set(rows);
+  return rows;
+}
+
 export async function discoverAnchor(assetText: string): Promise<AnchorDiscoveryInfo> {
   const raw = await getBridge().discoverAnchor(network(), assetText.trim());
   return JSON.parse(raw) as AnchorDiscoveryInfo;
@@ -626,6 +902,7 @@ export function signSep53Message(message: string, passcode: string): Sep53Signat
     summary: `SEP-53 signed (${message.slice(0, 28)})`,
     hash: res.signature.slice(0, 20),
   });
+  logEvent("tx", `Signed SEP-53 message for ${w.name}`);
   return res;
 }
 
@@ -650,6 +927,7 @@ export function signExternalXdr(
     summary,
     hash: res.signedXdr.slice(0, 20),
   });
+  logEvent("dapp", `Signed external XDR for ${w.name}`);
   return res.signedXdr;
 }
 
@@ -693,6 +971,7 @@ export function grantDapp(originInput: string): boolean {
     );
     reloadWalletScopedState();
     statusBanner.set(`Granted ${originInput} to ${w.name}`);
+    logEvent("dapp", `Granted ${originInput} to ${w.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -706,6 +985,7 @@ export function revokeDapp(origin: string): void {
   getBridge().revokeDappOrigin(network(), w.name, origin);
   reloadWalletScopedState();
   statusBanner.set(`Revoked ${origin}`);
+  logEvent("dapp", `Revoked ${origin} from ${w.name}`);
 }
 
 export function addContact(name: string, addressInput: string, memoValue: string): boolean {

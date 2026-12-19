@@ -181,7 +181,7 @@ test("9. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", a
   await app.press("Add watch account");
 
   await app.press("Settings");
-  await app.press("Mainnet (read-only)");
+  await app.press("Mainnet");
   await app.press("Home");
   await app.type("Wallet name", "Mainnet Watch");
   await app.type("Public Stellar address", WATCH_ADDRESS);
@@ -211,4 +211,95 @@ test("10. Activity filter chips and Account Picker BottomSheet operate cleanly",
   await app.press("Offers");
   await app.press("All");
   expect(app.texts().join("\n")).toContain("No matching operations");
+});
+
+test("11. Proof-of-Backup word-position challenge verifies and clears pending backup", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "BackupWallet");
+  await app.type("Passcode", "backup-123");
+  await app.press("Generate 12-word wallet");
+
+  const phraseLine = app
+    .texts()
+    .find((line) => /^[a-z]+(\s+[a-z]+){11}$/.test(line.trim()));
+  expect(phraseLine).toBeTruthy();
+  const words = phraseLine!.trim().split(/\s+/);
+
+  await app.type("Word #3", "wrongword");
+  await app.type("Word #9", "wrongword");
+  await app.press("Confirm backup");
+  expect(app.texts().join("\n")).toContain("Words do not match");
+
+  const app2 = await open("./App.tsx");
+  await app2.press("Create new");
+  await app2.type("Wallet name", "BackupWallet2");
+  await app2.type("Passcode", "backup-123");
+  await app2.press("Generate 12-word wallet");
+
+  const phraseLine2 = app2
+    .texts()
+    .find((line) => /^[a-z]+(\s+[a-z]+){11}$/.test(line.trim()));
+  const words2 = phraseLine2!.trim().split(/\s+/);
+  await app2.type("Word #3", words2[2]!);
+  await app2.type("Word #9", words2[8]!);
+  await app2.press("Confirm backup");
+  expect(app2.texts().join("\n")).toContain("Backup verified for BackupWallet2");
+  expect(app2.texts().join("\n")).not.toContain("Verify Backup (Proof-of-Backup)");
+});
+
+test("12. HD sub-account derivation derives index=1 wallet with distinct address", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Import phrase");
+  await app.type("Wallet name", "RootHD");
+  await app.type("Recovery phrase (12 or 24 words)", TEST_MNEMONIC);
+  await app.type("Passcode", "hdpass-9");
+  await app.press("Import recovery phrase");
+
+  await app.press("Account Details");
+  await app.type("Derived wallet name", "SubHD1");
+  await app.type("Source passcode", "hdpass-9");
+  await app.press("Derive HD account");
+  expect(app.texts().join("\n")).toContain("Derived SubHD1");
+  expect(app.texts().join("\n")).toContain("SubHD1");
+});
+
+test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "LockedWallet");
+  await app.type("Passcode", "lock-4321");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Settings");
+  await app.press("App Lock");
+  await app.press("Lock App now");
+  expect(app.texts().join("\n")).toContain("Fresnica Locked");
+
+  await app.type("Unlock passcode", "wrong-pass");
+  await app.press("Unlock");
+  expect(app.texts().join("\n")).toContain("Incorrect unlock passcode");
+
+  await app.type("Unlock passcode", "lock-4321");
+  await app.press("Unlock");
+  expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).toContain("Network & Appearance");
+});
+
+test("14. Developer Mode exposes Accent seeds, Mainnet unlock gate, and redacted Session Logs", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Settings");
+  await app.press("Ocean");
+  expect(app.texts().join("\n")).toContain("(ocean)");
+
+  await app.press("Mainnet");
+  await app.press("Allow Mainnet Signing");
+  expect(app.texts().join("\n")).toContain("Mainnet · Live");
+
+  await app.press("Developer Mode (Custom Nodes & Logs)");
+  await app.press("Open Session Logs");
+  expect(app.texts().join("\n")).toContain("Session Logs (Redacted)");
+  await app.press("Clear logs");
+  expect(app.texts().join("\n")).toContain("No session logs recorded.");
+  await app.press("Close");
 });
