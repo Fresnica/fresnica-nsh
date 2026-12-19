@@ -6,6 +6,29 @@ import { rustBackend } from "nsh-secure-storage/rust";
 import { locale, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
 import { logEvent } from "./logger";
+import {
+  clearXlmQuoteCache,
+  estimateFiat,
+  fetchCoinGeckoXlmQuote,
+  formatFiatDisplay,
+  formatUnitRate,
+  getCachedXlmQuote,
+  hasCustomXlmQuoteFetcher,
+  isQuoteFresh,
+  setXlmQuoteFetcher,
+  type FiatCurrency,
+  type XlmQuote,
+} from "./valuation";
+
+export {
+  clearXlmQuoteCache,
+  estimateFiat,
+  formatFiatDisplay,
+  formatUnitRate,
+  setXlmQuoteFetcher,
+  type FiatCurrency,
+  type XlmQuote,
+};
 import type {
   AnchorDiscoveryInfo,
   AssetCatalogEntry,
@@ -102,6 +125,14 @@ export const dappGrants = signal<DappGrant[]>([]);
 export const contacts = signal<ContactRecord[]>([]);
 export const sdkVersion = signal<SdkVersionInfo>({ sdkApiVersion: 5, coreClientApiVersion: 1 });
 export const storagePersistent = signal<boolean>(false);
+export const fiatCurrency = signal<FiatCurrency>("USD");
+export const xlmQuote = signal<XlmQuote | null>(null);
+export const xlmQuoteBusy = signal<boolean>(false);
+export const xlmQuoteError = signal<string | null>(null);
+export const freshXlmQuote = computed<XlmQuote | null>(() => {
+  const q = xlmQuote();
+  return isQuoteFresh(q, fiatCurrency()) ? q : null;
+});
 
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
@@ -134,6 +165,7 @@ async function savePrefs(): Promise<void> {
         appLockEnabled: appLockEnabled(),
         selectedWalletName: selectedWalletName(),
         locale: locale(),
+        fiatCurrency: fiatCurrency(),
       }),
     );
   } catch {
@@ -188,6 +220,7 @@ export async function bootstrapWallet(): Promise<void> {
         appLockEnabled?: boolean;
         selectedWalletName?: string | null;
         locale?: LocaleId;
+        fiatCurrency?: FiatCurrency;
       };
       if (parsed.network === "testnet" || parsed.network === "mainnet") network.set(parsed.network);
       if (parsed.themeMode === "light" || parsed.themeMode === "dark") themeMode.set(parsed.themeMode);
@@ -204,6 +237,9 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.appLockEnabled === "boolean") appLockEnabled.set(parsed.appLockEnabled);
       if (typeof parsed.selectedWalletName === "string") selectedWalletName.set(parsed.selectedWalletName);
       if (parsed.locale === "en" || parsed.locale === "zh") locale.set(parsed.locale);
+      if (parsed.fiatCurrency === "USD" || parsed.fiatCurrency === "EUR" || parsed.fiatCurrency === "CNY") {
+        fiatCurrency.set(parsed.fiatCurrency);
+      }
     }
   } catch {
     // Ignore corrupt prefs
@@ -217,6 +253,9 @@ export async function bootstrapWallet(): Promise<void> {
   }
   void refreshBiometricsCapability();
   void refreshBiometricEnrollments();
+  if (b.persistent || hasCustomXlmQuoteFetcher()) {
+    void refreshXlmQuote(false);
+  }
   logEvent("boot", `Initialized ${network()} (persistent=${b.persistent})`);
 }
 
@@ -468,6 +507,47 @@ export async function setLocale(next: LocaleId): Promise<void> {
   await savePrefs();
 }
 
+export async function refreshXlmQuote(force: boolean = false): Promise<XlmQuote | null> {
+  const target = fiatCurrency();
+  xlmQuoteBusy.set(true);
+  try {
+    const q = await fetchCoinGeckoXlmQuote(target, force);
+    if (fiatCurrency() === target) {
+      xlmQuote.set(q);
+      xlmQuoteError.set(null);
+    }
+    return q;
+  } catch (err) {
+    logEvent(
+      "valuation",
+      `Quote fetch failed (${target}): ${err instanceof Error ? err.message : String(err)}`,
+      "warn",
+    );
+    if (force || xlmQuote()?.currency !== target) {
+      xlmQuote.set(null);
+    }
+    xlmQuoteError.set("Quote unavailable");
+    return null;
+  } finally {
+    xlmQuoteBusy.set(false);
+  }
+}
+
+export async function setFiatCurrency(next: FiatCurrency): Promise<void> {
+  fiatCurrency.set(next);
+  const cached = getCachedXlmQuote(next);
+  if (cached) {
+    xlmQuote.set(cached);
+  } else if (xlmQuote()?.currency !== next) {
+    xlmQuote.set(null);
+  }
+  xlmQuoteError.set(null);
+  await savePrefs();
+  if (!cached && (storagePersistent() || hasCustomXlmQuoteFetcher())) {
+    await refreshXlmQuote(false);
+  }
+}
+
 function defaultWalletName(prefix: string): string {
   return `${prefix}-${wallets().length + 1}`;
 }
@@ -714,6 +794,9 @@ export async function refreshHorizon(): Promise<void> {
       statusBanner.set(`Synced ${bal.xlmBalance} XLM · Seq ${bal.sequence}`);
     }
     logEvent("horizon", `Synced ${w.name}: ${bal.xlmBalance} XLM`);
+    if (storagePersistent() || hasCustomXlmQuoteFetcher()) {
+      void refreshXlmQuote(false);
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const lower = msg.toLowerCase();

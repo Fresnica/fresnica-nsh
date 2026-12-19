@@ -8,7 +8,11 @@ import {
   claimableBalances,
   createProtectedWallet,
   discreetMode,
+  estimateFiat,
   fetchClaimableBalances,
+  fiatCurrency,
+  formatFiatDisplay,
+  freshXlmQuote,
   fetchLiquidityPools,
   fetchOpenOffers,
   fundSelectedTestnetAccount,
@@ -368,6 +372,20 @@ export function HomeScreen() {
                     ? `${balanceSnapshot()!.xlmBalance} XLM`
                     : t("home.notLoaded")}
               </Text>
+              <If when={(() => {
+                if (discreetMode()) return null;
+                const snap = balanceSnapshot();
+                const q = freshXlmQuote();
+                if (!snap || !q) return null;
+                const est = estimateFiat(snap.xlmBalance, q.rate);
+                return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()} (${q.source})` : null;
+              })()}>
+                {(label) => (
+                  <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.primary }}>
+                    {label()}
+                  </Text>
+                )}
+              </If>
               <If when={balanceSnapshot()}>
                 {(snap) => (
                   <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
@@ -433,11 +451,15 @@ export function HomeScreen() {
                   {(asset) => (
                     <ListRow
                       title={asset().identity.split(":")[0] ?? asset().identity}
-                      subtitle={
-                        asset().identity === "XLM"
-                          ? "Stellar Lumens · Native"
-                          : asset().identity
-                      }
+                      subtitle={(() => {
+                        if (asset().identity !== "XLM") return asset().identity;
+                        if (discreetMode()) return "Stellar Lumens · Native";
+                        const q = freshXlmQuote();
+                        const est = q ? estimateFiat(asset().balance, q.rate) : undefined;
+                        return est && q
+                          ? `Stellar Lumens · ≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()}`
+                          : "Stellar Lumens · Native";
+                      })()}
                       leading={<TokenAvatar identity={asset().identity} />}
                       trailingText={discreetMode() ? "••••" : asset().balance}
                     />

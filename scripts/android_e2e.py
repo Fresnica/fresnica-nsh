@@ -215,14 +215,27 @@ def main():
     wait_for_text("device-persistent", timeout=15, scroll=True)
     wait_for_text("Interface Flow 1.1", timeout=15, scroll=True)
     swipe_up_list()
+    swipe_up_list()
     tap_switch("Dark Appearance (Interface Flow 1.1)")
     wait_for_text("#101312 Dark emerald", timeout=15)
     tap_label("Ocean", exact=True, scroll=False)
     wait_for_text("(ocean)", timeout=15, scroll=True)
     screenshot("02_settings_dark_ocean")
     swipe_up_list()
+    swipe_up_list()
     tap_label("Emerald", exact=True, scroll=False)
     tap_switch("Dark Appearance (Interface Flow 1.1)")
+    tap_label("CNY", exact=True, scroll=True)
+    time.sleep(1.5)
+    screenshot("02b_settings_fiat_cny")
+    cny_texts = all_texts(dump_tree())
+    cny_hits = [t for t in cny_texts if "1 XLM ≈" in t]
+    if cny_hits:
+        print(f"LIVE_FIAT_SETTINGS_CNY_OK: {cny_hits[0]}", flush=True)
+    else:
+        print("LIVE_FIAT_SETTINGS_CNY_SKIP: quote not visible yet", flush=True)
+    tap_label("USD", exact=True, scroll=True)
+    time.sleep(0.6)
 
     print("=== 3. Create 12-word protected wallet via fresnica-client ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
@@ -314,7 +327,14 @@ def main():
     try:
         wait_for_text("Seq:", timeout=40)
         print("FRIENDBOT_OK: 10000 XLM funded", flush=True)
+        time.sleep(1.5)
         screenshot("07_friendbot_funded")
+        home_texts = all_texts(dump_tree())
+        fiat_hits = [t for t in home_texts if "USD (CoinGecko)" in t or "≈ $" in t]
+        if fiat_hits:
+            print(f"LIVE_FIAT_HOME_OK: {fiat_hits[0]}", flush=True)
+        else:
+            print("LIVE_FIAT_HOME_SKIP: quote unavailable or rate-limited", flush=True)
 
         tap_label("Send / Trade", exact=True, scroll=True)
         wait_for_text("Live QR Scanner", timeout=10, scroll=True)

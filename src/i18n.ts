@@ -28,6 +28,8 @@ const DICT = {
     "settings.coreRuntime": "Native Rust Core & Runtime",
     "settings.darkTheme": "Dark Appearance (Interface Flow 1.1)",
     "settings.discreet": "Discreet Balances",
+    "settings.fiatCurrency": "Fiat Display Currency",
+    "home.fiatUnavailable": "Fiat quote unavailable",
   },
   zh: {
     "tab.home": "钱包",
@@ -52,6 +54,8 @@ const DICT = {
     "settings.coreRuntime": "Rust 核心与运行时",
     "settings.darkTheme": "深色外观 (Interface Flow 1.1)",
     "settings.discreet": "隐藏余额",
+    "settings.fiatCurrency": "法币计价单位",
+    "home.fiatUnavailable": "法币汇率暂不可用",
   },
 } as const;
 

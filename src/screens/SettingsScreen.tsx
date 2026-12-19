@@ -12,10 +12,14 @@ import {
   dappGrants,
   developerMode,
   discreetMode,
+  fiatCurrency,
+  formatUnitRate,
+  freshXlmQuote,
   lockAppNow,
   mainnetWriteEnabled,
   network,
   networkConfig,
+  refreshXlmQuote,
   removeContact,
   sdkVersion,
   setAccentTheme,
@@ -23,6 +27,7 @@ import {
   setCustomEndpoints,
   setDeveloperMode,
   setDiscreet,
+  setFiatCurrency,
   setLocale,
   setMainnetWriteAllowed,
   setNetwork,
@@ -31,6 +36,8 @@ import {
   statusBanner,
   storagePersistent,
   themeMode,
+  xlmQuoteBusy,
+  xlmQuoteError,
 } from "../state/wallet";
 import {
   BottomSheet,
@@ -119,6 +126,47 @@ export function SettingsScreen() {
           selected={locale()}
           onSelect={(next) => void setLocale(next)}
         />
+        <View style={{ gap: 6 }}>
+          <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
+            {t("settings.fiatCurrency")}
+          </Text>
+          <SegmentedControl
+            options={[
+              { id: "USD", label: "USD" },
+              { id: "EUR", label: "EUR" },
+              { id: "CNY", label: "CNY" },
+            ]}
+            selected={fiatCurrency()}
+            onSelect={(next) => void setFiatCurrency(next)}
+          />
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <If
+              when={freshXlmQuote()}
+              else={
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary, flex: 1 }}>
+                  {xlmQuoteBusy()
+                    ? "Fetching XLM quote..."
+                    : xlmQuoteError()
+                      ? `${t("home.fiatUnavailable")} (offline or rate-limited)`
+                      : "Fiat quote not loaded"}
+                </Text>
+              }
+            >
+              {(q) => (
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary, flex: 1 }}>
+                  {`1 XLM ≈ ${formatUnitRate(q().rate, q().currency)} ${q().currency} · ${q().source}`}
+                </Text>
+              )}
+            </If>
+            <FresnicaButton
+              label={xlmQuoteBusy() ? "..." : "Refresh quote"}
+              variant="secondary"
+              compact={true}
+              disabled={xlmQuoteBusy()}
+              onPress={() => void refreshXlmQuote(true)}
+            />
+          </View>
+        </View>
       </FresnicaCard>
 
       <FresnicaCard gap={10}>

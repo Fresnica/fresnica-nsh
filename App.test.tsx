@@ -1,4 +1,10 @@
 import { expect, open, test } from "nsh/test";
+import {
+  estimateFiat,
+  formatFiatDisplay,
+  parseXlmQuote,
+  xlmAmountFromFiat,
+} from "./src/state/valuation";
 
 const WATCH_ADDRESS = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
 const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
@@ -335,4 +341,56 @@ test("16. Live QR Scanner BottomSheet opens from Send / Trade and closes cleanly
   expect(sheetText).toContain("Point camera at a Stellar");
   await app.press("Close");
   expect(app.texts().join("\n")).not.toContain("Point camera at a Stellar");
+});
+
+test("17. Valuation computes exact BigInt fiat estimates, switches USD/EUR/CNY, and masks in Discreet mode", async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = nowSec * 1000;
+  const parsed = parseXlmQuote({ stellar: { usd: 0.120333, last_updated_at: nowSec } }, "USD", nowMs);
+  expect(parsed.rate).toBe("0.12033300");
+  expect(parsed.source).toBe("CoinGecko");
+  expect(() => parseXlmQuote({ stellar: { usd: -1, last_updated_at: nowSec } }, "USD", nowMs)).toThrow();
+  expect(() => parseXlmQuote({ stellar: { usd: 0.12, last_updated_at: nowSec - 600 } }, "USD", nowMs)).toThrow();
+  expect(() => parseXlmQuote({ stellar: { usd: 0.12, last_updated_at: nowSec + 120 } }, "USD", nowMs)).toThrow();
+
+  expect(estimateFiat("10000.0000000", "0.12033300")).toBe("1203.33");
+  expect(formatFiatDisplay("1203.33", "USD")).toBe("$1,203.33");
+  expect(xlmAmountFromFiat("12.03", parsed, "USD", nowMs)).toBe("99.9725761");
+
+  const app = await open("./App.tsx", {
+    network: {
+      "https://api.coingecko.com/api/v3/simple/price*": {
+        status: 200,
+        body: { stellar: { usd: 0.25, eur: 0.22, cny: 1.8, last_updated_at: nowSec } },
+      },
+    },
+  });
+  await app.type("Wallet name", "FiatWallet");
+  await app.type("Public Stellar address", WATCH_ADDRESS);
+  await app.press("Add watch account");
+
+  await app.press("Settings");
+  await app.press("Refresh quote");
+  await app.waitFor("text:1 XLM ≈ $0.2500 USD · CoinGecko", { timeout: 5000 });
+  expect(app.texts().join("\n")).toContain("1 XLM ≈ $0.2500 USD · CoinGecko");
+
+  await app.press("CNY");
+  expect(app.texts().join("\n")).toContain("1 XLM ≈ ¥1.8000 CNY · CoinGecko");
+
+  await app.press("EUR");
+  expect(app.texts().join("\n")).toContain("1 XLM ≈ €0.2200 EUR · CoinGecko");
+
+  await app.press("USD");
+  expect(app.texts().join("\n")).toContain("1 XLM ≈ $0.2500 USD · CoinGecko");
+
+  await app.press("Home");
+  await app.press("Send / Trade");
+  await app.type("Amount", "100");
+  expect(app.texts().join("\n")).toContain("≈ $25.00 USD (CoinGecko)");
+
+  await app.press("Settings");
+  await app.press("Discreet Balances");
+  await app.press("Home");
+  await app.press("Send / Trade");
+  expect(app.texts().join("\n")).not.toContain("$25.00");
 });

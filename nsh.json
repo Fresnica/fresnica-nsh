@@ -68,6 +68,16 @@
             "GET"
           ],
           "pathPrefix": "/"
+        },
+        {
+          "host": "api.coingecko.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "pathPrefix": "/api/v3/simple/price"
         }
       ]
     },

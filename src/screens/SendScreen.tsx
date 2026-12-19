@@ -8,7 +8,12 @@ import {
   contacts,
   decodeQrFromPickedFile,
   discoverAnchor,
+  discreetMode,
+  estimateFiat,
   fetchAssetCatalog,
+  fiatCurrency,
+  formatFiatDisplay,
+  freshXlmQuote,
   fetchPairTrades,
   inspectContractAbi,
   isWalletBiometricEnrolled,
@@ -524,6 +529,20 @@ export function SendScreen() {
               }}
             />
             <FieldInput label="Amount" placeholder="10" value={amount()} onChange={(v) => amount.set(v)} />
+            <If when={(() => {
+              if (discreetMode() || paymentAsset().trim().toUpperCase() !== "XLM") return null;
+              const q = freshXlmQuote();
+              const raw = amount().trim();
+              if (!q || !raw) return null;
+              const est = estimateFiat(raw, q.rate);
+              return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()} (${q.source})` : null;
+            })()}>
+              {(label) => (
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                  {label()}
+                </Text>
+              )}
+            </If>
             <FieldInput label="Memo (optional)" placeholder="Payment reference" value={memo()} onChange={(v) => memo.set(v)} />
             <FresnicaButton label={busy() ? "Preparing..." : "Prepare Payment"} disabled={busy()} onPress={() => void handlePreparePayment()} />
 
