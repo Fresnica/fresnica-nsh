@@ -15,6 +15,7 @@ import {
   activeTab,
   appLocked,
   appTheme,
+  biometricsAvailable,
   bootstrapWallet,
   clearHomeSubModes,
   errorBanner,
@@ -26,6 +27,7 @@ import {
   sendMode,
   shortAddress,
   statusBanner,
+  unlockAppWithBiometrics,
   unlockAppWithPasscode,
   wallets,
 } from "./src/state/wallet";
@@ -384,6 +386,17 @@ export function FresnicaApp() {
               )}
             </If>
             <FresnicaButton label="Unlock" onPress={handleUnlock} />
+            <If when={biometricsAvailable()}>
+              <FresnicaButton
+                label="Unlock with Biometrics"
+                variant="secondary"
+                onPress={() => {
+                  void unlockAppWithBiometrics().then((ok) => {
+                    if (!ok) unlockError.set("Biometric unlock failed or cancelled");
+                  });
+                }}
+              />
+            </If>
           </FresnicaCard>
         </View>
       </If>

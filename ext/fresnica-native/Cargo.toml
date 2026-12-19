@@ -7,10 +7,10 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = { path = "/opt/fresnica/work/nsh-poc-20261214/nsh/crates/nsh-core" }
+nsh-core = "0.10.1"
 fresnica-sdk = { path = "../../vendor/fresnica/sdk/rust" }
 fresnica-client = { path = "../../vendor/fresnica/reference/rust-client" }
-base64 = "=0.23.1"
+base64 = "0.23.1"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
@@ -18,9 +18,9 @@ redb = "2"
 rqrr = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "=0.10.9"
-stellar-strkey = "=1.0.0"
+sha2 = "0.10.9"
+stellar-strkey = "1.0.0"
 stellar-xdr = "=30.0.0"
 tokio = { version = "1.54.1", features = ["rt"] }
 ureq = { version = "3.4.0", features = ["json"] }
-zeroize = "=1.9.0"
+zeroize = "1.9.0"

@@ -12,10 +12,11 @@ use fresnica_client::wallet::{
     verify_passcode, RevealedSigningMaterial,
 };
 use fresnica_client::{
-    build_single_operation_envelope, format_stroops, FresnicaClient, HistoryOperation,
-    HistoryOperationKind, HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails,
-    OfferSide, PaymentRequest, PreparedOffer, PreparedPayment, PreparedTrustline,
-    TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
+    build_single_operation_envelope, format_stroops, prepare_system_auth_enrollment,
+    sign_sep53_message_with_system_auth, FresnicaClient, HistoryOperation, HistoryOperationKind,
+    HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails, OfferSide, PaymentRequest,
+    PreparedOffer, PreparedPayment, PreparedTrustline, SystemAuthRelease,
+    SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
     sign_transaction_xdr_with_passcode,
 };
 use stellar_xdr::{Limits, WriteXdr};
@@ -614,6 +615,104 @@ impl FresnicaBridge {
             .filter(|v| v.get("network").and_then(|n| n.as_str()) == Some(network.as_str()))
             .collect();
         serde_json::to_string(&filtered).map_err(|e| e.to_string())
+    }
+
+    /// Derives a verified 32-byte `system_auth` unlock key to deposit into `nsh-secure-storage` (AndroidKeyStore/Keychain).
+    pub fn prepare_system_auth_key(
+        &self,
+        network: String,
+        name: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        let enrollment = prepare_system_auth_enrollment(&record, passcode.as_str())?;
+        let slot_id = enrollment.slot.storage_id();
+        let key_b64 = STANDARD.encode(enrollment.unlock_key());
+        Ok(json!({
+            "slotId": slot_id,
+            "unlockKeyB64": key_b64,
+        })
+        .to_string())
+    }
+
+    /// Signs a UTF-8 message under SEP-53 using a `system_auth` unlock key retrieved from `nsh-secure-storage`.
+    pub fn sign_sep53_with_system_auth_key(
+        &self,
+        network: String,
+        name: String,
+        unlock_key_b64: String,
+        message: String,
+    ) -> Result<String, String> {
+        let key_bytes = Zeroizing::new(
+            STANDARD
+                .decode(unlock_key_b64.trim())
+                .map_err(|e| format!("invalid base64 unlock key: {e}"))?,
+        );
+        if key_bytes.len() != 32 {
+            return Err(format!(
+                "invalid unlock key length: expected 32 bytes, got {}",
+                key_bytes.len()
+            ));
+        }
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(name.trim()))?;
+        let key_vec = key_bytes.to_vec();
+        let provider = SystemAuthUnlockProvider::new(&record.address, move |_| {
+            SystemAuthRelease::UnlockKey(key_vec.clone())
+        })?;
+        let sig = sign_sep53_message_with_system_auth(&record, message.as_bytes(), None, &[provider])?;
+        Ok(json!({
+            "walletName": sig.wallet_name,
+            "signerPublicKey": sig.signer_public_key,
+            "signature": STANDARD.encode(sig.signature),
+        })
+        .to_string())
+    }
+
+    /// Submits a previously prepared payment using a `system_auth` unlock key retrieved from `nsh-secure-storage`.
+    pub async fn submit_prepared_payment_with_system_auth_key(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        unlock_key_b64: String,
+    ) -> Result<String, String> {
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let key_bytes = Zeroizing::new(
+            STANDARD
+                .decode(unlock_key_b64.trim())
+                .map_err(|e| format!("invalid base64 unlock key: {e}"))?,
+        );
+        if key_bytes.len() != 32 {
+            return Err(format!(
+                "invalid unlock key length: expected 32 bytes, got {}",
+                key_bytes.len()
+            ));
+        }
+        blocking(move || {
+            let PreparedOp::Payment {
+                network: prep_net,
+                prepared,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not a payment".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared payment network mismatch".to_owned());
+            }
+            let client = inner.build_client(&network)?;
+            let key_vec = key_bytes.to_vec();
+            let provider =
+                SystemAuthUnlockProvider::new(&prepared.review.source, move |_| {
+                    SystemAuthRelease::UnlockKey(key_vec.clone())
+                })?;
+            let sub = client.submit_payment_with_providers(&prepared, None, &[provider], &[])?;
+            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
     }
 
     /// Lists granted strict-HTTPS dApp origins for `(network, wallet_name)` from `redb`.
@@ -1885,5 +1984,60 @@ mod tests {
             custom_cfg["customHorizonUrl"].as_str().unwrap(),
             "https://horizon-testnet.stellar.org"
         );
+    }
+
+    #[test]
+    fn bridge_system_auth_enrollment_and_sep53_signing() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+
+        b.create_mnemonic_wallet(
+            "testnet".to_owned(),
+            "BioWallet".to_owned(),
+            "bio-pass-1".to_owned(),
+        )
+        .unwrap();
+
+        let enrolled: serde_json::Value = serde_json::from_str(
+            &b.prepare_system_auth_key(
+                "testnet".to_owned(),
+                "BioWallet".to_owned(),
+                "bio-pass-1".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let unlock_b64 = enrolled["unlockKeyB64"].as_str().unwrap().to_owned();
+        assert!(enrolled["slotId"].as_str().unwrap().contains(':'));
+
+        let sig: serde_json::Value = serde_json::from_str(
+            &b.sign_sep53_with_system_auth_key(
+                "testnet".to_owned(),
+                "BioWallet".to_owned(),
+                unlock_b64,
+                "biometric challenge".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(sig["signature"].as_str().unwrap().len() > 20);
+
+        let wrong_key = STANDARD.encode([0u8; 32]);
+        assert!(b
+            .sign_sep53_with_system_auth_key(
+                "testnet".to_owned(),
+                "BioWallet".to_owned(),
+                wrong_key,
+                "biometric challenge".to_owned(),
+            )
+            .is_err());
+        assert!(b
+            .sign_sep53_with_system_auth_key(
+                "testnet".to_owned(),
+                "BioWallet".to_owned(),
+                "AA==".to_owned(),
+                "biometric challenge".to_owned(),
+            )
+            .is_err());
     }
 }

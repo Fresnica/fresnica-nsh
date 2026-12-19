@@ -7,6 +7,9 @@ import {
   balanceSnapshot,
   deriveHdWallet,
   detachWalletSigner,
+  enrollWalletBiometrics,
+  isWalletBiometricEnrolled,
+  revokeWalletBiometrics,
   removeSelectedWallet,
   reprotectWalletPasscode,
   revealWalletBackup,
@@ -41,6 +44,7 @@ export function AccountDetailsScreen() {
   const hdName = signal("");
   const hdIndex = signal("1");
   const hdPasscode = signal("");
+  const bioPasscode = signal("");
   const detailMsg = signal<string | null>(null);
   const detailErr = signal<string | null>(null);
 
@@ -106,6 +110,26 @@ export function AccountDetailsScreen() {
       hdPasscode.set("");
       detailErr.set(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleEnrollBio = async () => {
+    detailErr.set(null);
+    detailMsg.set(null);
+    try {
+      await enrollWalletBiometrics(bioPasscode());
+      bioPasscode.set("");
+      detailMsg.set("Biometric signing enabled (stored in SecureStorage)");
+    } catch (err) {
+      bioPasscode.set("");
+      detailErr.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRevokeBio = async () => {
+    detailErr.set(null);
+    detailMsg.set(null);
+    await revokeWalletBiometrics();
+    detailMsg.set("Biometric signing disabled");
   };
 
   const handleDetach = () => {
@@ -290,6 +314,48 @@ export function AccountDetailsScreen() {
                     onChange={(v) => newPasscode.set(v)}
                   />
                   <FresnicaButton label="Update passcode" onPress={handleReprotect} />
+                </FresnicaCard>
+
+                <FresnicaCard gap={10}>
+                  <SectionTitle
+                    eyebrow="nsh-biometrics · nsh-secure-storage"
+                    title="Biometric Signing"
+                    subtitle={
+                      isWalletBiometricEnrolled(w().name)
+                        ? "Enrolled in Keystore/Keychain (fresnica-client system_auth)"
+                        : "Store derived unlock key in OS SecureStorage for biometric authorization"
+                    }
+                  />
+                  <If
+                    when={isWalletBiometricEnrolled(w().name)}
+                    else={
+                      <View style={{ gap: 8 }}>
+                        <FieldInput
+                          label="Biometric enroll passcode"
+                          placeholder="Confirm wallet passcode"
+                          value={bioPasscode()}
+                          masked={true}
+                          onChange={(v) => bioPasscode.set(v)}
+                        />
+                        <FresnicaButton
+                          label="Enroll Biometric Signing"
+                          variant="secondary"
+                          onPress={() => void handleEnrollBio()}
+                        />
+                      </View>
+                    }
+                  >
+                    <View style={{ gap: 8 }}>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.positive }}>
+                        Biometric signing enrolled
+                      </Text>
+                      <FresnicaButton
+                        label="Disable Biometric Signing"
+                        variant="secondary"
+                        onPress={() => void handleRevokeBio()}
+                      />
+                    </View>
+                  </If>
                 </FresnicaCard>
 
                 <If when={w().walletType === "mnemonic"}>

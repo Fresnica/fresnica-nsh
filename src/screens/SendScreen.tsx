@@ -1,5 +1,6 @@
 import { Picker, Text, View, signal } from "nsh";
 import { Camera } from "nsh-extra";
+import { ScannerView } from "nsh-scanner";
 import {
   appTheme,
   assetCatalog,
@@ -10,6 +11,7 @@ import {
   fetchAssetCatalog,
   fetchPairTrades,
   inspectContractAbi,
+  isWalletBiometricEnrolled,
   loadOrderBook,
   mainnetWriteEnabled,
   network,
@@ -23,9 +25,11 @@ import {
   sendMode,
   shortAddress,
   signSep53Message,
+  signSep53WithBiometrics,
   submitCustomTxOp,
   submitOfferOp,
   submitPaymentOp,
+  submitPaymentWithBiometrics,
   submitTrustlineOp,
 } from "../state/wallet";
 import type {
@@ -51,6 +55,7 @@ import {
   SectionTitle,
   SegmentedControl,
   SelectableChip,
+  BottomSheet,
   TransactionResult,
 } from "../ui/components";
 
@@ -105,6 +110,7 @@ export function SendScreen() {
   const opOutput = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const busy = signal(false);
+  const scannerOpen = signal(false);
 
   const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
   const submitLabel = () =>
@@ -367,6 +373,35 @@ export function SendScreen() {
     }
   };
 
+  const handleSubmitPaymentBio = async () => {
+    const prep = paymentPrep();
+    if (!prep) return;
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
+      const res = await submitPaymentWithBiometrics(prep.prepId, summary);
+      paymentPrep.set(null);
+      txResult.set({ title: "Transaction submitted", summary, res });
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const handleSignSep53Bio = async () => {
+    reviewError.set(null);
+    opOutput.set(null);
+    try {
+      const sig = await signSep53WithBiometrics(sep53Message());
+      sep53Result.set(sig);
+      opOutput.set(`SEP-53 signature: ${sig.signature}`);
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleSignSep53 = () => {
     reviewError.set(null);
     opOutput.set(null);
@@ -433,7 +468,8 @@ export function SendScreen() {
         <If when={opMode() === "payment"}>
           <View style={{ gap: 10 }}>
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <FresnicaButton label="Scan Camera QR" variant="secondary" compact={true} onPress={() => void handleCameraQr()} />
+              <FresnicaButton label="Live QR Scanner" variant="secondary" compact={true} onPress={() => scannerOpen.set(true)} />
+              <FresnicaButton label="Camera Photo QR" variant="secondary" compact={true} onPress={() => void handleCameraQr()} />
               <FresnicaButton label="Pick QR Photo" variant="secondary" compact={true} onPress={() => void handlePickQrPhoto()} />
             </View>
 
@@ -503,6 +539,9 @@ export function SendScreen() {
                   </Text>
                   <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
                   <FresnicaButton label={submitLabel()} disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitPayment()} />
+                  <If when={isWalletBiometricEnrolled()}>
+                    <FresnicaButton label="Sign with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitPaymentBio()} />
+                  </If>
                 </View>
               )}
             </If>
@@ -679,6 +718,9 @@ export function SendScreen() {
             <FieldInput label="Message to sign" placeholder="Hello Stellar" value={sep53Message()} onChange={(v) => sep53Message.set(v)} />
             <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
             <FresnicaButton label="Sign SEP-53 Message" onPress={handleSignSep53} />
+            <If when={isWalletBiometricEnrolled()}>
+              <FresnicaButton label="Sign SEP-53 with Biometrics" variant="secondary" onPress={() => void handleSignSep53Bio()} />
+            </If>
             <If when={sep53Result()}>
               {(sig) => (
                 <View style={{ gap: 4 }}>
@@ -708,6 +750,38 @@ export function SendScreen() {
           </FresnicaCard>
         )}
       </If>
+
+      <BottomSheet
+        open={scannerOpen()}
+        title="Live QR Scanner"
+        onClose={() => scannerOpen.set(false)}
+      >
+        <View style={{ gap: 8 }}>
+          <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+            Point camera at a Stellar G... address or web+stellar:pay? QR code.
+          </Text>
+          <ScannerView
+            active={scannerOpen()}
+            formats={["qr_code"]}
+            style={{ width: "100%", height: 260, borderRadius: 10 }}
+            onScan={(e) => {
+              const first = e.codes[0];
+              if (!first) return;
+              try {
+                applySep7OrAddress(first.rawValue);
+                scannerOpen.set(false);
+                reviewError.set(null);
+              } catch (err) {
+                scannerOpen.set(false);
+                reviewError.set(err instanceof Error ? err.message : String(err));
+              }
+            }}
+            onError={(e) => {
+              reviewError.set(`Scanner unavailable (${e.code}): ${e.message}`);
+            }}
+          />
+        </View>
+      </BottomSheet>
     </View>
   );
 }

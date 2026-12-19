@@ -1,5 +1,6 @@
 import { Clipboard, Image, Text, View, computed, signal } from "nsh";
 import { FresnicaQr } from "fresnica/native";
+import { Share } from "nsh-extra";
 import {
   appTheme,
   buildSep7PayUri,
@@ -113,6 +114,17 @@ export function ReceiveScreen() {
                 onPress={() => {
                   void Clipboard.writeText(payUri());
                   statusBanner.set("Copied SEP-0007 payment link");
+                }}
+              />
+              <FresnicaButton
+                label="Share link"
+                variant="secondary"
+                compact={true}
+                onPress={() => {
+                  void Share.show({ title: "Fresnica Payment Request", text: payUri() }).catch(() => {
+                    void Clipboard.writeText(payUri());
+                    statusBanner.set("Copied payment link (share sheet unavailable)");
+                  });
                 }}
               />
             </View>

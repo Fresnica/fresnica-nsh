@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.5.0",
-  "build": 5,
+  "version": "0.6.0",
+  "build": 6,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -75,16 +75,21 @@
       "hosts": [],
       "runtimeOrigin": true
     },
-    "picker": true
+    "picker": true,
+    "share": true
   },
   "rust": "ext/fresnica-native",
   "dependencies": {
     "nsh-extra": {
-      "version": "0.9.0",
+      "version": "0.10.1",
       "features": [
-        "camera"
+        "camera",
+        "share"
       ]
-    }
+    },
+    "nsh-biometrics": "0.3.0",
+    "nsh-secure-storage": "0.3.0",
+    "nsh-scanner": "0.2.0"
   },
   "theme": {
     "cssVars": {

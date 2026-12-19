@@ -200,7 +200,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install APK (0.5.0) ===", flush=True)
+    print("=== 1. Install APK (0.6.0) ===", flush=True)
     subprocess.run(ADB + ["uninstall", PKG], capture_output=True, timeout=20)
     adb("install", str(APK_PATH), timeout=60)
 
@@ -210,7 +210,8 @@ def main():
     screenshot("01_home_initial")
 
     tap_label("Settings", exact=True, scroll=False)
-    wait_for_text("Fresnica SDK v5", timeout=15, scroll=True)
+    wait_for_text("Fresnica v0.6.0", timeout=15, scroll=True)
+    wait_for_text("Biometrics:", timeout=15, scroll=True)
     wait_for_text("device-persistent", timeout=15, scroll=True)
     wait_for_text("Interface Flow 1.1", timeout=15, scroll=True)
     swipe_up_list()
@@ -249,6 +250,13 @@ def main():
     fill_input("New passcode", "passe2e2027")
     tap_label("Update passcode", exact=True, scroll=True)
     wait_for_text("Passcode updated in WalletStorage", timeout=15, scroll=True)
+
+    fill_input("Biometric enroll passcode", "passe2e2027")
+    tap_label("Enroll Biometric Signing", exact=True, scroll=True)
+    wait_for_text("Biometric signing enrolled", timeout=15, scroll=True)
+    screenshot("03b_biometric_enrolled")
+    tap_label("Disable Biometric Signing", exact=True, scroll=True)
+    wait_for_text("Enroll Biometric Signing", timeout=15, scroll=True)
 
     fill_input("Derived wallet name", "E2EWallet-HD1")
     fill_input("Source passcode", "passe2e2027")
@@ -309,6 +317,7 @@ def main():
         screenshot("07_friendbot_funded")
 
         tap_label("Send / Trade", exact=True, scroll=True)
+        wait_for_text("Live QR Scanner", timeout=10, scroll=True)
         fill_input("Destination address", DEST_TESTNET)
         fill_input("Amount", "5")
         tap_label("Prepare Payment", exact=True, scroll=True)

@@ -9,7 +9,8 @@ test("1. Settings displays SDK v5 and switches Dark theme & Chinese/English loca
   const app = await open("./App.tsx");
   await app.press("Settings");
   const joined = app.texts().join("\n");
-  expect(joined).toContain("Fresnica SDK v5 · Core Client v");
+  expect(joined).toContain("Fresnica v0.6.0 · SDK v5 · Core Client v");
+  expect(joined).toContain("NSH 0.10.1");
   expect(joined).toContain("Interface Flow 1.1");
 
   await app.press("Dark Appearance (Interface Flow 1.1)");
@@ -302,4 +303,36 @@ test("14. Developer Mode exposes Accent seeds, Mainnet unlock gate, and redacted
   await app.press("Clear logs");
   expect(app.texts().join("\n")).toContain("No session logs recorded.");
   await app.press("Close");
+});
+
+test("15. Biometric / SecureStorage system_auth enrollment and revocation via Account Details", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "BioWallet");
+  await app.type("Passcode", "bio-pass-1");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Account Details");
+  await app.type("Biometric enroll passcode", "bio-pass-1");
+  await app.press("Enroll Biometric Signing");
+  expect(app.texts().join("\n")).toContain("Biometric signing enrolled");
+
+  await app.press("Disable Biometric Signing");
+  expect(app.texts().join("\n")).toContain("Enroll Biometric Signing");
+  expect(app.texts().join("\n")).not.toContain("Biometric signing enrolled");
+});
+
+test("16. Live QR Scanner BottomSheet opens from Send / Trade and closes cleanly", async () => {
+  const app = await open("./App.tsx");
+  await app.type("Wallet name", "ScanWallet");
+  await app.type("Public Stellar address", WATCH_ADDRESS);
+  await app.press("Add watch account");
+
+  await app.press("Send / Trade");
+  await app.press("Live QR Scanner");
+  const sheetText = app.texts().join("\n");
+  expect(sheetText).toContain("Live QR Scanner");
+  expect(sheetText).toContain("Point camera at a Stellar");
+  await app.press("Close");
+  expect(app.texts().join("\n")).not.toContain("Point camera at a Stellar");
 });

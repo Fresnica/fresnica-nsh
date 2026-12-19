@@ -1,4 +1,5 @@
 import { Clipboard, Text, View, signal } from "nsh";
+import { Share } from "nsh-extra";
 import { locale, t } from "../i18n";
 import { clearSessionLogs, exportSessionLogsText, sessionLogs } from "../state/logger";
 import {
@@ -6,6 +7,7 @@ import {
   addContact,
   appLockEnabled,
   appTheme,
+  biometricsAvailable,
   contacts,
   dappGrants,
   developerMode,
@@ -201,10 +203,10 @@ export function SettingsScreen() {
       <FresnicaCard gap={6}>
         <SectionTitle title={t("settings.coreRuntime")} />
         <Text style={{ fontSize: 13, color: appTheme().colors.textPrimary }}>
-          {`Fresnica SDK v${sdkVersion().sdkApiVersion} · Core Client v${sdkVersion().coreClientApiVersion}`}
+          {`Fresnica v0.6.0 · SDK v${sdkVersion().sdkApiVersion} · Core Client v${sdkVersion().coreClientApiVersion} · NSH 0.10.1`}
         </Text>
         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-          {`UI Theme: Interface Flow 1.1 (${accentTheme()}) · Grants: ${dappGrants().length} · Storage: ${storagePersistent() ? "device-persistent" : "headless-isolated"}`}
+          {`UI: Interface Flow 1.1 (${accentTheme()}) · Biometrics: ${biometricsAvailable() ? "available" : "unavailable"} · Grants: ${dappGrants().length} · Storage: ${storagePersistent() ? "device-persistent" : "headless-isolated"}`}
         </Text>
       </FresnicaCard>
 
@@ -218,6 +220,17 @@ export function SettingsScreen() {
               onPress={() => {
                 void Clipboard.writeText(exportSessionLogsText());
                 statusBanner.set("Copied redacted session logs");
+              }}
+            />
+            <FresnicaButton
+              label="Share logs"
+              variant="secondary"
+              compact={true}
+              onPress={() => {
+                void Share.show({ title: "Fresnica Session Logs", text: exportSessionLogsText() }).catch(() => {
+                  void Clipboard.writeText(exportSessionLogsText());
+                  statusBanner.set("Copied logs (share sheet unavailable)");
+                });
               }}
             />
             <FresnicaButton label="Clear logs" variant="danger" compact={true} onPress={clearSessionLogs} />

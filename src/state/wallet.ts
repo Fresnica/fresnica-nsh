@@ -1,5 +1,8 @@
 import { Storage, computed, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
+import { LocalAuth } from "nsh-biometrics";
+import { SecureStorage } from "nsh-secure-storage";
+import { rustBackend } from "nsh-secure-storage/rust";
 import { locale, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
 import { logEvent } from "./logger";
@@ -45,6 +48,21 @@ export function getBridge(): FresnicaBridge {
   return _bridge;
 }
 
+const localAuth = new LocalAuth();
+let _secureStore: SecureStorage | null = null;
+function getSecureStore(): SecureStorage {
+  if (!_secureStore) {
+    _secureStore = getBridge().persistent
+      ? new SecureStorage({ backend: rustBackend })
+      : SecureStorage.memory();
+  }
+  return _secureStore;
+}
+
+function sysAuthKeyName(net: NetworkId, walletName: string): string {
+  return `fresnica:sysauth:${net}:${walletName}`;
+}
+
 const PREFS_KEY = "fresnica:prefs:v4";
 
 export const activeTab = signal<TabId>("home");
@@ -60,6 +78,8 @@ export const developerMode = signal<boolean>(false);
 export const mainnetWriteEnabled = signal<boolean>(false);
 export const appLockEnabled = signal<boolean>(false);
 export const appLocked = signal<boolean>(false);
+export const biometricsAvailable = signal<boolean>(false);
+export const biometricEnrolledNames = signal<string[]>([]);
 export const appTheme = computed(() => appThemeOf(themeMode(), accentTheme()));
 
 export const networkConfig = signal<NetworkConfigInfo | null>(null);
@@ -195,7 +215,137 @@ export async function bootstrapWallet(): Promise<void> {
   if (appLockEnabled() && wallets().some((w) => w.protected)) {
     appLocked.set(true);
   }
+  void refreshBiometricsCapability();
+  void refreshBiometricEnrollments();
   logEvent("boot", `Initialized ${network()} (persistent=${b.persistent})`);
+}
+
+export async function refreshBiometricsCapability(): Promise<void> {
+  try {
+    const supported = await localAuth.isDeviceSupported();
+    biometricsAvailable.set(supported);
+  } catch {
+    biometricsAvailable.set(false);
+  }
+}
+
+export async function refreshBiometricEnrollments(): Promise<void> {
+  const net = network();
+  const list = wallets();
+  const enrolled: string[] = [];
+  for (const w of list) {
+    if (!w.protected) continue;
+    try {
+      if (await getSecureStore().containsKey({ key: sysAuthKeyName(net, w.name) })) {
+        enrolled.push(w.name);
+      }
+    } catch {
+      // Ignore secure storage unavailability in restricted contexts
+    }
+  }
+  biometricEnrolledNames.set(enrolled);
+}
+
+export async function enrollWalletBiometrics(passcode: string): Promise<void> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const raw = getBridge().prepareSystemAuthKey(network(), w.name, passcode);
+  await getSecureStore().write({ key: sysAuthKeyName(network(), w.name), value: raw });
+  await refreshBiometricEnrollments();
+  statusBanner.set(`Enabled biometric signing for ${w.name}`);
+  logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
+}
+
+export async function revokeWalletBiometrics(walletName?: string): Promise<void> {
+  const target = walletName ?? selectedWallet()?.name;
+  if (!target) return;
+  try {
+    await getSecureStore().delete({ key: sysAuthKeyName(network(), target) });
+  } catch {
+    // Best-effort cleanup
+  }
+  await refreshBiometricEnrollments();
+  logEvent("security", `Revoked system_auth key for ${target}`);
+}
+
+export function isWalletBiometricEnrolled(walletName?: string): boolean {
+  const target = walletName ?? selectedWallet()?.name;
+  if (!target) return false;
+  return biometricEnrolledNames().includes(target);
+}
+
+export async function unlockAppWithBiometrics(): Promise<boolean> {
+  try {
+    const ok = await localAuth.authenticate({
+      localizedReason: "Unlock Fresnica",
+      options: { biometricOnly: false },
+    });
+    if (ok) {
+      appLocked.set(false);
+      logEvent("security", "Unlocked app via system biometrics");
+    }
+    return ok;
+  } catch (err) {
+    logEvent("security", `Biometric unlock failed: ${err instanceof Error ? err.message : String(err)}`, "warn");
+    return false;
+  }
+}
+
+export async function signSep53WithBiometrics(message: string): Promise<Sep53SignatureResult> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const ok = await localAuth.authenticate({
+    localizedReason: "Sign Stellar SEP-53 message",
+    options: { sensitiveTransaction: true },
+  });
+  if (!ok) throw new Error("Biometric authentication cancelled");
+  const stored = await getSecureStore().read({ key: sysAuthKeyName(network(), w.name) });
+  if (!stored) throw new Error("Biometric signing key not enrolled for this wallet");
+  const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
+  const raw = getBridge().signSep53WithSystemAuthKey(network(), w.name, unlockKeyB64, message);
+  const res = JSON.parse(raw) as Sep53SignatureResult;
+  pushSessionSubmission({
+    id: `sep53-bio-${Date.now()}`,
+    kind: "sep53-biometric",
+    status: "signed-local",
+    summary: `SEP-53 signed via biometrics (${message.slice(0, 24)})`,
+    hash: res.signature.slice(0, 20),
+  });
+  return res;
+}
+
+export async function submitPaymentWithBiometrics(
+  prepId: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const ok = await localAuth.authenticate({
+    localizedReason: "Authorize Stellar payment",
+    options: { sensitiveTransaction: true },
+  });
+  if (!ok) throw new Error("Biometric authentication cancelled");
+  const stored = await getSecureStore().read({ key: sysAuthKeyName(network(), w.name) });
+  if (!stored) throw new Error("Biometric signing key not enrolled for this wallet");
+  const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
+  const raw = await getBridge().submitPreparedPaymentWithSystemAuthKey(
+    network(),
+    prepId,
+    unlockKeyB64,
+  );
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `pay-bio-${Date.now()}`,
+    kind: "payment-biometric",
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  logEvent("tx", `Biometric payment submitted: ${res.hash.slice(0, 12)}`);
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
 }
 
 export function clearHomeSubModes(): void {
@@ -486,6 +636,7 @@ export function detachWalletSigner(passcode: string): WalletSummary {
   const updated = JSON.parse(
     getBridge().detachWalletSigner(network(), w.name, passcode),
   ) as WalletSummary;
+  void revokeWalletBiometrics(updated.name);
   reloadWalletScopedState();
   statusBanner.set(`Detached signer from ${updated.name} (now watch-only)`);
   return updated;
@@ -512,6 +663,7 @@ export function reprotectWalletPasscode(
     newPasscode,
   );
   if (ok) {
+    void revokeWalletBiometrics(w.name);
     statusBanner.set(`Updated passcode for ${w.name}`);
     logEvent("security", `Reprotected passcode for ${w.name}`);
   }
@@ -523,6 +675,7 @@ export function removeSelectedWallet(): void {
   if (!w) return;
   errorBanner.set(null);
   try {
+    void revokeWalletBiometrics(w.name);
     getBridge().removeWallet(network(), w.name);
     if (lastCreatedMnemonic()?.name === w.name) lastCreatedMnemonic.set(null);
     if (pendingBackupChallenge()?.walletName === w.name) pendingBackupChallenge.set(null);

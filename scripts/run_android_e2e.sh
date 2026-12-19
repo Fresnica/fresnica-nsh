@@ -2,7 +2,7 @@
 set -euo pipefail
 POC=/opt/fresnica/work/nsh-poc-20261214
 APP=/opt/fresnica/fresnica-app
-. "$POC/wp08/env.sh"
+. "$APP/scripts/env-0.10.sh"
 
 cleanup() {
   "$ANDROID_HOME/platform-tools/adb" -s emulator-5556 emu kill >/dev/null 2>&1 || true
