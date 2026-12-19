@@ -1,0 +1,68 @@
+import { signal } from "nsh";
+import { createNavStack } from "nsh/base";
+import type { TabId } from "../types";
+
+export type HomeRoute =
+  | "home"
+  | "add-account"
+  | "send-form"
+  | "swap"
+  | "request"
+  | "manage-assets"
+  | "markets"
+  | "account-details";
+
+export type DappRoute = "dapps" | "dapp-browser";
+
+export type SettingsRoute =
+  | "settings-home"
+  | "accounts-settings"
+  | "account-details"
+  | "add-account"
+  | "address-book"
+  | "general-settings"
+  | "advanced-settings"
+  | "security-settings"
+  | "privacy-settings"
+  | "connected-dapps"
+  | "about";
+
+export const activeTab = signal<TabId>("home");
+export const homeStack = createNavStack<HomeRoute>(["home"]);
+export const dappsStack = createNavStack<DappRoute>(["dapps"]);
+export const settingsStack = createNavStack<SettingsRoute>(["settings-home"]);
+
+export const sendPrefillUri = signal<string | null>(null);
+export const activeDappUrl = signal<string | null>(null);
+export const globalScannerOpen = signal<boolean>(false);
+
+export function isOnRootRoute(tab: TabId): boolean {
+  if (tab === "home") return homeStack.routes().length <= 1;
+  if (tab === "dapps") return dappsStack.routes().length <= 1;
+  if (tab === "settings") return settingsStack.routes().length <= 1;
+  return true;
+}
+
+export function resetAllStacks(): void {
+  homeStack.popToRoot();
+  dappsStack.popToRoot();
+  settingsStack.popToRoot();
+  activeDappUrl.set(null);
+}
+
+export function navigateToSend(prefill?: string): void {
+  sendPrefillUri.set(prefill?.trim() || null);
+  activeTab.set("home");
+  homeStack.setRoutes(["home", "send-form"]);
+}
+
+export function openDappInBrowser(origin: string): void {
+  activeDappUrl.set(origin.trim());
+  activeTab.set("dapps");
+  dappsStack.setRoutes(["dapps", "dapp-browser"]);
+}
+
+export function openSettingsRoute(route: SettingsRoute): void {
+  activeTab.set("settings");
+  settingsStack.setRoutes(["settings-home", route]);
+}

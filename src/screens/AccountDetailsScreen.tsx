@@ -1,18 +1,16 @@
 import { Clipboard, Text, View, signal } from "nsh";
 import {
-  accountDetailsMode,
   appTheme,
   attachWalletMnemonic,
   attachWalletSecret,
-  balanceSnapshot,
   deriveHdWallet,
   detachWalletSigner,
   enrollWalletBiometrics,
   isWalletBiometricEnrolled,
-  revokeWalletBiometrics,
   removeSelectedWallet,
   reprotectWalletPasscode,
   revealWalletBackup,
+  revokeWalletBiometrics,
   selectedWallet,
   shortAddress,
   statusBanner,
@@ -20,40 +18,66 @@ import {
 import type { RevealedBackup } from "../types";
 import {
   AccountAvatar,
+  BottomSheet,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
-  Header,
   ListRow,
   SectionTitle,
-  SegmentedControl,
+  SelectableChip,
+  SubpageHeader,
 } from "../ui/components";
 
-export function AccountDetailsScreen() {
-  const revealPasscode = signal("");
-  const revealed = signal<RevealedBackup | null>(null);
+type SheetAction =
+  | "reveal"
+  | "reprotect"
+  | "biometrics"
+  | "hd"
+  | "attach"
+  | "detach"
+  | "delete"
+  | null;
 
-  const curPasscode = signal("");
-  const newPasscode = signal("");
-
-  const attachKind = signal<"phrase" | "secret">("phrase");
+export function AccountDetailsScreen(props: { onBack: () => void }) {
+  const activeSheet = signal<SheetAction>(null);
+  const attachMode = signal<"secret" | "phrase">("secret");
   const attachMaterial = signal("");
   const attachPasscode = signal("");
-
   const detachPasscode = signal("");
+  const revealPasscode = signal("");
+  const revealed = signal<RevealedBackup | null>(null);
+  const curPasscode = signal("");
+  const newPasscode = signal("");
+  const bioPasscode = signal("");
   const hdName = signal("");
   const hdIndex = signal("1");
   const hdPasscode = signal("");
-  const bioPasscode = signal("");
   const detailMsg = signal<string | null>(null);
   const detailErr = signal<string | null>(null);
+
+  const openSheet = (action: SheetAction) => {
+    detailErr.set(null);
+    detailMsg.set(null);
+    activeSheet.set(action);
+  };
+
+  const closeSheet = () => {
+    activeSheet.set(null);
+    revealed.set(null);
+    revealPasscode.set("");
+    curPasscode.set("");
+    newPasscode.set("");
+    bioPasscode.set("");
+    hdPasscode.set("");
+    attachPasscode.set("");
+    detachPasscode.set("");
+  };
 
   const handleReveal = () => {
     detailErr.set(null);
     detailMsg.set(null);
     try {
-      const res = revealWalletBackup(revealPasscode());
-      revealed.set(res);
+      revealed.set(revealWalletBackup(revealPasscode()));
       revealPasscode.set("");
     } catch (err) {
       revealPasscode.set("");
@@ -65,49 +89,18 @@ export function AccountDetailsScreen() {
     detailErr.set(null);
     detailMsg.set(null);
     try {
+      const wasBio = isWalletBiometricEnrolled();
       reprotectWalletPasscode(curPasscode(), newPasscode());
       curPasscode.set("");
       newPasscode.set("");
-      detailMsg.set("Passcode updated in WalletStorage");
+      detailMsg.set(
+        wasBio
+          ? "Passcode updated in WalletStorage (biometric signing preserved)"
+          : "Passcode updated in WalletStorage",
+      );
+      activeSheet.set(null);
     } catch (err) {
       curPasscode.set("");
-      detailErr.set(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleAttach = () => {
-    detailErr.set(null);
-    detailMsg.set(null);
-    try {
-      if (attachKind() === "phrase") {
-        attachWalletMnemonic(attachMaterial(), attachPasscode());
-      } else {
-        attachWalletSecret(attachMaterial(), attachPasscode());
-      }
-      attachMaterial.set("");
-      attachPasscode.set("");
-      detailMsg.set("Wallet upgraded to Protected signer");
-    } catch (err) {
-      attachPasscode.set("");
-      detailErr.set(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleDeriveHd = () => {
-    detailErr.set(null);
-    detailMsg.set(null);
-    const idx = parseInt(hdIndex().trim() || "1", 10);
-    if (!Number.isFinite(idx) || idx < 0) {
-      detailErr.set("Derivation index must be a non-negative integer");
-      return;
-    }
-    try {
-      const derived = deriveHdWallet(hdName(), idx, hdPasscode());
-      hdName.set("");
-      hdPasscode.set("");
-      detailMsg.set(`Derived ${derived.name} (${shortAddress(derived.address)})`);
-    } catch (err) {
-      hdPasscode.set("");
       detailErr.set(err instanceof Error ? err.message : String(err));
     }
   };
@@ -132,325 +125,270 @@ export function AccountDetailsScreen() {
     detailMsg.set("Biometric signing disabled");
   };
 
+  const handleDeriveHd = () => {
+    detailErr.set(null);
+    detailMsg.set(null);
+    try {
+      const idx = Number.parseInt(hdIndex().trim(), 10);
+      if (!Number.isFinite(idx) || idx < 1 || idx > 1000) {
+        throw new Error("Derivation index must be between 1 and 1000");
+      }
+      const derived = deriveHdWallet(hdName(), idx, hdPasscode());
+      hdName.set("");
+      hdPasscode.set("");
+      detailMsg.set(`Derived ${derived.name} (${shortAddress(derived.address)})`);
+      activeSheet.set(null);
+    } catch (err) {
+      hdPasscode.set("");
+      detailErr.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAttach = () => {
+    detailErr.set(null);
+    detailMsg.set(null);
+    try {
+      if (attachMode() === "secret") {
+        attachWalletSecret(attachMaterial(), attachPasscode());
+      } else {
+        attachWalletMnemonic(attachMaterial(), attachPasscode());
+      }
+      attachMaterial.set("");
+      attachPasscode.set("");
+      detailMsg.set("Signer attached (Protected signer)");
+      activeSheet.set(null);
+    } catch (err) {
+      attachPasscode.set("");
+      detailErr.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleDetach = () => {
     detailErr.set(null);
     detailMsg.set(null);
     try {
       detachWalletSigner(detachPasscode());
       detachPasscode.set("");
-      revealed.set(null);
       detailMsg.set("Signer detached (watch-only)");
+      activeSheet.set(null);
     } catch (err) {
       detachPasscode.set("");
       detailErr.set(err instanceof Error ? err.message : String(err));
     }
   };
 
+  const handleRemove = () => {
+    closeSheet();
+    removeSelectedWallet();
+    props.onBack();
+  };
+
   return (
     <View style={{ gap: 14 }}>
-      <Header
-        eyebrow="Wallet Identity"
-        title="Account Details"
-        subtitle={
-          selectedWallet()
-            ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
-            : "No wallet selected"
-        }
-        leading={
-          <FresnicaButton
-            label="Back"
-            variant="ghost"
-            compact={true}
-            onPress={() => accountDetailsMode.set(false)}
-          />
-        }
-      />
+      <SubpageHeader title="Account Details" onBack={props.onBack} />
+
+      <If when={detailMsg()}>
+        {(msg) => (
+          <FresnicaCard>
+            <Text style={{ color: appTheme().colors.incoming, fontSize: 12 }}>{msg()}</Text>
+          </FresnicaCard>
+        )}
+      </If>
+      <If when={detailErr()}>
+        {(err) => (
+          <FresnicaCard>
+            <Text style={{ color: appTheme().colors.negative, fontSize: 12 }}>{err()}</Text>
+          </FresnicaCard>
+        )}
+      </If>
 
       <If when={selectedWallet()}>
         {(w) => (
           <View style={{ gap: 14 }}>
             <FresnicaCard gap={10}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                <AccountAvatar address={w().address} size={46} />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <AccountAvatar address={w().address} size={44} />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={{ ...appTheme().typography.sectionTitle, color: appTheme().colors.textPrimary }}>
                     {w().name}
                   </Text>
-                  <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
-                    {`Type: ${w().walletType} · ${w().protected ? "Protected signer" : "Watch-only"}`}
+                  <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                    {w().protected ? "Protected signer" : "Watch-only"}
                   </Text>
                 </View>
+                <FresnicaButton
+                  label="Copy"
+                  variant="secondary"
+                  compact={true}
+                  onPress={() => {
+                    void Clipboard.writeText(w().address);
+                    statusBanner.set(`Copied ${shortAddress(w().address)}`);
+                  }}
+                />
               </View>
-              <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
+              <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
                 {w().address}
               </Text>
-              <FresnicaButton
-                label="Copy full address"
-                variant="secondary"
-                compact={true}
-                onPress={() => {
-                  void Clipboard.writeText(w().address);
-                  statusBanner.set(`Copied ${shortAddress(w().address)}`);
-                }}
-              />
-
-              <If when={balanceSnapshot()?.thresholds}>
-                {(th) => (
-                  <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                    {`Thresholds (L/M/H): ${th().low} / ${th().medium} / ${th().high}`}
-                  </Text>
-                )}
-              </If>
-
-              <If when={(balanceSnapshot()?.signers?.length ?? 0) > 0}>
-                <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-                    Ledger Signers
-                  </Text>
-                  <Each of={balanceSnapshot()!.signers!} key={(s) => s.key}>
-                    {(s) => (
-                      <ListRow
-                        title={shortAddress(s().key)}
-                        subtitle={s().kind}
-                        trailingText={`weight ${s().weight}`}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </If>
             </FresnicaCard>
 
-            <If when={detailErr()}>
-              {(err) => (
-                <FresnicaCard>
-                  <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
+            <If
+              when={w().protected}
+              else={
+                <FresnicaCard gap={2}>
+                  <ListRow
+                    title="Attach Signing Key"
+                    subtitle="Upgrade watch-only account to protected signer"
+                    chevron={true}
+                    onPress={() => openSheet("attach")}
+                  />
                 </FresnicaCard>
-              )}
-            </If>
-
-            <If when={detailMsg()}>
-              {(msg) => (
-                <FresnicaCard>
-                  <Text style={{ fontSize: 12, color: appTheme().colors.positive }}>{msg()}</Text>
-                </FresnicaCard>
-              )}
-            </If>
-
-            <If when={w().protected}>
-              <View style={{ gap: 14 }}>
-                <FresnicaCard gap={10}>
-                  <SectionTitle
-                    eyebrow="Recovery Backup"
-                    title="Reveal Recovery Material"
-                    subtitle="Verify current passcode via fresnica-client reveal_record"
-                  />
-                  <FieldInput
-                    label="Reveal passcode"
-                    placeholder="Enter wallet passcode"
-                    value={revealPasscode()}
-                    masked={true}
-                    onChange={(v) => revealPasscode.set(v)}
-                  />
-                  <FresnicaButton label="Reveal backup" variant="secondary" onPress={handleReveal} />
-
-                  <If when={revealed()}>
-                    {(rev) => (
-                      <View
-                        style={{
-                          padding: 12,
-                          borderRadius: appTheme().radii.md,
-                          backgroundColor: appTheme().colors.warningMuted,
-                          gap: 8,
-                        }}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                          {rev().kind === "mnemonic"
-                            ? `12-word Recovery Phrase (${rev().language ?? "english"})`
-                            : "Stellar Secret Key"}
-                        </Text>
-                        <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.warning }}>
-                          {rev().mnemonic ?? rev().secret ?? ""}
-                        </Text>
-                        <View style={{ flexDirection: "row", gap: 8 }}>
-                          <FresnicaButton
-                            label="Copy backup"
-                            variant="secondary"
-                            compact={true}
-                            onPress={() => {
-                              void Clipboard.writeText(rev().mnemonic ?? rev().secret ?? "");
-                              statusBanner.set("Copied recovery backup");
-                            }}
-                          />
-                          <FresnicaButton
-                            label="Hide backup"
-                            variant="ghost"
-                            compact={true}
-                            onPress={() => revealed.set(null)}
-                          />
-                        </View>
-                      </View>
-                    )}
-                  </If>
-                </FresnicaCard>
-
-                <FresnicaCard gap={10}>
-                  <SectionTitle
-                    eyebrow="Security"
-                    title="Change Passphrase"
-                    subtitle="Re-encrypt envelope using FresnicaSdk::reprotect"
-                  />
-                  <FieldInput
-                    label="Current passcode"
-                    placeholder="Enter current passcode"
-                    value={curPasscode()}
-                    masked={true}
-                    onChange={(v) => curPasscode.set(v)}
-                  />
-                  <FieldInput
-                    label="New passcode"
-                    placeholder="At least 4 characters"
-                    value={newPasscode()}
-                    masked={true}
-                    onChange={(v) => newPasscode.set(v)}
-                  />
-                  <FresnicaButton label="Update passcode" onPress={handleReprotect} />
-                </FresnicaCard>
-
-                <FresnicaCard gap={10}>
-                  <SectionTitle
-                    eyebrow="nsh-biometrics · nsh-secure-storage"
-                    title="Biometric Signing"
-                    subtitle={
-                      isWalletBiometricEnrolled(w().name)
-                        ? "Enrolled in Keystore/Keychain (fresnica-client system_auth)"
-                        : "Store derived unlock key in OS SecureStorage for biometric authorization"
-                    }
-                  />
-                  <If
-                    when={isWalletBiometricEnrolled(w().name)}
-                    else={
-                      <View style={{ gap: 8 }}>
-                        <FieldInput
-                          label="Biometric enroll passcode"
-                          placeholder="Confirm wallet passcode"
-                          value={bioPasscode()}
-                          masked={true}
-                          onChange={(v) => bioPasscode.set(v)}
-                        />
-                        <FresnicaButton
-                          label="Enroll Biometric Signing"
-                          variant="secondary"
-                          onPress={() => void handleEnrollBio()}
-                        />
-                      </View>
-                    }
-                  >
-                    <View style={{ gap: 8 }}>
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.positive }}>
-                        Biometric signing enrolled
-                      </Text>
-                      <FresnicaButton
-                        label="Disable Biometric Signing"
-                        variant="secondary"
-                        onPress={() => void handleRevokeBio()}
-                      />
-                    </View>
-                  </If>
-                </FresnicaCard>
-
-                <If when={w().walletType === "mnemonic"}>
-                  <FresnicaCard gap={10}>
-                    <SectionTitle
-                      eyebrow="HD Derivation"
-                      title="Derive HD Sub-Account"
-                      subtitle="Derive m/44'/148'/{index}' directly from this mnemonic wallet"
-                    />
-                    <FieldInput
-                      label="Derived wallet name"
-                      placeholder="e.g. Savings-1"
-                      value={hdName()}
-                      onChange={(v) => hdName.set(v)}
-                    />
-                    <FieldInput
-                      label="Derivation index"
-                      placeholder="1"
-                      value={hdIndex()}
-                      onChange={(v) => hdIndex.set(v)}
-                    />
-                    <FieldInput
-                      label="Source passcode"
-                      placeholder="Enter current passcode"
-                      value={hdPasscode()}
-                      masked={true}
-                      onChange={(v) => hdPasscode.set(v)}
-                    />
-                    <FresnicaButton label="Derive HD account" variant="secondary" onPress={handleDeriveHd} />
-                  </FresnicaCard>
-                </If>
-
-                <FresnicaCard gap={10}>
-                  <SectionTitle
-                    eyebrow="Watch-Only Conversion"
-                    title="Detach Signing Key"
-                    subtitle="Keep public address watch-only while erasing encrypted envelope"
-                  />
-                  <FieldInput
-                    label="Detach passcode"
-                    placeholder="Confirm wallet passcode"
-                    value={detachPasscode()}
-                    masked={true}
-                    onChange={(v) => detachPasscode.set(v)}
-                  />
-                  <FresnicaButton label="Detach signer (Watch-only)" variant="secondary" onPress={handleDetach} />
-                </FresnicaCard>
-              </View>
-            </If>
-
-            <If when={!w().protected}>
-              <FresnicaCard gap={10}>
-                <SectionTitle
-                  eyebrow="Upgrade Watch-Only"
-                  title="Attach Signing Material"
-                  subtitle="Attach matching mnemonic phrase or secret key verified against this address"
+              }
+            >
+              <FresnicaCard gap={2}>
+                <ListRow
+                  title="Reveal Recovery Material"
+                  subtitle="View 12-word phrase or secret key"
+                  chevron={true}
+                  onPress={() => openSheet("reveal")}
                 />
-                <SegmentedControl
-                  options={[
-                    { id: "phrase", label: "Mnemonic Phrase" },
-                    { id: "secret", label: "Secret Key" },
-                  ]}
-                  selected={attachKind()}
-                  onSelect={(id) => attachKind.set(id)}
+                <ListRow
+                  title="Change Wallet Passcode"
+                  subtitle="Re-encrypt keystore (preserves biometrics)"
+                  chevron={true}
+                  onPress={() => openSheet("reprotect")}
                 />
-                <FieldInput
-                  label={attachKind() === "phrase" ? "Matching recovery phrase" : "Matching secret key (S...)"}
-                  placeholder={attachKind() === "phrase" ? "word1 word2 ..." : "S..."}
-                  value={attachMaterial()}
-                  masked={attachKind() === "secret"}
-                  onChange={(v) => attachMaterial.set(v)}
+                <ListRow
+                  title="Biometric Signing"
+                  subtitle={isWalletBiometricEnrolled(w().name) ? "Biometric signing enrolled" : "Not enrolled"}
+                  chevron={true}
+                  onPress={() => openSheet("biometrics")}
                 />
-                <FieldInput
-                  label="Attach passcode"
-                  placeholder="Set wallet passcode"
-                  value={attachPasscode()}
-                  masked={true}
-                  onChange={(v) => attachPasscode.set(v)}
+                <ListRow
+                  title="Derive HD Sub-Account"
+                  subtitle="m/44'/148'/{index}'"
+                  chevron={true}
+                  onPress={() => openSheet("hd")}
                 />
-                <FresnicaButton label="Attach signer" onPress={handleAttach} />
+                <ListRow
+                  title="Detach Signing Key"
+                  subtitle="Convert to watch-only (erase local key)"
+                  chevron={true}
+                  onPress={() => openSheet("detach")}
+                />
               </FresnicaCard>
             </If>
 
-            <FresnicaCard gap={8}>
-              <SectionTitle
-                eyebrow="Danger Zone"
-                title="Delete Wallet"
-                subtitle="Removes WalletRecord and atomically clears its redb dApp grants & cache"
-              />
-              <FresnicaButton
-                label="Remove wallet"
-                variant="danger"
-                onPress={removeSelectedWallet}
+            <FresnicaCard gap={2}>
+              <ListRow
+                title="Remove wallet"
+                subtitle="Deletes WalletRecord & redb dApp grants"
+                chevron={true}
+                onPress={() => openSheet("delete")}
               />
             </FresnicaCard>
+
+            {/* Focused Action Sheets */}
+            <BottomSheet open={activeSheet() === "reveal"} title="Reveal Recovery Material" onClose={closeSheet}>
+              <If
+                when={revealed()}
+                else={
+                  <View style={{ gap: 10 }}>
+                    <FieldInput label="Reveal passcode" placeholder="Enter wallet passcode" value={revealPasscode()} masked={true} onChange={(v) => revealPasscode.set(v)} />
+                    <FresnicaButton label="Reveal backup" onPress={handleReveal} />
+                  </View>
+                }
+              >
+                {(rev) => (
+                  <View style={{ gap: 10 }}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.warning }}>
+                      {rev().kind === "mnemonic" ? "12-word Recovery Phrase" : "Stellar Secret Seed"}
+                    </Text>
+                    <Text style={{ fontSize: 13, color: appTheme().colors.textPrimary }}>
+                      {rev().mnemonic ?? rev().secret ?? ""}
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <FresnicaButton
+                        label="Copy backup"
+                        variant="secondary"
+                        compact={true}
+                        onPress={() => {
+                          void Clipboard.writeText(rev().mnemonic ?? rev().secret ?? "");
+                          statusBanner.set("Copied recovery material");
+                        }}
+                      />
+                      <FresnicaButton label="Hide backup" variant="ghost" compact={true} onPress={() => revealed.set(null)} />
+                    </View>
+                  </View>
+                )}
+              </If>
+            </BottomSheet>
+
+            <BottomSheet open={activeSheet() === "reprotect"} title="Change Wallet Passcode" onClose={closeSheet}>
+              <FieldInput label="Current passcode" placeholder="Enter current passcode" value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
+              <FieldInput label="New passcode" placeholder="Enter new passcode" value={newPasscode()} masked={true} onChange={(v) => newPasscode.set(v)} />
+              <FresnicaButton label="Update passcode" onPress={handleReprotect} />
+            </BottomSheet>
+
+            <BottomSheet open={activeSheet() === "biometrics"} title="Biometric Signing" onClose={closeSheet}>
+              <If
+                when={isWalletBiometricEnrolled(w().name)}
+                else={
+                  <View style={{ gap: 10 }}>
+                    <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                      Stores a system_auth unlock key in AndroidKeyStore / Keychain via nsh-secure-storage.
+                    </Text>
+                    <FieldInput label="Biometric enroll passcode" placeholder="Enter wallet passcode" value={bioPasscode()} masked={true} onChange={(v) => bioPasscode.set(v)} />
+                    <FresnicaButton label="Enroll Biometric Signing" onPress={() => void handleEnrollBio()} />
+                  </View>
+                }
+              >
+                <View style={{ gap: 10 }}>
+                  <Text style={{ fontSize: 12, color: appTheme().colors.incoming, fontWeight: "600" }}>
+                    Biometric signing enrolled
+                  </Text>
+                  <FresnicaButton label="Disable Biometric Signing" variant="danger" onPress={() => void handleRevokeBio()} />
+                </View>
+              </If>
+            </BottomSheet>
+
+            <BottomSheet open={activeSheet() === "hd"} title="Derive HD Sub-Account" onClose={closeSheet}>
+              <FieldInput label="Derived wallet name" placeholder="Sub-Account 1" value={hdName()} onChange={(v) => hdName.set(v)} />
+              <FieldInput label="Derivation index" placeholder="1" value={hdIndex()} onChange={(v) => hdIndex.set(v)} />
+              <FieldInput label="Source passcode" placeholder="Confirm wallet passcode" value={hdPasscode()} masked={true} onChange={(v) => hdPasscode.set(v)} />
+              <FresnicaButton label="Derive HD account" onPress={handleDeriveHd} />
+            </BottomSheet>
+
+            <BottomSheet open={activeSheet() === "attach"} title="Attach Signing Key" onClose={closeSheet}>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <SelectableChip label="Secret (S...)" selected={attachMode() === "secret"} onPress={() => attachMode.set("secret")} />
+                <SelectableChip label="Recovery phrase" selected={attachMode() === "phrase"} onPress={() => attachMode.set("phrase")} />
+              </View>
+              <FieldInput
+                label={attachMode() === "secret" ? "Secret seed (S...)" : "Recovery phrase"}
+                placeholder={attachMode() === "secret" ? "S..." : "12 or 24 words"}
+                value={attachMaterial()}
+                masked={true}
+                onChange={(v) => attachMaterial.set(v)}
+              />
+              <FieldInput label="New passcode" placeholder="Encrypt signing key" value={attachPasscode()} masked={true} onChange={(v) => attachPasscode.set(v)} />
+              <FresnicaButton label="Attach signer" onPress={handleAttach} />
+            </BottomSheet>
+
+            <BottomSheet open={activeSheet() === "detach"} title="Detach Signing Key" onClose={closeSheet}>
+              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                Keeps the public address as watch-only while erasing the encrypted local signing envelope.
+              </Text>
+              <FieldInput label="Detach passcode" placeholder="Confirm wallet passcode" value={detachPasscode()} masked={true} onChange={(v) => detachPasscode.set(v)} />
+              <FresnicaButton label="Detach signer (Watch-only)" variant="danger" onPress={handleDetach} />
+            </BottomSheet>
+
+            <BottomSheet open={activeSheet() === "delete"} title="Remove Wallet" onClose={closeSheet}>
+              <SectionTitle
+                title={`Remove ${w().name}?`}
+                subtitle="Removes WalletRecord and atomically clears its redb dApp grants and cache."
+              />
+              <FresnicaButton label="Confirm remove wallet" variant="danger" onPress={handleRemove} />
+            </BottomSheet>
           </View>
         )}
       </If>

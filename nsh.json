@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.7.0",
-  "build": 7,
+  "version": "0.8.0",
+  "build": 8,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -93,7 +93,6 @@
     "nsh-extra": {
       "version": "0.10.1",
       "features": [
-        "camera",
         "share"
       ]
     },

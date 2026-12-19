@@ -1,5 +1,6 @@
-import { Clipboard, Image, Text, View, signal } from "nsh";
-import { Button, Dialog, Input, Switch } from "nsh/base";
+import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
+import { Button, Input, Sheet, Switch } from "nsh/base";
+import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
 import { appTheme, statusBanner } from "../state/wallet";
 import { FRESNICA_MARK_URI, XLM_AVATAR_URI } from "./brandAssets";
@@ -498,6 +499,134 @@ export function SwitchRow(props: {
   );
 }
 
+export function hapticLight(): void {
+  try {
+    Haptics.impact("light");
+  } catch {
+    // Ignore on platforms without haptics
+  }
+}
+
+export function hapticSuccess(): void {
+  try {
+    Haptics.notification("success");
+  } catch {
+    // Ignore on platforms without haptics
+  }
+}
+
+export function SubpageHeader(props: {
+  title: string;
+  subtitle?: string;
+  onBack: () => void;
+  right?: JSX.Element;
+}) {
+  return (
+    <View
+      style={{
+        minHeight: 48,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingBottom: 8,
+        borderBottomWidth: 1,
+        borderColor: appTheme().colors.separatorSubtle,
+        gap: 8,
+      }}
+    >
+      <FresnicaButton
+        label="Back"
+        variant="ghost"
+        compact={true}
+        onPress={() => {
+          hapticLight();
+          props.onBack();
+        }}
+      />
+      <View style={{ flex: 1, alignItems: "center" }}>
+        <Text
+          style={{
+            ...appTheme().typography.sectionTitle,
+            color: appTheme().colors.textPrimary,
+          }}
+        >
+          {props.title}
+        </Text>
+        <If when={props.subtitle}>
+          {(sub) => (
+            <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>{sub()}</Text>
+          )}
+        </If>
+      </View>
+      <View style={{ minWidth: 52, alignItems: "flex-end" }}>
+        {props.right ?? <View style={{ width: 52 }} />}
+      </View>
+    </View>
+  );
+}
+
+export function ActionTile(props: {
+  glyph: string;
+  label: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      disabled={props.disabled}
+      accessibilityLabel={props.label}
+      onPress={() => {
+        hapticLight();
+        props.onPress();
+      }}
+      style={{
+        flex: 1,
+        minHeight: 68,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingVertical: 10,
+        paddingHorizontal: 6,
+        borderRadius: appTheme().radii.md,
+        backgroundColor: appTheme().colors.surface,
+        borderWidth: 1,
+        borderColor: appTheme().colors.border,
+        opacity: props.disabled ? 0.5 : 1,
+      }}
+    >
+      <View
+        style={{
+          width: 30,
+          height: 30,
+          borderRadius: 15,
+          backgroundColor: appTheme().colors.actionPrimarySubtle,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Text
+          style={{
+            fontSize: 15,
+            fontWeight: "700",
+            color: appTheme().colors.onActionPrimarySubtle,
+          }}
+        >
+          {props.glyph}
+        </Text>
+      </View>
+      <Text
+        style={{
+          fontSize: 12,
+          fontWeight: "600",
+          color: appTheme().colors.textPrimary,
+        }}
+      >
+        {props.label}
+      </Text>
+    </Button>
+  );
+}
+
 export function BottomSheet(props: {
   open: boolean;
   title: string;
@@ -505,26 +634,40 @@ export function BottomSheet(props: {
   children: JSX.Element;
 }) {
   return (
-    <Dialog
+    <Sheet
       open={props.open}
-      animation="slide"
+      side="bottom"
+      closeOnSwipe={true}
+      closeOnBackdropPress={true}
+      closeOnEscape={true}
+      grabber={true}
       accessibilityLabel={props.title}
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
       backdropStyle={{
         backgroundColor: appTheme().colors.overlayBackdrop,
-        justifyContent: "flex-end",
       }}
-      style={{
+      grabberStyle={{
+        width: 38,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: appTheme().colors.border,
+        alignSelf: "center",
+        marginTop: 8,
+        marginBottom: 4,
+      }}
+      popupStyle={{
         width: "100%",
+        maxHeight: "86%",
         backgroundColor: appTheme().colors.surface,
         borderTopLeftRadius: appTheme().radii.lg,
         borderTopRightRadius: appTheme().radii.lg,
-        borderWidth: 1,
+        borderTopWidth: 1,
         borderColor: appTheme().colors.border,
-        padding: appTheme().spacing.md,
-        gap: appTheme().spacing.sm,
+        paddingHorizontal: appTheme().spacing.md,
+        paddingTop: 6,
+        paddingBottom: 20,
       }}
     >
       <View style={{ gap: appTheme().spacing.sm }}>
@@ -548,9 +691,11 @@ export function BottomSheet(props: {
           </Text>
           <FresnicaButton label="Close" variant="ghost" compact={true} onPress={props.onClose} />
         </View>
-        {props.children}
+        <Scroll style={{ maxHeight: 520 }}>
+          <View style={{ gap: 10, paddingBottom: 8 }}>{props.children}</View>
+        </Scroll>
       </View>
-    </Dialog>
+    </Sheet>
   );
 }
 

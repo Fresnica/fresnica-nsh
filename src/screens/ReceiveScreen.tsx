@@ -1,11 +1,11 @@
 import { Clipboard, Image, Text, View, computed, signal } from "nsh";
 import { FresnicaQr } from "fresnica/native";
 import { Share } from "nsh-extra";
+import { homeStack } from "../state/navigation";
 import {
   appTheme,
   buildSep7PayUri,
   network,
-  receiveMode,
   selectedWallet,
   shortAddress,
   statusBanner,
@@ -14,7 +14,7 @@ import {
   FieldInput,
   FresnicaButton,
   FresnicaCard,
-  Header,
+  SubpageHeader,
 } from "../ui/components";
 
 export function ReceiveScreen() {
@@ -48,22 +48,14 @@ export function ReceiveScreen() {
 
   return (
     <View style={{ gap: 14 }}>
-      <Header
-        eyebrow="SEP-0007"
-        title="Receive & Payment QR"
+      <SubpageHeader
+        title="Receive"
         subtitle={
           selectedWallet()
             ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
-            : "No wallet selected"
+            : undefined
         }
-        leading={
-          <FresnicaButton
-            label="Back"
-            variant="ghost"
-            compact={true}
-            onPress={() => receiveMode.set(false)}
-          />
-        }
+        onBack={() => homeStack.pop()}
       />
 
       <If when={selectedWallet()}>

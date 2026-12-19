@@ -6,6 +6,9 @@ import { rustBackend } from "nsh-secure-storage/rust";
 import { locale, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
 import { logEvent } from "./logger";
+import { activeTab, dappsStack, homeStack, resetAllStacks, activeDappUrl } from "./navigation";
+
+export { activeTab };
 import {
   clearXlmQuoteCache,
   estimateFiat,
@@ -59,7 +62,6 @@ import type {
   SessionSubmission,
   SubmitResult,
   SwapQuoteResult,
-  TabId,
   ThemeMode,
   TrustlineReview,
   WalletSummary,
@@ -88,10 +90,7 @@ function sysAuthKeyName(net: NetworkId, walletName: string): string {
 
 const PREFS_KEY = "fresnica:prefs:v4";
 
-export const activeTab = signal<TabId>("home");
-export const sendMode = signal<boolean>(false);
-export const receiveMode = signal<boolean>(false);
-export const accountDetailsMode = signal<boolean>(false);
+
 export const accountPickerOpen = signal<boolean>(false);
 export const network = signal<NetworkId>("testnet");
 export const themeMode = signal<ThemeMode>("light");
@@ -528,9 +527,7 @@ export async function signExternalXdrWithBiometrics(
 }
 
 export function clearHomeSubModes(): void {
-  sendMode.set(false);
-  receiveMode.set(false);
-  accountDetailsMode.set(false);
+  resetAllStacks();
 }
 
 export function selectWallet(name: string): void {
@@ -553,7 +550,9 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   scopeEpoch += 1;
   network.set(next);
   selectedWalletName.set(null);
-  clearHomeSubModes();
+  homeStack.popToRoot();
+  dappsStack.popToRoot();
+  activeDappUrl.set(null);
   balanceSnapshot.set(null);
   historyOps.set([]);
   openOffers.set([]);
