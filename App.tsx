@@ -1,4 +1,4 @@
-import { ErrorBoundary, Scroll, Text, View, effect, lifecycle, mount, signal } from "nsh";
+import { ErrorBoundary, Image, Scroll, Text, View, effect, lifecycle, mount, signal } from "nsh";
 import { Button, NavPage, NavStack } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { t } from "./src/i18n";
@@ -21,15 +21,19 @@ import {
   PrivacySettingsPage,
   SecuritySettingsPage,
   SettingsHomeScreen,
+  SupportPage,
+  TermsPage,
 } from "./src/screens/SettingsScreen";
 import { SwapScreen } from "./src/screens/SwapScreen";
 import {
+  actionsSheetOpen,
   activeTab,
   dappsStack,
   globalScannerOpen,
   homeStack,
   isOnRootRoute,
   navigateToSend,
+  networkSheetOpen,
   openDappInBrowser,
   settingsStack,
 } from "./src/state/navigation";
@@ -42,38 +46,119 @@ import {
   bootstrapWallet,
   errorBanner,
   grantDapp,
+  network,
   selectWallet,
+  selectedWallet,
+  setNetwork,
   shortAddress,
   statusBanner,
+  themeMode,
   unlockAppWithBiometrics,
   unlockAppWithPasscode,
   wallets,
 } from "./src/state/wallet";
 import type { TabId } from "./src/types";
 import { QrScannerSheet } from "./src/ui/QrScannerSheet";
+import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
   AccountAvatar,
   AppBrandMark,
+  AppIcon,
+  type AppIconName,
   BottomSheet,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
+  GroupedCard,
+  IconButton,
   ListRow,
+  StatusToast,
   hapticLight,
 } from "./src/ui/components";
 
-const TAB_ITEMS: { id: TabId; glyph: string; labelKey: "tab.home" | "tab.activity" | "tab.dapps" | "tab.settings" }[] = [
-  { id: "home", glyph: "◈", labelKey: "tab.home" },
-  { id: "activity", glyph: "≡", labelKey: "tab.activity" },
-  { id: "dapps", glyph: "◎", labelKey: "tab.dapps" },
-  { id: "settings", glyph: "⚙", labelKey: "tab.settings" },
-];
-
-function PageScroll(props: { children: any }) {
+function PageScroll(props: { children: any; padding?: number }) {
   return (
     <Scroll style={{ flex: 1 }}>
-      <View style={{ padding: 16, paddingBottom: 24, gap: 14 }}>{props.children}</View>
+      <View style={{ padding: props.padding ?? 16, paddingBottom: 28, gap: 14 }}>
+        {props.children}
+      </View>
     </Scroll>
+  );
+}
+
+function ActionTile(props: {
+  icon: AppIconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      accessibilityLabel={props.label}
+      disabled={props.disabled}
+      onPress={() => {
+        hapticLight();
+        props.onPress();
+      }}
+      style={{
+        flex: 1,
+        minHeight: 52,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: appTheme().colors.border,
+        backgroundColor: appTheme().colors.surface,
+        paddingHorizontal: 10,
+        paddingVertical: 10,
+        opacity: props.disabled ? 0.45 : 1,
+      }}
+    >
+      <AppIcon name={props.icon} size={17} color={appTheme().colors.textPrimary} strokeWidth={1.9} />
+      <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+        {props.label}
+      </Text>
+    </Button>
+  );
+}
+
+function TabButton(props: {
+  id: TabId;
+  icon: AppIconName;
+  label: string;
+}) {
+  const active = () => activeTab() === props.id;
+  const fg = () => (active() ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary);
+  return (
+    <Button
+      accessibilityLabel={props.label}
+      onPress={() => {
+        hapticLight();
+        activeTab.set(props.id);
+      }}
+      style={{
+        flex: 1,
+        minHeight: 54,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 4,
+        paddingVertical: 4,
+      }}
+    >
+      <AppIcon name={props.icon} size={21} color={fg()} strokeWidth={active() ? 2.1 : 1.75} />
+      <Text
+        style={{
+          fontSize: 11,
+          lineHeight: 13,
+          fontWeight: active() ? "600" : "500",
+          color: fg(),
+        }}
+      >
+        {props.label}
+      </Text>
+    </Button>
   );
 }
 
@@ -82,6 +167,7 @@ function FresnicaApp() {
   const unlockInput = signal("");
   const unlockError = signal<string | null>(null);
   let wasBackground = false;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   effect(() => {
     const st = lifecycle();
@@ -92,6 +178,19 @@ function FresnicaApp() {
       if (appLockEnabled() && wallets().some((w) => w.protected)) {
         appLocked.set(true);
       }
+    }
+  });
+
+  effect(() => {
+    const msg = statusBanner();
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    if (msg) {
+      toastTimer = setTimeout(() => {
+        if (statusBanner() === msg) statusBanner.set(null);
+      }, 6000);
     }
   });
 
@@ -142,88 +241,78 @@ function FresnicaApp() {
                 }}
               >
                 <If when={errorBanner()}>
-                  {(err) => (
-                    <View
-                      style={{
-                        backgroundColor: appTheme().colors.negative,
-                        paddingHorizontal: 16,
-                        paddingVertical: 8,
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
-                    >
-                      <Text style={{ color: appTheme().colors.onDanger, fontSize: 12, flex: 1 }}>
-                        {err()}
-                      </Text>
-                      <Button onPress={() => errorBanner.set(null)}>
-                        <Text style={{ color: appTheme().colors.onDanger, fontWeight: "700", fontSize: 12 }}>
-                          Dismiss
-                        </Text>
-                      </Button>
-                    </View>
-                  )}
-                </If>
-
-                <If when={statusBanner()}>
                   {(msg) => (
                     <View
                       style={{
-                        backgroundColor: appTheme().colors.actionPrimarySubtle,
-                        paddingHorizontal: 16,
-                        paddingVertical: 6,
+                        backgroundColor: appTheme().colors.negativeMuted,
+                        borderBottomColor: appTheme().colors.negative,
+                        borderBottomWidth: 1,
+                        paddingVertical: 8,
+                        paddingHorizontal: 14,
                         flexDirection: "row",
-                        justifyContent: "space-between",
                         alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
                       }}
                     >
-                      <Text style={{ color: appTheme().colors.onActionPrimarySubtle, fontSize: 12, flex: 1 }}>
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontSize: 12,
+                          color: appTheme().colors.negative,
+                          fontWeight: "600",
+                        }}
+                      >
                         {msg()}
                       </Text>
-                      <Button onPress={() => statusBanner.set(null)}>
-                        <Text style={{ color: appTheme().colors.onActionPrimarySubtle, fontWeight: "700", fontSize: 12 }}>
-                          OK
-                        </Text>
-                      </Button>
+                      <IconButton
+                        icon="x"
+                        size={16}
+                        color={appTheme().colors.negative}
+                        accessibilityLabel="Dismiss error"
+                        onPress={() => errorBanner.set(null)}
+                      />
                     </View>
                   )}
                 </If>
 
                 <View style={{ flex: 1 }}>
                   <If when={activeTab() === "home"}>
-                    <NavStack state={homeStack} style={{ flex: 1 }}>
+                    <NavStack
+                      state={homeStack}
+                      style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                    >
                       {(route) => (
-                        <NavPage headerVisible={false} style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+                        <NavPage
+                          headerVisible={false}
+                          style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                        >
                           <If when={route === "home"}>
-                            <PageScroll><HomeScreen /></PageScroll>
+                            <HomeScreen />
                           </If>
                           <If when={route === "add-account"}>
-                            <PageScroll>
-                              <OnboardingScreen
-                                onBack={() => homeStack.pop()}
-                                onDone={() => homeStack.popToRoot()}
-                              />
-                            </PageScroll>
+                            <OnboardingScreen
+                              onBack={() => homeStack.pop()}
+                              onDone={() => homeStack.popToRoot()}
+                            />
                           </If>
                           <If when={route === "send-form"}>
-                            <PageScroll><SendScreen /></PageScroll>
+                            <SendScreen />
                           </If>
                           <If when={route === "swap"}>
-                            <PageScroll><SwapScreen /></PageScroll>
+                            <SwapScreen />
                           </If>
                           <If when={route === "request"}>
-                            <PageScroll><ReceiveScreen /></PageScroll>
+                            <ReceiveScreen />
                           </If>
                           <If when={route === "manage-assets"}>
-                            <PageScroll><ManageAssetsScreen /></PageScroll>
+                            <ManageAssetsScreen />
                           </If>
                           <If when={route === "markets"}>
-                            <PageScroll><MarketsScreen /></PageScroll>
+                            <MarketsScreen />
                           </If>
                           <If when={route === "account-details"}>
-                            <PageScroll>
-                              <AccountDetailsScreen onBack={() => homeStack.pop()} />
-                            </PageScroll>
+                            <AccountDetailsScreen onBack={() => homeStack.pop()} />
                           </If>
                         </NavPage>
                       )}
@@ -231,15 +320,21 @@ function FresnicaApp() {
                   </If>
 
                   <If when={activeTab() === "activity"}>
-                    <PageScroll><ActivityScreen /></PageScroll>
+                    <ActivityScreen />
                   </If>
 
                   <If when={activeTab() === "dapps"}>
-                    <NavStack state={dappsStack} style={{ flex: 1 }}>
+                    <NavStack
+                      state={dappsStack}
+                      style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                    >
                       {(route) => (
-                        <NavPage headerVisible={false} style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+                        <NavPage
+                          headerVisible={false}
+                          style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                        >
                           <If when={route === "dapps"}>
-                            <PageScroll><DappDiscoverScreen /></PageScroll>
+                            <DappDiscoverScreen />
                           </If>
                           <If when={route === "dapp-browser"}>
                             <DappBrowserScreen />
@@ -250,48 +345,56 @@ function FresnicaApp() {
                   </If>
 
                   <If when={activeTab() === "settings"}>
-                    <NavStack state={settingsStack} style={{ flex: 1 }}>
+                    <NavStack
+                      state={settingsStack}
+                      style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                    >
                       {(route) => (
-                        <NavPage headerVisible={false} style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+                        <NavPage
+                          headerVisible={false}
+                          style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                        >
                           <If when={route === "settings-home"}>
-                            <PageScroll><SettingsHomeScreen /></PageScroll>
+                            <SettingsHomeScreen />
                           </If>
                           <If when={route === "accounts-settings"}>
-                            <PageScroll><AccountsSettingsPage /></PageScroll>
+                            <AccountsSettingsPage />
                           </If>
                           <If when={route === "account-details"}>
-                            <PageScroll>
-                              <AccountDetailsScreen onBack={() => settingsStack.pop()} />
-                            </PageScroll>
+                            <AccountDetailsScreen onBack={() => settingsStack.pop()} />
                           </If>
                           <If when={route === "add-account"}>
-                            <PageScroll>
-                              <OnboardingScreen
-                                onBack={() => settingsStack.pop()}
-                                onDone={() => settingsStack.pop()}
-                              />
-                            </PageScroll>
+                            <OnboardingScreen
+                              onBack={() => settingsStack.pop()}
+                              onDone={() => settingsStack.popToRoot()}
+                            />
                           </If>
                           <If when={route === "address-book"}>
-                            <PageScroll><AddressBookPage /></PageScroll>
+                            <AddressBookPage />
                           </If>
                           <If when={route === "general-settings"}>
-                            <PageScroll><GeneralSettingsPage /></PageScroll>
+                            <GeneralSettingsPage />
                           </If>
                           <If when={route === "advanced-settings"}>
-                            <PageScroll><AdvancedSettingsPage /></PageScroll>
+                            <AdvancedSettingsPage />
                           </If>
                           <If when={route === "security-settings"}>
-                            <PageScroll><SecuritySettingsPage /></PageScroll>
+                            <SecuritySettingsPage />
                           </If>
                           <If when={route === "privacy-settings"}>
-                            <PageScroll><PrivacySettingsPage /></PageScroll>
+                            <PrivacySettingsPage />
                           </If>
                           <If when={route === "connected-dapps"}>
-                            <PageScroll><ConnectedDappsPage /></PageScroll>
+                            <ConnectedDappsPage />
+                          </If>
+                          <If when={route === "support"}>
+                            <SupportPage />
+                          </If>
+                          <If when={route === "terms"}>
+                            <TermsPage />
                           </If>
                           <If when={route === "about"}>
-                            <PageScroll><AboutPage /></PageScroll>
+                            <AboutPage />
                           </If>
                         </NavPage>
                       )}
@@ -299,86 +402,194 @@ function FresnicaApp() {
                   </If>
                 </View>
 
-                {/* Bottom 4-Tab Bar (auto-hidden when pushed into subpages) */}
+                <If when={statusBanner()}>
+                  {(msg) => (
+                    <StatusToast message={msg()} onDismiss={() => statusBanner.set(null)} />
+                  )}
+                </If>
+
                 <If when={isOnRootRoute(activeTab())}>
                   <View
                     style={{
-                      minHeight: 58,
                       flexDirection: "row",
-                      backgroundColor: appTheme().colors.surface,
+                      alignItems: "center",
+                      minHeight: 72,
+                      paddingHorizontal: 6,
+                      paddingTop: 6,
+                      paddingBottom: 10,
+                      borderTopColor: appTheme().colors.border,
                       borderTopWidth: 1,
-                      borderColor: appTheme().colors.separatorSubtle,
-                      paddingHorizontal: 8,
-                      paddingVertical: 6,
-                      gap: 4,
+                      backgroundColor: appTheme().colors.surface,
+                      gap: 2,
                     }}
                   >
-                    <Each of={TAB_ITEMS} key={(item) => item.id}>
-                      {(tab) => (
-                        <Button
-                          onPress={() => {
-                            hapticLight();
-                            activeTab.set(tab().id);
-                          }}
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            gap: 2,
-                            borderRadius: appTheme().radii.sm,
-                            paddingVertical: 4,
-                            backgroundColor:
-                              activeTab() === tab().id
-                                ? appTheme().colors.actionPrimarySubtle
-                                : "transparent",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 13,
-                              color:
-                                activeTab() === tab().id
-                                  ? appTheme().colors.onActionPrimarySubtle
-                                  : appTheme().colors.textSecondary,
-                            }}
-                          >
-                            {tab().glyph}
-                          </Text>
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              fontWeight: "600",
-                              color:
-                                activeTab() === tab().id
-                                  ? appTheme().colors.onActionPrimarySubtle
-                                  : appTheme().colors.textSecondary,
-                            }}
-                          >
-                            {t(tab().labelKey)}
-                          </Text>
-                        </Button>
-                      )}
-                    </Each>
+                    <TabButton id="home" icon="house" label={t("tab.home")} />
+                    <TabButton id="activity" icon="history" label={t("tab.activity")} />
+
+                    <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+                      <Button
+                        accessibilityLabel={t("tab.actions")}
+                        onPress={() => {
+                          hapticLight();
+                          actionsSheetOpen.set(true);
+                        }}
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 14,
+                          backgroundColor: themeMode() === "dark" ? "#101312" : "#101312",
+                          borderWidth: themeMode() === "dark" ? 1 : 0,
+                          borderColor: appTheme().colors.border,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Image
+                          src={FRESNICA_ACTIONS_MARK_URI}
+                          style={{ width: 32, height: 32 }}
+                        />
+                      </Button>
+                    </View>
+
+                    <TabButton id="dapps" icon="navigationDapps" label={t("tab.dapps")} />
+                    <TabButton id="settings" icon="navigationSettings" label={t("tab.settings")} />
                   </View>
                 </If>
 
                 <BottomSheet
+                  open={actionsSheetOpen()}
+                  title={t("actions.title")}
+                  onClose={() => actionsSheetOpen.set(false)}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: "600",
+                      color: appTheme().colors.textSecondary,
+                    }}
+                  >
+                    {t("actions.quick")}
+                  </Text>
+                  <View style={{ gap: 10 }}>
+                    <View style={{ flexDirection: "row", gap: 10 }}>
+                      <ActionTile
+                        icon="arrowUpRight"
+                        label={t("home.send")}
+                        disabled={!selectedWallet()}
+                        onPress={() => navigateToSend()}
+                      />
+                      <ActionTile
+                        icon="arrowLeftRight"
+                        label={t("home.swap")}
+                        disabled={!selectedWallet()}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.setRoutes(["home", "swap"]);
+                        }}
+                      />
+                    </View>
+                    <View style={{ flexDirection: "row", gap: 10 }}>
+                      <ActionTile
+                        icon="arrowDownLeft"
+                        label={t("home.receive")}
+                        disabled={!selectedWallet()}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.setRoutes(["home", "request"]);
+                        }}
+                      />
+                      <ActionTile
+                        icon="layers"
+                        label={t("home.manageAssets")}
+                        disabled={!selectedWallet()}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.setRoutes(["home", "manage-assets"]);
+                        }}
+                      />
+                    </View>
+                    <View style={{ flexDirection: "row", gap: 10 }}>
+                      <ActionTile
+                        icon="trendingUp"
+                        label={t("home.markets")}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.setRoutes(["home", "markets"]);
+                        }}
+                      />
+                      <ActionTile
+                        icon="wallet"
+                        label={t("home.details")}
+                        disabled={!selectedWallet()}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.setRoutes(["home", "account-details"]);
+                        }}
+                      />
+                    </View>
+                  </View>
+                  <FresnicaButton
+                    label={t("common.scanQr")}
+                    variant="dark"
+                    icon="scanLine"
+                    onPress={() => {
+                      actionsSheetOpen.set(false);
+                      globalScannerOpen.set(true);
+                    }}
+                  />
+                </BottomSheet>
+
+                <BottomSheet
                   open={accountPickerOpen()}
-                  title="Select Wallet"
+                  title={t("home.selectWallet")}
                   onClose={() => accountPickerOpen.set(false)}
                 >
-                  <Each of={wallets()} key={(w) => `${w.network}:${w.name}`}>
-                    {(w) => (
+                  <GroupedCard>
+                    <Each of={wallets()} key={(w) => `${w.network}:${w.name}`}>
+                      {(w) => (
+                        <ListRow
+                          title={w().name}
+                          subtitle={`${shortAddress(w().address)} · ${w().protected ? t("common.protected") : t("common.watchOnly")}`}
+                          leading={<AccountAvatar address={w().address} size={36} />}
+                          selected={selectedWallet()?.name === w().name}
+                          onPress={() => selectWallet(w().name)}
+                        />
+                      )}
+                    </Each>
+                    <If when={selectedWallet()}>
                       <ListRow
-                        title={w().name}
-                        subtitle={`${shortAddress(w().address)} · ${w().protected ? "Protected signer" : "Watch-only"}`}
-                        leading={<AccountAvatar address={w().address} size={32} />}
-                        onPress={() => selectWallet(w().name)}
+                        title={t("home.details")}
+                        leading={
+                          <View
+                            style={{
+                              width: 36,
+                              height: 36,
+                              borderRadius: 10,
+                              backgroundColor: appTheme().colors.surfaceMuted,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <AppIcon name="info" size={18} color={appTheme().colors.textSecondary} />
+                          </View>
+                        }
+                        navigation={true}
+                        last={true}
+                        onPress={() => {
+                          accountPickerOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.push("account-details");
+                        }}
                       />
-                    )}
-                  </Each>
+                    </If>
+                  </GroupedCard>
                   <FresnicaButton
-                    label="+ Add Account"
+                    label={`+ ${t("home.addWallet")}`}
                     variant="secondary"
                     onPress={() => {
                       accountPickerOpen.set(false);
@@ -388,9 +599,47 @@ function FresnicaApp() {
                   />
                 </BottomSheet>
 
+                <BottomSheet
+                  open={networkSheetOpen()}
+                  title={t("network.switchTitle")}
+                  onClose={() => networkSheetOpen.set(false)}
+                >
+                  <GroupedCard>
+                    <ListRow
+                      title={t("network.testnetFull")}
+                      subtitle={t("network.testnetHint")}
+                      selected={network() === "testnet"}
+                      trailing={
+                        <If when={network() === "testnet"}>
+                          <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
+                        </If>
+                      }
+                      onPress={() => {
+                        networkSheetOpen.set(false);
+                        void setNetwork("testnet");
+                      }}
+                    />
+                    <ListRow
+                      title={t("network.mainnetFull")}
+                      subtitle={t("network.mainnetHint")}
+                      selected={network() === "mainnet"}
+                      last={true}
+                      trailing={
+                        <If when={network() === "mainnet"}>
+                          <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
+                        </If>
+                      }
+                      onPress={() => {
+                        networkSheetOpen.set(false);
+                        void setNetwork("mainnet");
+                      }}
+                    />
+                  </GroupedCard>
+                </BottomSheet>
+
                 <QrScannerSheet
                   open={globalScannerOpen()}
-                  title="Scan QR"
+                  title={t("common.scanQr")}
                   onClose={() => globalScannerOpen.set(false)}
                   onDecoded={(raw) => {
                     if (raw.startsWith("https://")) {
@@ -415,7 +664,7 @@ function FresnicaApp() {
               <FresnicaCard gap={14}>
                 <View style={{ alignItems: "center", gap: 8 }}>
                   <AppBrandMark label="Fresnica Locked" />
-                  <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+                  <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
                     Enter your wallet passcode to unlock Fresnica
                   </Text>
                 </View>
@@ -436,6 +685,7 @@ function FresnicaApp() {
                   <FresnicaButton
                     label="Unlock with Biometrics"
                     variant="secondary"
+                    icon="fingerprint"
                     onPress={() => {
                       void unlockAppWithBiometrics().then((ok) => {
                         if (!ok) unlockError.set("Biometric unlock failed or cancelled");
@@ -459,7 +709,7 @@ function FresnicaApp() {
           }}
         >
           <AppBrandMark label="Fresnica" />
-          <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+          <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
             Content hidden while app is inactive
           </Text>
         </View>

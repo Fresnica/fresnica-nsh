@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
@@ -117,8 +117,10 @@ export function ManageAssetsScreen() {
   };
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader title="Manage Assets" subtitle="Trustlines & Catalog" onBack={() => homeStack.pop()} />
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
 
       <If when={txResult()}>
         {(tr) => (
@@ -156,7 +158,7 @@ export function ManageAssetsScreen() {
       <If when={trustPrep()}>
         {(prep) => (
           <FresnicaCard gap={10}>
-            <SectionTitle title="fresnica-client Trustline Review" subtitle={`${prep().review.operation} · ${prep().review.asset} · fee ${prep().review.feeXlm} XLM`} />
+            <SectionTitle title="Trustline Review" subtitle={`${prep().review.operation} · ${prep().review.asset} · fee ${prep().review.feeXlm} XLM`} />
             <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
             <FresnicaButton label="Sign & Submit Trustline" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustline()} />
             <If when={canUseBiometricTxSigning()}>
@@ -176,7 +178,7 @@ export function ManageAssetsScreen() {
             <ListRow
               title={entry().identity.split(":")[0] ?? entry().identity}
               subtitle={`${entry().domain || entry().source}${entry().name ? ` · ${entry().name}` : ""}`}
-              actionButton={
+              trailing={
                 <FresnicaButton
                   label="Select"
                   variant="secondary"
@@ -201,6 +203,8 @@ export function ManageAssetsScreen() {
           )}
         </If>
       </FresnicaCard>
+        </View>
+      </Scroll>
     </View>
   );
 }

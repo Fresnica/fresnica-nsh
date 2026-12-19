@@ -1,5 +1,6 @@
-import { Text, View, WebView, effect, signal, type WebViewRef } from "nsh";
+import { Clipboard, Scroll, Text, View, WebView, computed, effect, signal, type WebViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
+import { t } from "../i18n";
 import {
   activeDappUrl,
   dappsStack,
@@ -21,23 +22,51 @@ import {
   signExternalXdrWithBiometrics,
   signSep53Message,
   signSep53WithBiometrics,
+  statusBanner,
 } from "../state/wallet";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
+  AppIcon,
   BottomSheet,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
+  GroupedCard,
+  IconButton,
   ListRow,
-  SectionTitle,
+  PrimaryTabHeader,
+  SearchBar,
+  SegmentedControl,
   SelectableChip,
   StateView,
+  SubpageHeader,
 } from "../ui/components";
 
-const CURATED_DAPPS = [
-  "https://app.stellar.org",
-  "https://stellar.expert",
-  "https://soroswap.finance",
+const CURATED_LIST = [
+  {
+    id: "blend",
+    name: "Blend",
+    category: "defi",
+    origin: "https://mainnet.blend.capital",
+    description: "A universal liquidity protocol primitive",
+    color: "#1B8A5A",
+  },
+  {
+    id: "crossmesh",
+    name: "Cross Mesh",
+    category: "bridge",
+    origin: "https://app.stellar.org",
+    description: "Bridge native USDC across supported blockchains",
+    color: "#2563EB",
+  },
+  {
+    id: "soroswap",
+    name: "Soroswap",
+    category: "defi",
+    origin: "https://app.soroswap.finance",
+    description: "Decentralized token swap protocol on Soroban",
+    color: "#6956C8",
+  },
 ];
 
 const BRIDGE_JS = `
@@ -85,117 +114,281 @@ interface PendingRequest {
   decodedSummary?: string;
 }
 
+type DappTab = "discover" | "myApps" | "recent";
+
 export function DappDiscoverScreen() {
-  const originInput = signal("https://app.stellar.org");
+  const segment = signal<DappTab>("discover");
+  const query = signal("");
+  const category = signal("All");
+  const addOpen = signal(false);
   const scannerOpen = signal(false);
+  const originInput = signal("https://app.stellar.org");
   const dirBusy = signal(false);
-  const msg = signal<string | null>(null);
+  const recentUrls = signal<string[]>([]);
+  const menuTarget = signal<{ name: string; origin: string } | null>(null);
 
   const handleLoadDirectory = async () => {
-    msg.set(null);
     dirBusy.set(true);
     try {
       const list = await fetchDappCatalog();
-      msg.set(`Loaded ${list.length} dApps from dapp.fchain.io`);
-    } catch (err) {
-      msg.set(`Directory offline (using curated defaults): ${err instanceof Error ? err.message : String(err)}`);
+      statusBanner.set(`Loaded ${list.length} dApps`);
+    } catch {
+      statusBanner.set("Directory unavailable; showing default apps");
     } finally {
       dirBusy.set(false);
     }
   };
 
-  return (
-    <View style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ ...appTheme().typography.title, color: appTheme().colors.textPrimary }}>
-          dApps
-        </Text>
-        <FresnicaButton label="Scan QR" variant="secondary" compact={true} onPress={() => scannerOpen.set(true)} />
-      </View>
+  const discoverItems = computed(() => {
+    const live = dappCatalog().map((d) => ({
+      id: d.id,
+      name: d.name,
+      category: d.category || "defi",
+      origin: d.origin,
+      description: d.origin.replace("https://", ""),
+      color: "#0F7954",
+    }));
+    const source = live.length > 0 ? live : CURATED_LIST;
+    const cat = category();
+    const q = query().trim().toLowerCase();
+    return source.filter((item) => {
+      if (cat !== "All" && item.category.toLowerCase() !== cat.toLowerCase()) return false;
+      if (q && !item.name.toLowerCase().includes(q) && !item.description.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  });
 
-      <FresnicaCard gap={10}>
-        <SectionTitle
-          eyebrow="Origin Isolation · Freighter Bridge"
-          title="Connect HTTPS dApp"
-          subtitle={
-            selectedWallet()
-              ? `Active wallet: ${selectedWallet()!.name} (${shortAddress(selectedWallet()!.address)})`
-              : "Select or create a wallet first"
-          }
-        />
-        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-          <Each of={CURATED_DAPPS} key={(u) => u}>
-            {(url) => (
-              <SelectableChip
-                label={url().replace("https://", "")}
-                selected={originInput() === url()}
-                onPress={() => originInput.set(url())}
-              />
-            )}
-          </Each>
-          <FresnicaButton
-            label={dirBusy() ? "Loading..." : "Refresh directory"}
-            variant="secondary"
-            compact={true}
-            onPress={() => void handleLoadDirectory()}
+  const openApp = (origin: string) => {
+    grantDapp(origin);
+    if (!recentUrls().includes(origin)) {
+      recentUrls.set([origin, ...recentUrls()].slice(0, 10));
+    }
+    openDappInBrowser(origin);
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+      <PrimaryTabHeader
+        title={t("dapps.title")}
+        trailing={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+            <IconButton
+              icon="refreshCw"
+              accessibilityLabel={t("common.refresh")}
+              disabled={dirBusy()}
+              onPress={() => void handleLoadDirectory()}
+            />
+            <IconButton
+              icon="plus"
+              accessibilityLabel={t("dapps.customUrl")}
+              onPress={() => addOpen.set(true)}
+            />
+          </View>
+        }
+      />
+
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
+          <SegmentedControl<DappTab>
+            options={[
+              { id: "discover", label: t("dapps.discover") },
+              { id: "myApps", label: t("dapps.myApps") },
+              { id: "recent", label: t("dapps.recent") },
+            ]}
+            selected={segment()}
+            onSelect={(id) => segment.set(id)}
           />
+
+          <SearchBar
+            value={query()}
+            placeholder={t("dapps.search")}
+            onChange={(v) => query.set(v)}
+          />
+
+          <If when={segment() === "discover"}>
+            <View style={{ gap: 14 }}>
+              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                <SelectableChip label={t("common.all")} selected={category() === "All"} onPress={() => category.set("All")} />
+                <SelectableChip label="defi" selected={category() === "defi"} onPress={() => category.set("defi")} />
+                <SelectableChip label="bridge" selected={category() === "bridge"} onPress={() => category.set("bridge")} />
+              </View>
+
+              <GroupedCard>
+                <Each of={discoverItems()} key={(item) => item.id}>
+                  {(item) => (
+                    <ListRow
+                      leading={
+                        <View
+                          style={{
+                            width: 44,
+                            height: 44,
+                            borderRadius: 12,
+                            backgroundColor: item().color,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text style={{ fontSize: 18, fontWeight: "700", color: "#FFFFFF" }}>
+                            {item().name.slice(0, 1).toUpperCase()}
+                          </Text>
+                        </View>
+                      }
+                      title={item().name}
+                      subtitle={item().description}
+                      trailing={
+                        <IconButton
+                          icon="ellipsis"
+                          size={19}
+                          color={appTheme().colors.textSecondary}
+                          accessibilityLabel={`More for ${item().name}`}
+                          onPress={() => menuTarget.set({ name: item().name, origin: item().origin })}
+                        />
+                      }
+                      onPress={() => openApp(item().origin)}
+                    />
+                  )}
+                </Each>
+              </GroupedCard>
+            </View>
+          </If>
+
+          <If when={segment() === "myApps"}>
+            <If
+              when={dappGrants().length > 0}
+              else={
+                <StateView
+                  icon="link2"
+                  title={t("dapps.emptyMyApps")}
+                  message="Tap + to connect an HTTPS dApp origin."
+                />
+              }
+            >
+              <GroupedCard>
+                <Each of={dappGrants()} key={(g) => `${g.walletName}:${g.origin}`}>
+                  {(grant) => (
+                    <ListRow
+                      title={grant().origin.replace("https://", "")}
+                      subtitle={grant().scopes.join(", ")}
+                      trailing={
+                        <IconButton
+                          icon="ellipsis"
+                          size={19}
+                          color={appTheme().colors.textSecondary}
+                          accessibilityLabel={`More for ${grant().origin}`}
+                          onPress={() =>
+                            menuTarget.set({
+                              name: grant().origin.replace("https://", ""),
+                              origin: grant().origin,
+                            })
+                          }
+                        />
+                      }
+                      onPress={() => openApp(grant().origin)}
+                    />
+                  )}
+                </Each>
+              </GroupedCard>
+            </If>
+          </If>
+
+          <If when={segment() === "recent"}>
+            <If
+              when={recentUrls().length > 0}
+              else={
+                <StateView
+                  icon="clock"
+                  title={t("dapps.emptyRecent")}
+                  message="Apps you open will appear here for quick access."
+                />
+              }
+            >
+              <GroupedCard>
+                <Each of={recentUrls()} key={(u) => u}>
+                  {(url) => (
+                    <ListRow
+                      title={url().replace("https://", "")}
+                      subtitle={url()}
+                      navigation={true}
+                      onPress={() => openApp(url())}
+                    />
+                  )}
+                </Each>
+              </GroupedCard>
+            </If>
+          </If>
         </View>
+      </Scroll>
+
+      {/* Add / Grant custom HTTPS origin Sheet */}
+      <BottomSheet open={addOpen()} title={t("dapps.customUrl")} onClose={() => addOpen.set(false)}>
         <FieldInput
-          label="dApp HTTPS origin"
-          placeholder="https://example.com"
+          label="HTTPS origin"
+          placeholder="https://app.stellar.org"
           value={originInput()}
           onChange={(v) => originInput.set(v)}
         />
-        <FresnicaButton label="Grant origin" compact={true} onPress={() => grantDapp(originInput())} />
-        <If when={msg()}>
-          {(m) => <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{m()}</Text>}
-        </If>
-      </FresnicaCard>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <FresnicaButton
+              label={t("dapps.grantOrigin")}
+              onPress={() => {
+                if (grantDapp(originInput())) addOpen.set(false);
+              }}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <FresnicaButton
+              label={t("common.scanQr")}
+              variant="secondary"
+              icon="scanLine"
+              onPress={() => {
+                addOpen.set(false);
+                scannerOpen.set(true);
+              }}
+            />
+          </View>
+        </View>
+      </BottomSheet>
 
-      <If when={dappCatalog().length > 0}>
-        <FresnicaCard gap={6}>
-          <SectionTitle title="fchain Directory" subtitle="Live curated ecosystem apps" />
-          <Each of={dappCatalog().slice(0, 6)} key={(d) => d.id}>
-            {(item) => (
-              <ListRow
-                title={item().name}
-                subtitle={`${item().category} · ${item().origin}`}
-                actionButton={
-                  <FresnicaButton
-                    label="Use"
-                    variant="secondary"
-                    compact={true}
-                    onPress={() => originInput.set(item().origin)}
-                  />
-                }
+      {/* dApp item quick menu Sheet */}
+      <BottomSheet
+        open={menuTarget() !== null}
+        title={menuTarget()?.name ?? t("dapps.manage")}
+        onClose={() => menuTarget.set(null)}
+      >
+        <If when={menuTarget()}>
+          {(target) => (
+            <View style={{ gap: 10 }}>
+              <FresnicaButton
+                label={t("common.open")}
+                onPress={() => {
+                  const orig = target().origin;
+                  menuTarget.set(null);
+                  openApp(orig);
+                }}
               />
-            )}
-          </Each>
-        </FresnicaCard>
-      </If>
-
-      <FresnicaCard gap={8}>
-        <SectionTitle title="Connected dApps (redb)" />
-        <If
-          when={dappGrants().length > 0}
-          else={<StateView title="No connected dApps" message="No granted dApp origins for this wallet." />}
-        >
-          <Each of={dappGrants()} key={(g) => `${g.walletName}:${g.origin}`}>
-            {(grant) => (
-              <ListRow
-                title={grant().origin}
-                subtitle={grant().scopes.join(", ")}
-                actionButton={
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    <FresnicaButton label="Open" variant="secondary" compact={true} onPress={() => openDappInBrowser(grant().origin)} />
-                    <FresnicaButton label="Revoke" variant="danger" compact={true} onPress={() => revokeDapp(grant().origin)} />
-                  </View>
-                }
+              <FresnicaButton
+                label={t("common.copy")}
+                variant="secondary"
+                icon="copy"
+                onPress={() => {
+                  void Clipboard.writeText(target().origin);
+                  statusBanner.set("Copied dApp URL");
+                  menuTarget.set(null);
+                }}
               />
-            )}
-          </Each>
+              <FresnicaButton
+                label={t("dapps.disconnect")}
+                variant="danger"
+                onPress={() => {
+                  revokeDapp(target().origin);
+                  menuTarget.set(null);
+                }}
+              />
+            </View>
+          )}
         </If>
-      </FresnicaCard>
+      </BottomSheet>
 
       <QrScannerSheet
         open={scannerOpen()}
@@ -204,8 +397,9 @@ export function DappDiscoverScreen() {
         onDecoded={(raw) => {
           if (raw.startsWith("https://")) {
             originInput.set(raw);
+            grantDapp(raw);
           } else {
-            msg.set(`Scanned non-HTTPS value: ${raw}`);
+            statusBanner.set("Scanned non-HTTPS QR value");
           }
         }}
       />

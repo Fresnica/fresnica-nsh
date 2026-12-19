@@ -1,4 +1,4 @@
-import { Text, View, effect, signal } from "nsh";
+import { Scroll, Text, View, effect, signal } from "nsh";
 import { homeStack, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
@@ -125,7 +125,7 @@ export function SendScreen() {
   };
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title="Send"
         subtitle={
@@ -134,15 +134,18 @@ export function SendScreen() {
             : undefined
         }
         onBack={() => homeStack.pop()}
-        right={
+        trailing={
           <FresnicaButton
             label="Scan QR"
+            icon="scanLine"
             variant="secondary"
             compact={true}
             onPress={() => scannerOpen.set(true)}
           />
         }
       />
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
 
       <If when={txResult()}>
         {(tr) => (
@@ -248,7 +251,7 @@ export function SendScreen() {
         {(prep) => (
           <FresnicaCard gap={10}>
             <SectionTitle
-              title="fresnica-client Payment Review"
+              title="Payment Review"
               subtitle={`${prep().review.operation} · fee ${prep().review.feeXlm} XLM · ${prep().review.network}`}
             />
             <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
@@ -285,6 +288,8 @@ export function SendScreen() {
           }
         }}
       />
+        </View>
+      </Scroll>
     </View>
   );
 }

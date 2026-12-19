@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.8.0",
-  "build": 8,
+  "version": "0.9.0",
+  "build": 9,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -116,11 +116,11 @@
         "primary-foreground": "#FFFFFF",
         "secondary": "#E6F2EC",
         "secondary-foreground": "#075C43",
-        "muted": "#F3F6FA",
+        "muted": "#F5F6F7",
         "muted-foreground": "#3F4942",
         "accent": "#E6F2EC",
         "accent-foreground": "#075C43",
-        "destructive": "#8F4238",
+        "destructive": "#C73945",
         "destructive-foreground": "#FFFFFF",
         "border": "#E3E3E5",
         "input": "#E3E3E5",
@@ -141,7 +141,7 @@
         "muted-foreground": "#C5CEC8",
         "accent": "#20372D",
         "accent-foreground": "#B2F5DC",
-        "destructive": "#B45347",
+        "destructive": "#C73945",
         "destructive-foreground": "#FFFFFF",
         "border": "#303934",
         "input": "#303934",

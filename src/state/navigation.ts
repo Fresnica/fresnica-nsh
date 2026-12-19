@@ -25,6 +25,8 @@ export type SettingsRoute =
   | "security-settings"
   | "privacy-settings"
   | "connected-dapps"
+  | "support"
+  | "terms"
   | "about";
 
 export const activeTab = signal<TabId>("home");
@@ -35,6 +37,8 @@ export const settingsStack = createNavStack<SettingsRoute>(["settings-home"]);
 export const sendPrefillUri = signal<string | null>(null);
 export const activeDappUrl = signal<string | null>(null);
 export const globalScannerOpen = signal<boolean>(false);
+export const actionsSheetOpen = signal<boolean>(false);
+export const networkSheetOpen = signal<boolean>(false);
 
 export function isOnRootRoute(tab: TabId): boolean {
   if (tab === "home") return homeStack.routes().length <= 1;
@@ -48,21 +52,26 @@ export function resetAllStacks(): void {
   dappsStack.popToRoot();
   settingsStack.popToRoot();
   activeDappUrl.set(null);
+  actionsSheetOpen.set(false);
+  networkSheetOpen.set(false);
 }
 
 export function navigateToSend(prefill?: string): void {
   sendPrefillUri.set(prefill?.trim() || null);
+  actionsSheetOpen.set(false);
   activeTab.set("home");
   homeStack.setRoutes(["home", "send-form"]);
 }
 
 export function openDappInBrowser(origin: string): void {
   activeDappUrl.set(origin.trim());
+  actionsSheetOpen.set(false);
   activeTab.set("dapps");
   dappsStack.setRoutes(["dapps", "dapp-browser"]);
 }
 
 export function openSettingsRoute(route: SettingsRoute): void {
+  actionsSheetOpen.set(false);
   activeTab.set("settings");
   settingsStack.setRoutes(["settings-home", route]);
 }
