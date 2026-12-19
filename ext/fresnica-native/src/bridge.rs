@@ -17,7 +17,7 @@ use fresnica_client::{
     HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails, OfferSide, PaymentRequest,
     PreparedOffer, PreparedPayment, PreparedTrustline, SystemAuthRelease,
     SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
-    sign_transaction_xdr_with_passcode,
+    sign_transaction_xdr_with_passcode, sign_transaction_xdr_with_unlock_key,
 };
 use stellar_xdr::{Limits, WriteXdr};
 use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
@@ -169,6 +169,36 @@ impl BridgeInner {
         map.remove(prep_id)
             .ok_or_else(|| "prepared transaction expired or already consumed".to_owned())
     }
+
+    fn reinsert_prepared(&self, prep_id: String, op: PreparedOp) {
+        if let Ok(mut map) = self.prepared.lock() {
+            map.insert(prep_id, op);
+        }
+    }
+}
+
+fn is_local_signing_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("passcode")
+        || lower.contains("passphrase")
+        || lower.contains("unlock key")
+        || lower.contains("system-auth")
+        || lower.contains("watch-only")
+}
+
+fn decode_unlock_key_b64(unlock_key_b64: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let key_bytes = Zeroizing::new(
+        STANDARD
+            .decode(unlock_key_b64.trim())
+            .map_err(|e| format!("invalid base64 unlock key: {e}"))?,
+    );
+    if key_bytes.len() != 32 {
+        return Err(format!(
+            "invalid unlock key length: expected 32 bytes, got {}",
+            key_bytes.len()
+        ));
+    }
+    Ok(key_bytes)
 }
 
 fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
@@ -708,11 +738,201 @@ impl FresnicaBridge {
                 SystemAuthUnlockProvider::new(&prepared.review.source, move |_| {
                     SystemAuthRelease::UnlockKey(key_vec.clone())
                 })?;
-            let sub = client.submit_payment_with_providers(&prepared, None, &[provider], &[])?;
-            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+            match client.submit_payment_with_providers(&prepared, None, &[provider], &[]) {
+                Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::Payment {
+                                network: prep_net,
+                                prepared,
+                            },
+                        );
+                    }
+                    Err(e)
+                }
+            }
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Submits a previously prepared trustline using a `system_auth` unlock key retrieved from `nsh-secure-storage`.
+    pub async fn submit_prepared_trustline_with_system_auth_key(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        unlock_key_b64: String,
+    ) -> Result<String, String> {
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
+        blocking(move || {
+            let PreparedOp::Trustline {
+                network: prep_net,
+                prepared,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not a trustline".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared trustline network mismatch".to_owned());
+            }
+            let client = inner.build_client(&network)?;
+            let key_vec = key_bytes.to_vec();
+            let provider =
+                SystemAuthUnlockProvider::new(&prepared.review.source, move |_| {
+                    SystemAuthRelease::UnlockKey(key_vec.clone())
+                })?;
+            match client.submit_trustline_with_providers(&prepared, None, &[provider], &[]) {
+                Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::Trustline {
+                                network: prep_net,
+                                prepared,
+                            },
+                        );
+                    }
+                    Err(e)
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Submits a previously prepared SDEX offer using a `system_auth` unlock key retrieved from `nsh-secure-storage`.
+    pub async fn submit_prepared_offer_with_system_auth_key(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        unlock_key_b64: String,
+    ) -> Result<String, String> {
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
+        blocking(move || {
+            let PreparedOp::Offer {
+                network: prep_net,
+                prepared,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not an offer".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared offer network mismatch".to_owned());
+            }
+            let client = inner.build_client(&network)?;
+            let key_vec = key_bytes.to_vec();
+            let provider =
+                SystemAuthUnlockProvider::new(&prepared.review.source, move |_| {
+                    SystemAuthRelease::UnlockKey(key_vec.clone())
+                })?;
+            match client.submit_offer_with_providers(&prepared, None, &[provider], &[]) {
+                Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::Offer {
+                                network: prep_net,
+                                prepared,
+                            },
+                        );
+                    }
+                    Err(e)
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Signs and submits a prepared swap / claimable balance / LP withdraw transaction using a `system_auth` unlock key.
+    pub async fn submit_prepared_custom_tx_with_system_auth_key(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        prep_id: String,
+        unlock_key_b64: String,
+    ) -> Result<String, String> {
+        this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
+        blocking(move || {
+            let PreparedOp::CustomTx {
+                network: prep_net,
+                wallet_name,
+                unsigned_xdr,
+            } = inner.take_prepared(&prep_id)?
+            else {
+                return Err("prepared handle is not a custom transaction".to_owned());
+            };
+            if prep_net != network {
+                return Err("prepared transaction network mismatch".to_owned());
+            }
+            let client = inner.build_client(&network)?;
+            let record = client.resolve_wallet(Some(&wallet_name))?;
+            let signed_bytes = match sign_transaction_xdr_with_unlock_key(
+                &record,
+                &network,
+                unsigned_xdr.clone(),
+                key_bytes.to_vec(),
+            ) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::CustomTx {
+                                network: prep_net,
+                                wallet_name,
+                                unsigned_xdr,
+                            },
+                        );
+                    }
+                    return Err(e);
+                }
+            };
+            let signed_b64 = STANDARD.encode(&signed_bytes);
+            let gw = HorizonGateway::new(client.network_profile().horizon_url());
+            let resp = gw.submit_transaction(&signed_b64).map_err(|e| match e {
+                fresnica_client::SubmissionError::Rejected(m) => m,
+                fresnica_client::SubmissionError::Uncertain(m) => m,
+            })?;
+            let hash = resp.get("hash").and_then(|v| v.as_str()).unwrap_or("");
+            let ledger = resp.get("ledger").and_then(|v| v.as_u64());
+            Ok(json!({ "hash": hash, "ledger": ledger }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Signs an external base64 TransactionEnvelope using a `system_auth` unlock key (Testnet or unlocked Mainnet).
+    pub fn sign_external_xdr_with_system_auth_key(
+        &self,
+        network: String,
+        wallet_name: String,
+        unlock_key_b64: String,
+        tx_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.ensure_write_allowed(&network)?;
+        let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        let raw_bytes = STANDARD
+            .decode(tx_xdr_b64.trim())
+            .map_err(|e| format!("invalid base64 XDR: {e}"))?;
+        let signed = sign_transaction_xdr_with_unlock_key(
+            &record,
+            &network,
+            raw_bytes,
+            key_bytes.to_vec(),
+        )?;
+        Ok(json!({ "signedXdr": STANDARD.encode(signed) }).to_string())
     }
 
     /// Lists granted strict-HTTPS dApp origins for `(network, wallet_name)` from `redb`.
@@ -996,8 +1216,21 @@ impl FresnicaBridge {
                 return Err("prepared payment network mismatch".to_owned());
             }
             let client = inner.build_client(&network)?;
-            let sub = client.submit_payment(&prepared, passcode.as_str())?;
-            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+            match client.submit_payment(&prepared, passcode.as_str()) {
+                Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::Payment {
+                                network: prep_net,
+                                prepared,
+                            },
+                        );
+                    }
+                    Err(e)
+                }
+            }
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
@@ -1071,8 +1304,21 @@ impl FresnicaBridge {
                 return Err("prepared trustline network mismatch".to_owned());
             }
             let client = inner.build_client(&network)?;
-            let sub = client.submit_trustline(&prepared, passcode.as_str())?;
-            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+            match client.submit_trustline(&prepared, passcode.as_str()) {
+                Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::Trustline {
+                                network: prep_net,
+                                prepared,
+                            },
+                        );
+                    }
+                    Err(e)
+                }
+            }
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
@@ -1160,8 +1406,21 @@ impl FresnicaBridge {
                 return Err("prepared offer network mismatch".to_owned());
             }
             let client = inner.build_client(&network)?;
-            let sub = client.submit_offer(&prepared, passcode.as_str())?;
-            Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string())
+            match client.submit_offer(&prepared, passcode.as_str()) {
+                Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::Offer {
+                                network: prep_net,
+                                prepared,
+                            },
+                        );
+                    }
+                    Err(e)
+                }
+            }
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
@@ -1716,12 +1975,27 @@ impl FresnicaBridge {
             }
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
-            let signed_bytes = sign_transaction_xdr_with_passcode(
+            let signed_bytes = match sign_transaction_xdr_with_passcode(
                 &record,
                 &network,
-                unsigned_xdr,
+                unsigned_xdr.clone(),
                 passcode.as_str(),
-            )?;
+            ) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    if is_local_signing_error(&e) {
+                        inner.reinsert_prepared(
+                            prep_id,
+                            PreparedOp::CustomTx {
+                                network: prep_net,
+                                wallet_name,
+                                unsigned_xdr,
+                            },
+                        );
+                    }
+                    return Err(e);
+                }
+            };
             let signed_b64 = STANDARD.encode(&signed_bytes);
             let gw = HorizonGateway::new(client.network_profile().horizon_url());
             let resp = gw.submit_transaction(&signed_b64).map_err(|e| match e {
@@ -2039,5 +2313,92 @@ mod tests {
                 "biometric challenge".to_owned(),
             )
             .is_err());
+    }
+
+    #[test]
+    fn bridge_system_auth_external_xdr_and_reprotect_preservation() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+
+        let created: serde_json::Value = serde_json::from_str(
+            &b.create_mnemonic_wallet(
+                "testnet".to_owned(),
+                "BioTxWallet".to_owned(),
+                "old-pass-1".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let addr = created["wallet"]["address"].as_str().unwrap().to_owned();
+
+        let enrolled1: serde_json::Value = serde_json::from_str(
+            &b.prepare_system_auth_key(
+                "testnet".to_owned(),
+                "BioTxWallet".to_owned(),
+                "old-pass-1".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let key1 = enrolled1["unlockKeyB64"].as_str().unwrap().to_owned();
+
+        // Build a minimal unsigned claim-balance TransactionEnvelope XDR
+        let balance_id = "00000000".to_owned() + &"11".repeat(32);
+        let body = ops::build_claim_balance_operation(&balance_id).unwrap();
+        let env = build_single_operation_envelope(&addr, body, 1, 100, None).unwrap();
+        let tx_xdr_b64 = STANDARD.encode(env.to_xdr(Limits::none()).unwrap());
+
+        let signed1: serde_json::Value = serde_json::from_str(
+            &b.sign_external_xdr_with_system_auth_key(
+                "testnet".to_owned(),
+                "BioTxWallet".to_owned(),
+                key1.clone(),
+                tx_xdr_b64.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(signed1["signedXdr"].as_str().unwrap().len() > 40);
+
+        // Reprotect wallet passcode -> old unlock key fails closed, re-enrolled key succeeds
+        b.reprotect_wallet_passcode(
+            "testnet".to_owned(),
+            "BioTxWallet".to_owned(),
+            "old-pass-1".to_owned(),
+            "new-pass-2".to_owned(),
+        )
+        .unwrap();
+        assert!(b
+            .sign_external_xdr_with_system_auth_key(
+                "testnet".to_owned(),
+                "BioTxWallet".to_owned(),
+                key1,
+                tx_xdr_b64.clone(),
+            )
+            .is_err());
+
+        let enrolled2: serde_json::Value = serde_json::from_str(
+            &b.prepare_system_auth_key(
+                "testnet".to_owned(),
+                "BioTxWallet".to_owned(),
+                "new-pass-2".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let key2 = enrolled2["unlockKeyB64"].as_str().unwrap().to_owned();
+        let signed2: serde_json::Value = serde_json::from_str(
+            &b.sign_external_xdr_with_system_auth_key(
+                "testnet".to_owned(),
+                "BioTxWallet".to_owned(),
+                key2,
+                tx_xdr_b64,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(signed2["signedXdr"].as_str().unwrap().len() > 40);
+        assert!(is_local_signing_error("Unable to unlock wallet: invalid Fresnica passcode"));
+        assert!(!is_local_signing_error("tx_insufficient_balance"));
     }
 }

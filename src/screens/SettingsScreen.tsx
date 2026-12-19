@@ -7,6 +7,7 @@ import {
   addContact,
   appLockEnabled,
   appTheme,
+  biometricTxSigningEnabled,
   biometricsAvailable,
   contacts,
   dappGrants,
@@ -24,6 +25,7 @@ import {
   sdkVersion,
   setAccentTheme,
   setAppLockEnabled,
+  setBiometricTxSigningEnabled,
   setCustomEndpoints,
   setDeveloperMode,
   setDiscreet,
@@ -179,6 +181,12 @@ export function SettingsScreen() {
         />
         <FresnicaButton label="Lock App now" variant="secondary" compact={true} onPress={lockAppNow} />
         <SwitchRow
+          label="Biometric Transaction Signing"
+          subtitle="Use biometrics for reviewed payments, swaps, offers & dApps"
+          checked={biometricTxSigningEnabled()}
+          onChange={(checked) => void setBiometricTxSigningEnabled(checked)}
+        />
+        <SwitchRow
           label="Allow Mainnet Signing"
           subtitle="Off by default for safety; enables Mainnet write operations"
           checked={mainnetWriteEnabled()}
@@ -251,7 +259,7 @@ export function SettingsScreen() {
       <FresnicaCard gap={6}>
         <SectionTitle title={t("settings.coreRuntime")} />
         <Text style={{ fontSize: 13, color: appTheme().colors.textPrimary }}>
-          {`Fresnica v0.6.0 · SDK v${sdkVersion().sdkApiVersion} · Core Client v${sdkVersion().coreClientApiVersion} · NSH 0.10.1`}
+          {`Fresnica v0.7.0 · SDK v${sdkVersion().sdkApiVersion} · Core Client v${sdkVersion().coreClientApiVersion} · NSH 0.10.1`}
         </Text>
         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
           {`UI: Interface Flow 1.1 (${accentTheme()}) · Biometrics: ${biometricsAvailable() ? "available" : "unavailable"} · Grants: ${dappGrants().length} · Storage: ${storagePersistent() ? "device-persistent" : "headless-isolated"}`}

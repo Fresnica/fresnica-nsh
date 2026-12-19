@@ -134,10 +134,32 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
   return isQuoteFresh(q, fiatCurrency()) ? q : null;
 });
 
+export const biometricTxSigningEnabled = signal<boolean>(true);
+export const deferredBackupWalletNames = signal<string[]>([]);
+let scopeEpoch = 0;
+
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
 export const lastCreatedMnemonic = signal<{ name: string; address: string; phrase: string } | null>(null);
 export const pendingBackupChallenge = signal<BackupChallenge | null>(null);
+
+export function canUseBiometricTxSigning(walletName?: string): boolean {
+  return biometricTxSigningEnabled() && isWalletBiometricEnrolled(walletName);
+}
+
+export function isWalletBackupDeferred(walletName?: string): boolean {
+  const target = walletName ?? selectedWallet()?.name;
+  if (!target) return false;
+  return deferredBackupWalletNames().includes(target);
+}
+
+function clearDeferredBackupFor(walletName: string): void {
+  const prev = deferredBackupWalletNames();
+  if (prev.includes(walletName)) {
+    deferredBackupWalletNames.set(prev.filter((n) => n !== walletName));
+    void savePrefs();
+  }
+}
 
 export function shortAddress(address: string): string {
   if (address.length <= 12) return address;
@@ -166,6 +188,8 @@ async function savePrefs(): Promise<void> {
         selectedWalletName: selectedWalletName(),
         locale: locale(),
         fiatCurrency: fiatCurrency(),
+        biometricTxSigningEnabled: biometricTxSigningEnabled(),
+        deferredBackups: deferredBackupWalletNames(),
       }),
     );
   } catch {
@@ -221,6 +245,8 @@ export async function bootstrapWallet(): Promise<void> {
         selectedWalletName?: string | null;
         locale?: LocaleId;
         fiatCurrency?: FiatCurrency;
+        biometricTxSigningEnabled?: boolean;
+        deferredBackups?: string[];
       };
       if (parsed.network === "testnet" || parsed.network === "mainnet") network.set(parsed.network);
       if (parsed.themeMode === "light" || parsed.themeMode === "dark") themeMode.set(parsed.themeMode);
@@ -239,6 +265,14 @@ export async function bootstrapWallet(): Promise<void> {
       if (parsed.locale === "en" || parsed.locale === "zh") locale.set(parsed.locale);
       if (parsed.fiatCurrency === "USD" || parsed.fiatCurrency === "EUR" || parsed.fiatCurrency === "CNY") {
         fiatCurrency.set(parsed.fiatCurrency);
+      }
+      if (typeof parsed.biometricTxSigningEnabled === "boolean") {
+        biometricTxSigningEnabled.set(parsed.biometricTxSigningEnabled);
+      }
+      if (Array.isArray(parsed.deferredBackups)) {
+        deferredBackupWalletNames.set(
+          parsed.deferredBackups.filter((x): x is string => typeof x === "string"),
+        );
       }
     }
   } catch {
@@ -330,18 +364,34 @@ export async function unlockAppWithBiometrics(): Promise<boolean> {
   }
 }
 
-export async function signSep53WithBiometrics(message: string): Promise<Sep53SignatureResult> {
+export async function setBiometricTxSigningEnabled(next: boolean): Promise<void> {
+  biometricTxSigningEnabled.set(next);
+  logEvent("security", `Biometric tx signing -> ${next}`);
+  await savePrefs();
+}
+
+async function releaseBiometricUnlockKey(
+  reason: string,
+): Promise<{ walletName: string; unlockKeyB64: string }> {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
+  if (!biometricTxSigningEnabled()) {
+    throw new Error("Biometric transaction signing is disabled in Settings");
+  }
   const ok = await localAuth.authenticate({
-    localizedReason: "Sign Stellar SEP-53 message",
+    localizedReason: reason,
     options: { sensitiveTransaction: true },
   });
   if (!ok) throw new Error("Biometric authentication cancelled");
   const stored = await getSecureStore().read({ key: sysAuthKeyName(network(), w.name) });
   if (!stored) throw new Error("Biometric signing key not enrolled for this wallet");
   const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
-  const raw = getBridge().signSep53WithSystemAuthKey(network(), w.name, unlockKeyB64, message);
+  return { walletName: w.name, unlockKeyB64 };
+}
+
+export async function signSep53WithBiometrics(message: string): Promise<Sep53SignatureResult> {
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey("Sign Stellar SEP-53 message");
+  const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
   const res = JSON.parse(raw) as Sep53SignatureResult;
   pushSessionSubmission({
     id: `sep53-bio-${Date.now()}`,
@@ -357,16 +407,7 @@ export async function submitPaymentWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
-  const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
-  const ok = await localAuth.authenticate({
-    localizedReason: "Authorize Stellar payment",
-    options: { sensitiveTransaction: true },
-  });
-  if (!ok) throw new Error("Biometric authentication cancelled");
-  const stored = await getSecureStore().read({ key: sysAuthKeyName(network(), w.name) });
-  if (!stored) throw new Error("Biometric signing key not enrolled for this wallet");
-  const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize Stellar payment");
   const raw = await getBridge().submitPreparedPaymentWithSystemAuthKey(
     network(),
     prepId,
@@ -387,6 +428,105 @@ export async function submitPaymentWithBiometrics(
   return res;
 }
 
+export async function submitTrustlineWithBiometrics(
+  prepId: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize Stellar trustline");
+  const raw = await getBridge().submitPreparedTrustlineWithSystemAuthKey(
+    network(),
+    prepId,
+    unlockKeyB64,
+  );
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `trust-bio-${Date.now()}`,
+    kind: "trustline-biometric",
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  logEvent("tx", `Biometric trustline submitted: ${res.hash.slice(0, 12)}`);
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function submitOfferWithBiometrics(
+  prepId: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize Stellar SDEX offer");
+  const raw = await getBridge().submitPreparedOfferWithSystemAuthKey(
+    network(),
+    prepId,
+    unlockKeyB64,
+  );
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `offer-bio-${Date.now()}`,
+    kind: "offer-biometric",
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  logEvent("tx", `Biometric offer submitted: ${res.hash.slice(0, 12)}`);
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function submitCustomTxWithBiometrics(
+  prepId: string,
+  kind: string,
+  summary: string,
+): Promise<SubmitResult> {
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(`Authorize Stellar ${kind}`);
+  const raw = await getBridge().submitPreparedCustomTxWithSystemAuthKey(
+    network(),
+    prepId,
+    unlockKeyB64,
+  );
+  const res = JSON.parse(raw) as SubmitResult;
+  pushSessionSubmission({
+    id: `${kind}-bio-${Date.now()}`,
+    kind: `${kind}-biometric`,
+    status: "submitted",
+    summary,
+    hash: res.hash,
+    ledger: res.ledger,
+  });
+  logEvent("tx", `Biometric ${kind} submitted: ${res.hash.slice(0, 12)}`);
+  reloadWalletScopedState();
+  await refreshHorizon();
+  return res;
+}
+
+export async function signExternalXdrWithBiometrics(
+  txXdrB64: string,
+  summary: string,
+): Promise<string> {
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize dApp transaction");
+  const raw = getBridge().signExternalXdrWithSystemAuthKey(
+    network(),
+    walletName,
+    unlockKeyB64,
+    txXdrB64,
+  );
+  const { signedXdr } = JSON.parse(raw) as { signedXdr: string };
+  pushSessionSubmission({
+    id: `dapp-bio-${Date.now()}`,
+    kind: "dapp-xdr-biometric",
+    status: "signed-local",
+    summary: `dApp XDR signed via biometrics (${summary.slice(0, 32)})`,
+    hash: signedXdr.slice(0, 20),
+  });
+  logEvent("dapp", "Biometric external XDR signed");
+  return signedXdr;
+}
+
 export function clearHomeSubModes(): void {
   sendMode.set(false);
   receiveMode.set(false);
@@ -394,6 +534,7 @@ export function clearHomeSubModes(): void {
 }
 
 export function selectWallet(name: string): void {
+  scopeEpoch += 1;
   selectedWalletName.set(name);
   clearHomeSubModes();
   accountPickerOpen.set(false);
@@ -409,6 +550,7 @@ export function selectWallet(name: string): void {
 
 export async function setNetwork(next: NetworkId): Promise<void> {
   if (network() === next) return;
+  scopeEpoch += 1;
   network.set(next);
   selectedWalletName.set(null);
   clearHomeSubModes();
@@ -613,12 +755,27 @@ export function verifyPendingBackup(wordA: string, wordB: string): boolean {
   if (wordA.trim().toLowerCase() === expA && wordB.trim().toLowerCase() === expB) {
     pendingBackupChallenge.set(null);
     lastCreatedMnemonic.set(null);
+    clearDeferredBackupFor(ch.walletName);
     statusBanner.set(`Backup verified for ${ch.walletName}`);
     logEvent("security", `Proof-of-backup verified for ${ch.walletName}`);
     return true;
   }
   logEvent("security", `Proof-of-backup mismatch for ${ch.walletName}`, "warn");
   return false;
+}
+
+export async function deferPendingBackup(): Promise<void> {
+  const target = lastCreatedMnemonic()?.name ?? pendingBackupChallenge()?.walletName;
+  if (target && !deferredBackupWalletNames().includes(target)) {
+    deferredBackupWalletNames.set([...deferredBackupWalletNames(), target]);
+  }
+  lastCreatedMnemonic.set(null);
+  pendingBackupChallenge.set(null);
+  await savePrefs();
+  if (target) {
+    statusBanner.set(`Backup deferred for ${target} — verify in Account Details`);
+    logEvent("security", `Deferred backup for ${target}`);
+  }
 }
 
 export function deriveHdWallet(
@@ -717,6 +874,7 @@ export function detachWalletSigner(passcode: string): WalletSummary {
     getBridge().detachWalletSigner(network(), w.name, passcode),
   ) as WalletSummary;
   void revokeWalletBiometrics(updated.name);
+  clearDeferredBackupFor(updated.name);
   reloadWalletScopedState();
   statusBanner.set(`Detached signer from ${updated.name} (now watch-only)`);
   return updated;
@@ -736,15 +894,36 @@ export function reprotectWalletPasscode(
 ): boolean {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
+  const wasBioEnrolled = isWalletBiometricEnrolled(w.name);
+  const net = network();
   const ok = getBridge().reprotectWalletPasscode(
-    network(),
+    net,
     w.name,
     currentPasscode,
     newPasscode,
   );
   if (ok) {
-    void revokeWalletBiometrics(w.name);
-    statusBanner.set(`Updated passcode for ${w.name}`);
+    if (wasBioEnrolled) {
+      try {
+        const raw = getBridge().prepareSystemAuthKey(net, w.name, newPasscode);
+        void getSecureStore()
+          .write({ key: sysAuthKeyName(net, w.name), value: raw })
+          .then(() => refreshBiometricEnrollments())
+          .then(() => {
+            logEvent("security", `Preserved biometric signing across passcode change for ${w.name}`);
+          })
+          .catch(() => {
+            void revokeWalletBiometrics(w.name);
+          });
+      } catch {
+        void revokeWalletBiometrics(w.name);
+      }
+    }
+    statusBanner.set(
+      wasBioEnrolled
+        ? `Updated passcode for ${w.name} (biometric signing preserved)`
+        : `Updated passcode for ${w.name}`,
+    );
     logEvent("security", `Reprotected passcode for ${w.name}`);
   }
   return ok;
@@ -756,6 +935,7 @@ export function removeSelectedWallet(): void {
   errorBanner.set(null);
   try {
     void revokeWalletBiometrics(w.name);
+    clearDeferredBackupFor(w.name);
     getBridge().removeWallet(network(), w.name);
     if (lastCreatedMnemonic()?.name === w.name) lastCreatedMnemonic.set(null);
     if (pendingBackupChallenge()?.walletName === w.name) pendingBackupChallenge.set(null);
@@ -781,11 +961,17 @@ export async function refreshHorizon(): Promise<void> {
     errorBanner.set("Add or select a wallet before refreshing");
     return;
   }
+  const reqEpoch = scopeEpoch;
+  const reqNet = network();
+  const reqName = w.name;
   errorBanner.set(null);
-  statusBanner.set(`Syncing ${w.name} on ${network()}...`);
+  statusBanner.set(`Syncing ${reqName} on ${reqNet}...`);
   const b = getBridge();
   try {
-    const balRaw = await b.fetchBalances(network(), w.name);
+    const balRaw = await b.fetchBalances(reqNet, reqName);
+    if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
+      return;
+    }
     const bal = JSON.parse(balRaw) as BalanceSnapshot;
     balanceSnapshot.set(bal);
     if (bal.fromCache && bal.warning) {
@@ -800,6 +986,9 @@ export async function refreshHorizon(): Promise<void> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const lower = msg.toLowerCase();
+    if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
+      return;
+    }
     if (lower.includes("404") || lower.includes("not found") || lower.includes("does not exist")) {
       balanceSnapshot.set({
         exists: false,
@@ -819,39 +1008,61 @@ export async function refreshHorizon(): Promise<void> {
   }
 
   try {
-    const histRaw = await b.fetchHistory(network(), w.name, 20);
+    const histRaw = await b.fetchHistory(reqNet, reqName, 20);
+    if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
+      return;
+    }
     const hist = JSON.parse(histRaw) as HistorySnapshot;
     historyOps.set(hist.operations);
   } catch {
-    historyOps.set([]);
+    if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+      historyOps.set([]);
+    }
   }
-  pendingTxs.set(JSON.parse(b.listPendingTransactions(network())) as PendingTx[]);
+  if (reqEpoch === scopeEpoch && network() === reqNet) {
+    pendingTxs.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
+  }
 }
 
 export async function fetchOpenOffers(): Promise<OpenOfferRecord[]> {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
-  const raw = await getBridge().fetchOpenOffers(network(), w.name, 20);
+  const reqEpoch = scopeEpoch;
+  const reqNet = network();
+  const reqName = w.name;
+  const raw = await getBridge().fetchOpenOffers(reqNet, reqName, 20);
   const rows = JSON.parse(raw) as OpenOfferRecord[];
-  openOffers.set(rows);
+  if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+    openOffers.set(rows);
+  }
   return rows;
 }
 
 export async function fetchClaimableBalances(): Promise<ClaimableBalanceRecord[]> {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
-  const raw = await getBridge().fetchClaimableBalances(network(), w.name, 20);
+  const reqEpoch = scopeEpoch;
+  const reqNet = network();
+  const reqName = w.name;
+  const raw = await getBridge().fetchClaimableBalances(reqNet, reqName, 20);
   const rows = JSON.parse(raw) as ClaimableBalanceRecord[];
-  claimableBalances.set(rows);
+  if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+    claimableBalances.set(rows);
+  }
   return rows;
 }
 
 export async function fetchLiquidityPools(): Promise<LiquidityPoolRecord[]> {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
-  const raw = await getBridge().fetchLiquidityPools(network(), w.name);
+  const reqEpoch = scopeEpoch;
+  const reqNet = network();
+  const reqName = w.name;
+  const raw = await getBridge().fetchLiquidityPools(reqNet, reqName);
   const rows = JSON.parse(raw) as LiquidityPoolRecord[];
-  liquidityPools.set(rows);
+  if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+    liquidityPools.set(rows);
+  }
   return rows;
 }
 
@@ -875,7 +1086,26 @@ export async function fundSelectedTestnetAccount(): Promise<void> {
 }
 
 export function pushSessionSubmission(entry: SessionSubmission): void {
-  sessionSubmissions.set([entry, ...sessionSubmissions()].slice(0, 20));
+  const current = sessionSubmissions();
+  if (entry.hash) {
+    const existing = current.find((s) => s.hash === entry.hash);
+    if (
+      existing &&
+      existing.status === "submitted" &&
+      existing.ledger != null &&
+      (entry.status !== "submitted" || entry.ledger == null)
+    ) {
+      // Preserve terminal ledger-backed outcome against late non-terminal observations (PR #318).
+      return;
+    }
+    if (existing) {
+      sessionSubmissions.set(
+        [entry, ...current.filter((s) => s.hash !== entry.hash)].slice(0, 20),
+      );
+      return;
+    }
+  }
+  sessionSubmissions.set([entry, ...current].slice(0, 20));
 }
 
 export async function preparePaymentOp(

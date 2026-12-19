@@ -1,4 +1,4 @@
-import { ErrorBoundary, Scroll, Text, View, mount, signal } from "nsh";
+import { ErrorBoundary, Scroll, Text, View, effect, lifecycle, mount, signal } from "nsh";
 import { Button } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { t } from "./src/i18n";
@@ -13,6 +13,7 @@ import {
   accountDetailsMode,
   accountPickerOpen,
   activeTab,
+  appLockEnabled,
   appLocked,
   appTheme,
   biometricsAvailable,
@@ -53,6 +54,18 @@ export function FresnicaApp() {
   void bootstrapWallet();
   const unlockInput = signal("");
   const unlockError = signal<string | null>(null);
+  let wasBackground = false;
+  effect(() => {
+    const st = lifecycle();
+    if (st === "background") {
+      wasBackground = true;
+    } else if (st === "active" && wasBackground) {
+      wasBackground = false;
+      if (appLockEnabled() && wallets().some((w) => w.protected)) {
+        appLocked.set(true);
+      }
+    }
+  });
 
   const handleUnlock = () => {
     if (unlockAppWithPasscode(unlockInput())) {
@@ -85,8 +98,11 @@ export function FresnicaApp() {
       )}
     >
       <If
-        when={appLocked()}
+        when={lifecycle() !== "active"}
         else={
+          <If
+            when={appLocked()}
+            else={
           <View
             style={{
               flex: 1,
@@ -398,6 +414,24 @@ export function FresnicaApp() {
               />
             </If>
           </FresnicaCard>
+        </View>
+          </If>
+        }
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: appTheme().colors.background,
+            justifyContent: "center",
+            alignItems: "center",
+            padding: 24,
+            gap: 12,
+          }}
+        >
+          <AppBrandMark label="Fresnica" />
+          <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+            Content hidden while app is inactive
+          </Text>
         </View>
       </If>
     </ErrorBoundary>

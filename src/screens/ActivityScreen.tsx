@@ -20,7 +20,7 @@ import {
   StateView,
 } from "../ui/components";
 
-type ActivityFilter = "all" | "payment" | "trustline" | "offer";
+type ActivityFilter = "all" | "payment" | "claimable" | "trustline" | "offer";
 
 export function ActivityScreen() {
   const filter = signal<ActivityFilter>("all");
@@ -33,6 +33,7 @@ export function ActivityScreen() {
     return list.filter((op) => {
       const t = op.type.toLowerCase();
       if (f === "payment") return t.includes("payment") || t.includes("create_account");
+      if (f === "claimable") return t.includes("claim");
       if (f === "trustline") return t.includes("trust");
       if (f === "offer") return t.includes("offer");
       return true;
@@ -57,6 +58,7 @@ export function ActivityScreen() {
         <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
           <SelectableChip label="All" selected={filter() === "all"} onPress={() => filter.set("all")} />
           <SelectableChip label="Payments" selected={filter() === "payment"} onPress={() => filter.set("payment")} />
+          <SelectableChip label="Claimable" selected={filter() === "claimable"} onPress={() => filter.set("claimable")} />
           <SelectableChip label="Trustlines" selected={filter() === "trustline"} onPress={() => filter.set("trustline")} />
           <SelectableChip label="Offers" selected={filter() === "offer"} onPress={() => filter.set("offer")} />
         </View>
@@ -127,6 +129,9 @@ export function ActivityScreen() {
             <View style={{ gap: 8 }}>
               <Text style={{ ...appTheme().typography.label, color: appTheme().colors.textPrimary }}>
                 {op().summary}
+              </Text>
+              <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
+                {`Operation ID: ${op().operationId}`}
               </Text>
               <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
                 {`Type: ${op().type} · ${op().createdAt}`}

@@ -15,7 +15,7 @@ test("1. Settings displays SDK v5 and switches Dark theme & Chinese/English loca
   const app = await open("./App.tsx");
   await app.press("Settings");
   const joined = app.texts().join("\n");
-  expect(joined).toContain("Fresnica v0.6.0 · SDK v5 · Core Client v");
+  expect(joined).toContain("Fresnica v0.7.0 · SDK v5 · Core Client v");
   expect(joined).toContain("NSH 0.10.1");
   expect(joined).toContain("Interface Flow 1.1");
 
@@ -393,4 +393,77 @@ test("17. Valuation computes exact BigInt fiat estimates, switches USD/EUR/CNY, 
   await app.press("Home");
   await app.press("Send / Trade");
   expect(app.texts().join("\n")).not.toContain("$25.00");
+});
+
+test("18. Reprotect preserves biometric enrollment and Biometric Transaction Signing toggle applies immediately", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "BioPreserve");
+  await app.type("Passcode", "oldpass-1");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Account Details");
+  await app.type("Biometric enroll passcode", "oldpass-1");
+  await app.press("Enroll Biometric Signing");
+  expect(app.texts().join("\n")).toContain("Biometric signing enrolled");
+
+  await app.type("Current passcode", "oldpass-1");
+  await app.type("New passcode", "newpass-2");
+  await app.press("Update passcode");
+  const afterReprotect = app.texts().join("\n");
+  expect(afterReprotect).toContain("Passcode updated in WalletStorage");
+  expect(afterReprotect).toContain("Biometric signing enrolled");
+
+  await app.press("Back");
+  await app.press("Send / Trade");
+  await app.press("SEP-53");
+  expect(app.texts().join("\n")).toContain("Sign SEP-53 with Biometrics");
+
+  await app.press("Settings");
+  await app.press("Biometric Transaction Signing");
+  await app.press("Home");
+  await app.press("Send / Trade");
+  await app.press("SEP-53");
+  expect(app.texts().join("\n")).not.toContain("Sign SEP-53 with Biometrics");
+});
+
+test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide toggle", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "DeferWallet");
+  await app.type("Passcode", "defer-123");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Backup later");
+  expect(app.texts().join("\n")).toContain("Backup not verified yet");
+
+  await app.press("Open Account Details");
+  expect(app.texts().join("\n")).toContain("Reveal Recovery Material");
+  await app.press("Toggle Reveal passcode visibility");
+  expect(app.texts().join("\n")).toContain("Hide");
+});
+
+test("20. Background lifecycle shows privacy cover and auto-locks on resume when App Lock is enabled", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new");
+  await app.type("Wallet name", "PrivacyWallet");
+  await app.type("Passcode", "lock-7777");
+  await app.press("Generate 12-word wallet");
+
+  await app.press("Settings");
+  await app.press("App Lock");
+  await app.press("Home");
+
+  await app.setLifecycle("background");
+  const bgTexts = app.texts().join("\n");
+  expect(bgTexts).toContain("Content hidden while app is inactive");
+  expect(bgTexts).not.toContain("PrivacyWallet");
+
+  await app.setLifecycle("active");
+  expect(app.texts().join("\n")).toContain("Fresnica Locked");
+
+  await app.type("Unlock passcode", "lock-7777");
+  await app.press("Unlock");
+  expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).toContain("PrivacyWallet");
 });

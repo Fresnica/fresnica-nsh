@@ -200,7 +200,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install APK (0.6.0) ===", flush=True)
+    print("=== 1. Install APK (0.7.0) ===", flush=True)
     subprocess.run(ADB + ["uninstall", PKG], capture_output=True, timeout=20)
     adb("install", str(APK_PATH), timeout=60)
 
@@ -210,7 +210,7 @@ def main():
     screenshot("01_home_initial")
 
     tap_label("Settings", exact=True, scroll=False)
-    wait_for_text("Fresnica v0.6.0", timeout=15, scroll=True)
+    wait_for_text("Fresnica v0.7.0", timeout=15, scroll=True)
     wait_for_text("Biometrics:", timeout=15, scroll=True)
     wait_for_text("device-persistent", timeout=15, scroll=True)
     wait_for_text("Interface Flow 1.1", timeout=15, scroll=True)
@@ -259,15 +259,21 @@ def main():
     wait_for_text("12-word Recovery Phrase", timeout=15, scroll=True)
     tap_label("Hide backup", exact=True, scroll=True)
 
-    fill_input("Current passcode", "passe2e2026")
-    fill_input("New passcode", "passe2e2027")
-    tap_label("Update passcode", exact=True, scroll=True)
-    wait_for_text("Passcode updated in WalletStorage", timeout=15, scroll=True)
-
-    fill_input("Biometric enroll passcode", "passe2e2027")
+    fill_input("Biometric enroll passcode", "passe2e2026")
     tap_label("Enroll Biometric Signing", exact=True, scroll=True)
     wait_for_text("Biometric signing enrolled", timeout=15, scroll=True)
     screenshot("03b_biometric_enrolled")
+
+    swipe_up_list()
+    fill_input("Current passcode", "passe2e2026")
+    fill_input("New passcode", "passe2e2027")
+    tap_label("Update passcode", exact=True, scroll=True)
+    wait_for_text("Updated passcode for E2EWallet (biometric signing preserved)", timeout=15, scroll=False)
+    swipe_up_list()
+    swipe_up_list()
+    wait_for_text("Biometric signing enrolled", timeout=15, scroll=True)
+    print("ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK", flush=True)
+
     tap_label("Disable Biometric Signing", exact=True, scroll=True)
     wait_for_text("Enroll Biometric Signing", timeout=15, scroll=True)
 

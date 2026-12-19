@@ -1,6 +1,7 @@
 import { Text, View, WebView, signal, type WebViewRef } from "nsh";
 import {
   appTheme,
+  canUseBiometricTxSigning,
   dappCatalog,
   dappGrants,
   fetchDappCatalog,
@@ -11,7 +12,9 @@ import {
   selectedWallet,
   shortAddress,
   signExternalXdr,
+  signExternalXdrWithBiometrics,
   signSep53Message,
+  signSep53WithBiometrics,
 } from "../state/wallet";
 import {
   FieldInput,
@@ -195,6 +198,35 @@ export function DappScreen() {
     }
   };
 
+  const handleApprovePendingBio = async () => {
+    const req = pendingReq();
+    const w = selectedWallet();
+    if (!req || !w) return;
+    try {
+      if (req.method === "signTransaction") {
+        const signedXdr = await signExternalXdrWithBiometrics(
+          req.xdr,
+          req.decodedSummary ?? req.origin,
+        );
+        replyToPage(req.id, true, { signedTxXdr: signedXdr, signerAddress: w.address });
+        bridgeMessage.set(`Biometrically signed tx for ${req.origin}`);
+      } else if (req.method === "signMessage") {
+        const res = await signSep53WithBiometrics(req.message);
+        replyToPage(req.id, true, {
+          signedMessage: res.signature,
+          signerAddress: res.signerPublicKey,
+        });
+        bridgeMessage.set(`Biometrically signed SEP-53 message for ${req.origin}`);
+      }
+      pendingReq.set(null);
+    } catch (err) {
+      // Keep pendingReq open on biometric cancellation so user can retry or fall back to passcode (PR #341).
+      bridgeMessage.set(
+        `Biometric approval cancelled — retry or use passcode (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+  };
+
   return (
     <View style={{ gap: 14 }}>
       <FresnicaCard gap={10}>
@@ -284,8 +316,11 @@ export function DappScreen() {
                 />
               </View>
             </If>
-            <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
               <FresnicaButton label="Approve request" compact={true} onPress={handleApprovePending} />
+              <If when={canUseBiometricTxSigning() && (req().method === "signMessage" || req().method === "signTransaction")}>
+                <FresnicaButton label="Approve with Biometrics" variant="secondary" compact={true} onPress={() => void handleApprovePendingBio()} />
+              </If>
               <FresnicaButton
                 label="Reject"
                 variant="secondary"
@@ -320,6 +355,17 @@ export function DappScreen() {
                 <View style={{ flexDirection: "row", gap: 6 }}>
                   <FresnicaButton label="Back" variant="secondary" compact={true} onPress={() => webViewRef?.goBack()} />
                   <FresnicaButton label="Reload" variant="secondary" compact={true} onPress={() => webViewRef?.reload()} />
+                  <FresnicaButton
+                    label="Disconnect"
+                    variant="danger"
+                    compact={true}
+                    onPress={() => {
+                      revokeDapp(origin());
+                      if (pendingReq()?.origin === origin()) pendingReq.set(null);
+                      openedOrigin.set(null);
+                      bridgeMessage.set(`Disconnected ${origin()}`);
+                    }}
+                  />
                 </View>
               </View>
               <WebView

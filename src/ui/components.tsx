@@ -1,4 +1,4 @@
-import { Clipboard, Image, Text, View } from "nsh";
+import { Clipboard, Image, Text, View, signal } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
 import type { JSX } from "nsh/types";
 import { appTheme, statusBanner } from "../state/wallet";
@@ -646,22 +646,36 @@ export function FieldInput(props: {
   onChange: (value: string) => void;
   masked?: boolean;
 }) {
+  const revealed = signal(false);
   return (
     <View style={{ gap: 6 }}>
-      <Text
-        style={{
-          ...appTheme().typography.caption,
-          fontWeight: "600",
-          color: appTheme().colors.textSecondary,
-        }}
-      >
-        {props.label}
-      </Text>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+        <Text
+          style={{
+            ...appTheme().typography.caption,
+            fontWeight: "600",
+            color: appTheme().colors.textSecondary,
+          }}
+        >
+          {props.label}
+        </Text>
+        <If when={Boolean(props.masked)}>
+          <Button
+            accessibilityLabel={`Toggle ${props.label} visibility`}
+            onPress={() => revealed.set(!revealed())}
+            style={{ paddingHorizontal: 6, paddingVertical: 2 }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "600", color: appTheme().colors.primary }}>
+              {revealed() ? "Hide" : "Show"}
+            </Text>
+          </Button>
+        </If>
+      </View>
       <Input
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
         value={props.value}
-        masked={props.masked}
+        masked={Boolean(props.masked) && !revealed()}
         onChange={(e) => props.onChange(e.value)}
         style={{
           borderColor: appTheme().colors.border,

@@ -5,6 +5,7 @@ import {
   appTheme,
   assetCatalog,
   balanceSnapshot,
+  canUseBiometricTxSigning,
   contacts,
   decodeQrFromPickedFile,
   discoverAnchor,
@@ -16,7 +17,6 @@ import {
   freshXlmQuote,
   fetchPairTrades,
   inspectContractAbi,
-  isWalletBiometricEnrolled,
   loadOrderBook,
   mainnetWriteEnabled,
   network,
@@ -32,10 +32,13 @@ import {
   signSep53Message,
   signSep53WithBiometrics,
   submitCustomTxOp,
+  submitCustomTxWithBiometrics,
   submitOfferOp,
+  submitOfferWithBiometrics,
   submitPaymentOp,
   submitPaymentWithBiometrics,
   submitTrustlineOp,
+  submitTrustlineWithBiometrics,
 } from "../state/wallet";
 import type {
   AnchorDiscoveryInfo,
@@ -395,6 +398,55 @@ export function SendScreen() {
     }
   };
 
+  const handleSubmitSwapBio = async () => {
+    const prep = swapPrep();
+    if (!prep) return;
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      const res = await submitCustomTxWithBiometrics(prep.prepId, "swap", prep.review.summary);
+      swapPrep.set(null);
+      txResult.set({ title: "Swap submitted", summary: prep.review.summary, res });
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const handleSubmitTrustlineBio = async () => {
+    const prep = trustPrep();
+    if (!prep) return;
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      const summary = `${prep.review.operation} ${prep.review.asset}`;
+      const res = await submitTrustlineWithBiometrics(prep.prepId, summary);
+      trustPrep.set(null);
+      txResult.set({ title: "Trustline submitted", summary, res });
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const handleSubmitOfferBio = async () => {
+    const prep = offerPrep();
+    if (!prep) return;
+    reviewError.set(null);
+    busy.set(true);
+    try {
+      const res = await submitOfferWithBiometrics(prep.prepId, prep.review.summary);
+      offerPrep.set(null);
+      txResult.set({ title: "Offer submitted", summary: prep.review.summary, res });
+    } catch (err) {
+      reviewError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
   const handleSignSep53Bio = async () => {
     reviewError.set(null);
     opOutput.set(null);
@@ -558,7 +610,7 @@ export function SendScreen() {
                   </Text>
                   <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
                   <FresnicaButton label={submitLabel()} disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitPayment()} />
-                  <If when={isWalletBiometricEnrolled()}>
+                  <If when={canUseBiometricTxSigning()}>
                     <FresnicaButton label="Sign with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitPaymentBio()} />
                   </If>
                 </View>
@@ -609,6 +661,9 @@ export function SendScreen() {
                   <SectionTitle title="Swap Review" subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`} />
                   <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
                   <FresnicaButton label="Sign & Submit Swap" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitSwap()} />
+                  <If when={canUseBiometricTxSigning()}>
+                    <FresnicaButton label="Sign Swap with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitSwapBio()} />
+                  </If>
                 </View>
               )}
             </If>
@@ -645,6 +700,9 @@ export function SendScreen() {
                   <SectionTitle title="fresnica-client Trustline Review" subtitle={`${prep().review.operation} · ${prep().review.asset} · fee ${prep().review.feeXlm} XLM`} />
                   <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
                   <FresnicaButton label="Sign & Submit Trustline" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustline()} />
+                  <If when={canUseBiometricTxSigning()}>
+                    <FresnicaButton label="Sign Trustline with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustlineBio()} />
+                  </If>
                 </View>
               )}
             </If>
@@ -687,6 +745,9 @@ export function SendScreen() {
                   <SectionTitle title="fresnica-client SDEX Offer Review" subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`} />
                   <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
                   <FresnicaButton label="Sign & Submit Offer" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitOffer()} />
+                  <If when={canUseBiometricTxSigning()}>
+                    <FresnicaButton label="Sign Offer with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitOfferBio()} />
+                  </If>
                 </View>
               )}
             </If>
@@ -737,7 +798,7 @@ export function SendScreen() {
             <FieldInput label="Message to sign" placeholder="Hello Stellar" value={sep53Message()} onChange={(v) => sep53Message.set(v)} />
             <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
             <FresnicaButton label="Sign SEP-53 Message" onPress={handleSignSep53} />
-            <If when={isWalletBiometricEnrolled()}>
+            <If when={canUseBiometricTxSigning()}>
               <FresnicaButton label="Sign SEP-53 with Biometrics" variant="secondary" onPress={() => void handleSignSep53Bio()} />
             </If>
             <If when={sep53Result()}>

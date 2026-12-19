@@ -5,8 +5,10 @@ import {
   addWatchOnlyWallet,
   appTheme,
   balanceSnapshot,
+  canUseBiometricTxSigning,
   claimableBalances,
   createProtectedWallet,
+  deferPendingBackup,
   discreetMode,
   estimateFiat,
   fetchClaimableBalances,
@@ -18,6 +20,7 @@ import {
   fundSelectedTestnetAccount,
   importMnemonicWallet,
   importSecretWallet,
+  isWalletBackupDeferred,
   lastCreatedMnemonic,
   liquidityPools,
   network,
@@ -33,7 +36,9 @@ import {
   shortAddress,
   statusBanner,
   submitCustomTxOp,
+  submitCustomTxWithBiometrics,
   submitOfferOp,
+  submitOfferWithBiometrics,
   verifyPendingBackup,
 } from "../state/wallet";
 import type { CustomTxReview, OfferReview, SubmitResult } from "../types";
@@ -221,6 +226,22 @@ export function HomeScreen() {
     }
   };
 
+  const handleSubmitCustomBio = async () => {
+    const prep = customPrep();
+    if (!prep) return;
+    catStatus.set(null);
+    catBusy.set(true);
+    try {
+      const res = await submitCustomTxWithBiometrics(prep.prepId, prep.kind, prep.review.summary);
+      customPrep.set(null);
+      homeTxResult.set({ title: "Transaction submitted", summary: prep.review.summary, res });
+    } catch (err) {
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
   const handleSubmitCancelOffer = async () => {
     const prep = cancelPrep();
     if (!prep) return;
@@ -234,6 +255,23 @@ export function HomeScreen() {
       await fetchOpenOffers();
     } catch (err) {
       actionPasscode.set("");
+      catStatus.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      catBusy.set(false);
+    }
+  };
+
+  const handleSubmitCancelOfferBio = async () => {
+    const prep = cancelPrep();
+    if (!prep) return;
+    catStatus.set(null);
+    catBusy.set(true);
+    try {
+      const res = await submitOfferWithBiometrics(prep.prepId, prep.review.summary);
+      cancelPrep.set(null);
+      homeTxResult.set({ title: "Offer cancelled", summary: prep.review.summary, res });
+      await fetchOpenOffers();
+    } catch (err) {
       catStatus.set(err instanceof Error ? err.message : String(err));
     } finally {
       catBusy.set(false);
@@ -291,6 +329,12 @@ export function HomeScreen() {
                 }}
               />
               <FresnicaButton
+                label="Backup later"
+                variant="secondary"
+                compact={true}
+                onPress={() => void deferPendingBackup()}
+              />
+              <FresnicaButton
                 label="Dismiss backup"
                 variant="ghost"
                 compact={true}
@@ -302,6 +346,22 @@ export function HomeScreen() {
             </View>
           </FresnicaCard>
         )}
+      </If>
+
+      <If when={!lastCreatedMnemonic() && selectedWallet() && isWalletBackupDeferred(selectedWallet()!.name)}>
+        <FresnicaCard gap={8}>
+          <SectionTitle
+            eyebrow="Security Reminder"
+            title="Backup not verified yet"
+            subtitle="Reveal and back up your recovery phrase in Account Details to protect funds."
+          />
+          <FresnicaButton
+            label="Open Account Details"
+            variant="secondary"
+            compact={true}
+            onPress={() => accountDetailsMode.set(true)}
+          />
+        </FresnicaCard>
       </If>
 
       <If when={homeTxResult()}>
@@ -490,13 +550,19 @@ export function HomeScreen() {
               {(cb) => (
                 <ListRow
                   title={`${cb().amount} ${cb().asset.split(":")[0] ?? cb().asset}`}
-                  subtitle={`ID: ${cb().id.slice(0, 12)}... · ${cb().claimantsCount} claimant(s)`}
+                  subtitle={`${cb().asset.includes(":") ? `${shortAddress(cb().asset.split(":")[1] ?? "")} · ` : ""}${cb().claimantsCount} claimant(s) · ${cb().id.slice(0, 10)}...`}
                   actionButton={
-                    <FresnicaButton
-                      label="Claim"
-                      compact={true}
-                      onPress={() => void handlePrepareClaim(cb().id)}
-                    />
+                    selectedWallet()?.protected ? (
+                      <FresnicaButton
+                        label="Claim"
+                        compact={true}
+                        onPress={() => void handlePrepareClaim(cb().id)}
+                      />
+                    ) : (
+                      <Text style={{ fontSize: 11, color: appTheme().colors.textTertiary }}>
+                        Watch-only
+                      </Text>
+                    )
                   }
                 />
               )}
@@ -611,6 +677,9 @@ export function HomeScreen() {
               onChange={(v) => actionPasscode.set(v)}
             />
             <FresnicaButton label="Sign & Submit" disabled={catBusy()} onPress={() => void handleSubmitCustom()} />
+            <If when={canUseBiometricTxSigning()}>
+              <FresnicaButton label="Sign with Biometrics" variant="secondary" disabled={catBusy()} onPress={() => void handleSubmitCustomBio()} />
+            </If>
           </FresnicaCard>
         )}
       </If>
@@ -630,6 +699,9 @@ export function HomeScreen() {
               onChange={(v) => actionPasscode.set(v)}
             />
             <FresnicaButton label="Sign & Submit Cancel" disabled={catBusy()} onPress={() => void handleSubmitCancelOffer()} />
+            <If when={canUseBiometricTxSigning()}>
+              <FresnicaButton label="Sign with Biometrics" variant="secondary" disabled={catBusy()} onPress={() => void handleSubmitCancelOfferBio()} />
+            </If>
           </FresnicaCard>
         )}
       </If>
