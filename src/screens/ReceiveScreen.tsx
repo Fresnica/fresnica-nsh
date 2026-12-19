@@ -1,4 +1,4 @@
-import { Clipboard, Image, Text, View, computed, signal } from "nsh";
+import { Scroll, Clipboard, Image, Text, View, computed, signal } from "nsh";
 import { FresnicaQr } from "fresnica/native";
 import { Share } from "nsh-extra";
 import { homeStack } from "../state/navigation";
@@ -47,7 +47,7 @@ export function ReceiveScreen() {
   });
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title="Receive"
         subtitle={
@@ -57,6 +57,8 @@ export function ReceiveScreen() {
         }
         onBack={() => homeStack.pop()}
       />
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
 
       <If when={selectedWallet()}>
         {(w) => (
@@ -92,6 +94,7 @@ export function ReceiveScreen() {
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
               <FresnicaButton
                 label="Copy address"
+                icon="copy"
                 variant="secondary"
                 compact={true}
                 onPress={() => {
@@ -101,6 +104,7 @@ export function ReceiveScreen() {
               />
               <FresnicaButton
                 label="Copy payment link"
+                icon="copy"
                 variant="primary"
                 compact={true}
                 onPress={() => {
@@ -110,6 +114,7 @@ export function ReceiveScreen() {
               />
               <FresnicaButton
                 label="Share link"
+                icon="share2"
                 variant="secondary"
                 compact={true}
                 onPress={() => {
@@ -123,6 +128,8 @@ export function ReceiveScreen() {
           </FresnicaCard>
         )}
       </If>
+        </View>
+      </Scroll>
     </View>
   );
 }

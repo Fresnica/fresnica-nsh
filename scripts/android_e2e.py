@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E verification for Fresnica NSH+Rust APK (0.8.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.9.0)."""
 import os
 import pathlib
 import re
@@ -33,6 +33,7 @@ def shell(*args, timeout=30):
 def screenshot(name: str):
     raw = adb("exec-out", "screencap", "-p", binary=True, timeout=20)
     (EVIDENCE_DIR / f"{name}.png").write_bytes(raw)
+    print(f"SCREENSHOT {name}.png ({len(raw)} bytes)", flush=True)
 
 
 def dump_tree(name: str | None = None):
@@ -129,7 +130,7 @@ def tap_switch(label: str):
     raise AssertionError(f"Switch {label!r} not found; visible={sorted(set(all_texts(root)))[:30]}")
 
 
-def tap_label(label: str, exact: bool = False, scroll: bool = True):
+def tap_label(label: str, exact: bool = False, scroll: bool = True, idx: int = 0):
     root, hits = None, []
     for _ in range(5):
         root = dump_tree()
@@ -142,9 +143,9 @@ def tap_label(label: str, exact: bool = False, scroll: bool = True):
             time.sleep(0.4)
     if not hits:
         raise AssertionError(f"Cannot tap {label!r}; visible={sorted(set(all_texts(root)))[:30]}")
-    cx, cy, b = node_center(hits[0])
+    cx, cy, b = node_center(hits[idx])
     shell("input", "tap", str(cx), str(cy))
-    print(f"TAP {label!r} at ({cx},{cy}) bounds={b}", flush=True)
+    print(f"TAP {label!r}[{idx}] at ({cx},{cy}) bounds={b}", flush=True)
     time.sleep(0.6)
 
 
@@ -169,7 +170,8 @@ def fill_input(label_or_hint: str, value: str):
             print(f"TYPE {label_or_hint!r} = {value!r} at ({cx},{cy})", flush=True)
             return
         swipe_down_list()
-    raise AssertionError(f"Input {label_or_hint!r} not found")
+    root = dump_tree()
+    raise AssertionError(f"Input {label_or_hint!r} not found; visible={sorted(set(all_texts(root)))[:30]}")
 
 
 def launch(cold: bool = True) -> int:
@@ -189,94 +191,115 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install APK (0.8.0 UI Phase A) ===", flush=True)
-    subprocess.run(ADB + ["uninstall", PKG], capture_output=True, timeout=20)
-    adb("install", str(APK_PATH), timeout=60)
-
-    print("=== 2. Cold launch -> Onboarding + Settings (About & General) ===", flush=True)
+    print("=== 1. Install fresh 0.9.0 APK ===", flush=True)
+    try:
+        adb("uninstall", PKG, timeout=20)
+    except Exception:
+        pass
+    adb("install", "-r", str(APK_PATH), timeout=60)
     cold_ms = launch(cold=True)
-    wait_for_text("Welcome to Fresnica", timeout=20)
-    screenshot("01_onboarding_welcome")
+    wait_for_text("Create new wallet", timeout=20)
+    time.sleep(1.0)
+    screenshot("01_onboarding")
 
+    print("=== 2. Settings Light (Home, General, About, zh) ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)
-    wait_for_text("About", timeout=15)
-    screenshot("02a_settings_home")
-    tap_label("About", exact=True, scroll=True)
-    wait_for_text("Fresnica v0.8.0", timeout=15)
-    wait_for_text("device-persistent", timeout=15)
-    wait_for_text("Biometrics:", timeout=15)
-    tap_label("Back", exact=True, scroll=False)
+    wait_for_text("Accounts", timeout=15)
+    time.sleep(0.8)
+    screenshot("04_settings_home_light")
 
     tap_label("General", exact=True, scroll=False)
-    tap_switch("Dark Appearance (Interface Flow 1.1)")
-    wait_for_text("#101312 Dark emerald", timeout=15)
-    tap_label("Ocean", exact=True, scroll=False)
-    screenshot("02b_general_dark_ocean")
-    tap_label("Emerald", exact=True, scroll=False)
-    tap_switch("Dark Appearance (Interface Flow 1.1)")
-    tap_label("CNY", exact=True, scroll=False)
-    time.sleep(1.8)
-    cny_hits = [t for t in all_texts(dump_tree()) if "1 XLM ≈" in t]
-    print(f"LIVE_FIAT_SETTINGS_CNY: {cny_hits[0] if cny_hits else skip}", flush=True)
-    tap_label("USD", exact=True, scroll=False)
+    wait_for_text("Display currency", timeout=15)
+    tap_label("Refresh quote", exact=True, scroll=False)
+    time.sleep(2.5)
+    screenshot("05_settings_general_light")
+
+    # Test zh localization screenshot
+    tap_label("Language", exact=True, scroll=False)
+    tap_label("简体中文", exact=True, scroll=False)
+    time.sleep(0.6)
+    tap_label("返回", exact=True, scroll=False)
+    wait_for_text("通用", timeout=15)
+    time.sleep(0.5)
+    screenshot("15_settings_home_zh")
+
+    # Switch back to English
+    tap_label("通用", exact=True, scroll=False)
+    tap_label("语言", exact=True, scroll=False)
+    tap_label("English", exact=True, scroll=False)
     tap_label("Back", exact=True, scroll=False)
 
-    print("=== 3. Onboarding -> Create 12-word protected wallet ===", flush=True)
+    tap_label("About", exact=True, scroll=False)
+    wait_for_text("0.9.0", timeout=15)
+    tap_label("Back", exact=True, scroll=False)
+
+    print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
     tap_label("Home", exact=True, scroll=False)
     tap_label("Create new wallet", exact=True, scroll=False)
     fill_input("Wallet name", "E2EWallet")
     fill_input("Passcode", "passe2e2026")
-    tap_label("Generate 12-word wallet", exact=True, scroll=False)
-    wait_for_text("Protected signer", timeout=15)
-    wait_for_text("Backup recovery phrase", timeout=15)
-    screenshot("03_home_wallet_created")
+    tap_label("Generate 12-word wallet", exact=True, scroll=True)
+    wait_for_text("E2EWallet", timeout=20)
+    tap_label("Backup later", exact=True, scroll=False)
+    time.sleep(0.4)
+    try:
+        tap_label("Dismiss notification", exact=True, scroll=False)
+    except Exception:
+        pass
+    time.sleep(0.5)
+    screenshot("02_home_unactivated_light")
 
-    print("=== 4. Account Details Sheet Menus (Reveal, Biometrics, Reprotect Preserves Bio, HD) ===", flush=True)
-    tap_label("Details", exact=True, scroll=False)
-    wait_for_text("Reveal Recovery Material", timeout=15)
-    screenshot("03b_account_details_menu")
+    print("=== 4. Actions Sheet ===", flush=True)
+    tap_label("Actions", exact=True, scroll=False)
+    wait_for_text("Quick actions", timeout=15)
+    time.sleep(0.6)
+    screenshot("03_actions_sheet")
 
-    tap_label("Reveal Recovery Material", exact=True, scroll=False)
-    fill_input("Reveal passcode", "passe2e2026")
-    tap_label("Reveal backup", exact=True, scroll=False)
-    wait_for_text("12-word Recovery Phrase", timeout=15)
-    tap_label("Hide backup", exact=True, scroll=False)
-    tap_label("Close", exact=True, scroll=False)
+    print("=== 5. Account Details + Biometric Preservation across Reprotect ===", flush=True)
+    tap_label("Account details", exact=True, scroll=False)
+    wait_for_text("Biometric Signing", timeout=15, scroll=True)
+    time.sleep(0.5)
+    swipe_up_list()
+    time.sleep(0.5)
+    screenshot("07_account_details_light")
 
-    tap_label("Biometric Signing", exact=True, scroll=False)
-    fill_input("Biometric enroll passcode", "passe2e2026")
+    tap_label("Biometric Signing", exact=True, scroll=True)
+    wait_for_text("Enroll Biometric Signing", timeout=15)
+    fill_input("Wallet passcode", "passe2e2026")
     tap_label("Enroll Biometric Signing", exact=True, scroll=False)
     wait_for_text("Biometric signing enrolled", timeout=15)
     tap_label("Close", exact=True, scroll=False)
 
-    tap_label("Change Wallet Passcode", exact=True, scroll=False)
+    tap_label("Change Passcode", exact=True, scroll=True)
     fill_input("Current passcode", "passe2e2026")
     fill_input("New passcode", "passe2e2027")
     tap_label("Update passcode", exact=True, scroll=False)
     wait_for_text("biometric signing preserved", timeout=15)
     print("ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK", flush=True)
 
-    tap_label("Biometric Signing", exact=True, scroll=False)
+    tap_label("Biometric Signing", exact=True, scroll=True)
     wait_for_text("Biometric signing enrolled", timeout=15)
     tap_label("Disable Biometric Signing", exact=True, scroll=False)
     wait_for_text("Enroll Biometric Signing", timeout=15)
     tap_label("Close", exact=True, scroll=False)
 
-    tap_label("Derive HD Sub-Account", exact=True, scroll=False)
+    tap_label("Derive HD Sub-Account", exact=True, scroll=True)
     fill_input("Derived wallet name", "E2EWallet-HD1")
     fill_input("Source passcode", "passe2e2027")
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
-    tap_label("Back", exact=True, scroll=False)
 
-    print("=== 5. Switch Wallet Sheet & Settings -> Security -> App Lock ===", flush=True)
+    print("=== 6. Switch Wallet Sheet & Security / App Lock ===", flush=True)
     tap_label("Switch", exact=True, scroll=False)
     wait_for_text("Select Wallet", timeout=15)
     tap_label("E2EWallet", exact=True, scroll=False)
-    wait_for_text("Protected signer", timeout=15)
+    wait_for_text("E2EWallet", timeout=15)
 
     tap_label("Settings", exact=True, scroll=False)
     tap_label("Security", exact=True, scroll=False)
+    wait_for_text("App Lock", timeout=15)
+    time.sleep(0.5)
+    screenshot("06_settings_security_light")
     tap_switch("App Lock")
     tap_label("Lock App now", exact=True, scroll=False)
     wait_for_text("Fresnica Locked", timeout=15)
@@ -287,38 +310,47 @@ def main():
     tap_switch("App Lock")
     tap_label("Back", exact=True, scroll=False)
 
-    print("=== 6. Force-stop & cold relaunch -> verify persistence ===", flush=True)
+    print("=== 7. Activity & dApps Light ===", flush=True)
+    tap_label("Activity", exact=True, scroll=False)
+    wait_for_text("No activity yet", timeout=15)
+    time.sleep(0.6)
+    screenshot("08_activity_light")
+
+    tap_label("dApps", exact=True, scroll=False)
+    wait_for_text("Discover", timeout=15)
+    time.sleep(0.6)
+    screenshot("09_dapps_light")
+
+    tap_label("Open custom URL", exact=True, scroll=False)
+    tap_label("Grant origin", exact=True, scroll=False)
+    tap_label("My Apps", exact=True, scroll=False)
+    wait_for_text("app.stellar.org", timeout=15)
+
+    print("=== 8. Cold relaunch persistence ===", flush=True)
     relaunch_ms = launch(cold=True)
     wait_for_text("E2EWallet", timeout=20)
-    wait_for_text("Protected signer", timeout=20)
-    screenshot("04_home_after_restart")
+    tap_label("dApps", exact=True, scroll=False)
+    tap_label("My Apps", exact=True, scroll=False)
+    wait_for_text("app.stellar.org", timeout=15)
 
-    print("=== 7. Receive QR ===", flush=True)
+    print("=== 9. Receive QR ===", flush=True)
+    tap_label("Home", exact=True, scroll=False)
     tap_label("Receive", exact=True, scroll=False)
     wait_for_text("web+stellar:pay?", timeout=15)
-    screenshot("05_receive_qr")
+    time.sleep(0.8)
+    screenshot("11_receive_qr")
     tap_label("Back", exact=True, scroll=False)
 
-    print("=== 8. dApps grant & redb persistence ===", flush=True)
-    tap_label("dApps", exact=True, scroll=False)
-    tap_label("Grant origin", exact=True, scroll=False)
-    wait_for_text("https://app.stellar.org", timeout=15, scroll=True)
-    screenshot("06_dapp_granted")
-    launch(cold=True)
-    tap_label("dApps", exact=True, scroll=False)
-    wait_for_text("https://app.stellar.org", timeout=15, scroll=True)
-
-    print("=== 9. Friendbot + Fiat + Send (no Camera Photo QR) + Submit + Activity ===", flush=True)
-    tap_label("Home", exact=True, scroll=False)
-    tap_label("Fund via Friendbot", exact=True, scroll=False)
+    print("=== 10. Friendbot + Fiat + Send + Submit ===", flush=True)
+    tap_label("Fund via Friendbot", exact=True, scroll=True)
     live_submitted = False
     try:
-        wait_for_text("Seq:", timeout=40)
+        wait_for_text("10000", timeout=40)
         print("FRIENDBOT_OK: 10000 XLM funded", flush=True)
         time.sleep(1.5)
-        screenshot("07_home_funded")
-        fiat_hits = [t for t in all_texts(dump_tree()) if "USD (CoinGecko)" in t or "≈ $" in t]
-        print(f"LIVE_FIAT_HOME: {fiat_hits[0] if fiat_hits else skip}", flush=True)
+        screenshot("10_home_funded_light")
+        fiat_hits = [t for t in all_texts(dump_tree()) if "≈ $" in t or "≈ ¥" in t]
+        print(f"LIVE_FIAT_HOME: {fiat_hits[0] if fiat_hits else 'none'}", flush=True)
 
         tap_label("Send", exact=True, scroll=False)
         send_texts = all_texts(dump_tree())
@@ -328,22 +360,32 @@ def main():
         fill_input("Destination address", DEST_TESTNET)
         fill_input("Amount", "5")
         tap_label("Prepare Payment", exact=True, scroll=True)
-        wait_for_text("fresnica-client Payment Review", timeout=30, scroll=True)
+        wait_for_text("Payment Review", timeout=30, scroll=True)
         fill_input("Signing passcode", "passe2e2027")
         tap_label("Sign & Submit (Testnet)", exact=True, scroll=True)
         wait_for_text("Copy hash", timeout=40, scroll=False)
         live_submitted = True
         print("LIVE_TESTNET_SUBMIT_OK", flush=True)
-        screenshot("08_testnet_transaction_result")
+        screenshot("12_send_result")
         tap_label("Done", exact=True, scroll=False)
     except Exception as exc:
         print(f"LIVE_TESTNET_FALLBACK: {exc}", flush=True)
 
-    tap_label("Activity", exact=True, scroll=False)
-    wait_for_text("Pending & recent submissions", timeout=15, scroll=True)
-    if live_submitted:
-        wait_for_text("submitted", timeout=15, scroll=True)
-    screenshot("09_activity")
+    print("=== 11. Dark Mode Screenshots (Settings & Home) ===", flush=True)
+    tap_label("Settings", exact=True, scroll=False)
+    tap_label("General", exact=True, scroll=False)
+    tap_label("Theme", exact=True, scroll=False)
+    tap_label("Dark", exact=True, scroll=False)
+    tap_label("Dismiss", exact=True, scroll=False)
+    tap_label("Back", exact=True, scroll=False)
+    wait_for_text("Accounts", timeout=15)
+    time.sleep(0.8)
+    screenshot("14_settings_home_dark")
+
+    tap_label("Home", exact=True, scroll=False)
+    wait_for_text("E2EWallet", timeout=15)
+    time.sleep(0.8)
+    screenshot("13_home_dark")
 
     logs = adb("logcat", "-d", timeout=20)
     (EVIDENCE_DIR / "logcat.txt").write_text(logs)

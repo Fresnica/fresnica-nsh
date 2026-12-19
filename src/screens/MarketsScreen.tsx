@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
@@ -175,8 +175,10 @@ export function MarketsScreen() {
   };
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader title="Markets & Tools" subtitle="SDEX · Soroban · SEP-53" onBack={() => homeStack.pop()} />
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
 
       <SegmentedControl
         options={[
@@ -250,7 +252,7 @@ export function MarketsScreen() {
           <If when={offerPrep()}>
             {(prep) => (
               <View style={{ borderTopWidth: 1, borderColor: appTheme().colors.separatorSubtle, paddingTop: 10, gap: 8 }}>
-                <SectionTitle title="fresnica-client SDEX Offer Review" subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`} />
+                <SectionTitle title="Offer Review" subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`} />
                 <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
                 <FresnicaButton label="Sign & Submit Offer" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitOffer()} />
                 <If when={canUseBiometricTxSigning()}>
@@ -300,6 +302,8 @@ export function MarketsScreen() {
           </If>
         </FresnicaCard>
       </If>
+        </View>
+      </Scroll>
     </View>
   );
 }

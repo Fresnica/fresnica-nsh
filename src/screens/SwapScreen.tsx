@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
@@ -105,12 +105,14 @@ export function SwapScreen() {
   };
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title="Swap"
         subtitle="Path Payment Strict Send"
         onBack={() => homeStack.pop()}
       />
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
 
       <If when={txResult()}>
         {(tr) => (
@@ -179,6 +181,8 @@ export function SwapScreen() {
           </FresnicaCard>
         )}
       </If>
+        </View>
+      </Scroll>
     </View>
   );
 }

@@ -34,7 +34,7 @@ NSH-first + pure-Rust mobile implementation of Fresnica Mobile powered by `fresn
 nsh check .
 nsh test .
 nsh package --target android --abi arm64-v8a --abi x86_64 \
-  --id com.fresnica.app --name "Fresnica" --app-version 0.8.0 --build 8
+  --id com.fresnica.app --name "Fresnica" --app-version 0.9.0 --build 9
 bash scripts/run_android_e2e.sh
 ```
 
@@ -44,3 +44,22 @@ Verified on `saint`:
 - `nsh test .`: `29 passed; 0 failed` (`9` Rust `fresnica-native` tests + `20` headless TSX tests across the new `NavStack`/`Sheet`/menu-driven UI, incl. unified `Scan QR` without `Camera Photo QR`, reprotect biometric preservation, deferred backup + Show/Hide toggle, valuation, and background privacy cover).
 - `Fresnica.apk` (`arm64-v8a`, `x86_64`): `38,576,931` bytes (~41 KB smaller than `0.7.0` after removing `nsh-extra` `"camera"`), SHA-256 `184dda2bccf1e3522158076d82316e12f8b322324b2ca563c3c3c312d8ed219b`, `apksigner verify` v2/v3 PASS (`com.fresnica.app` `0.8.0` / `versionCode=8`, `targetSdkVersion=35`, permissions include `USE_BIOMETRIC`, `CAMERA`).
 - `scripts/run_android_e2e.sh` on `FresnicaWp08` (Android 35 `x86_64` KVM): `ANDROID_E2E_PASS` (`cold_ms=251`, `relaunch_ms=244`, `live_submitted=True`, `fatals=0`) — verified Onboarding, 4-group Settings (`About` / `General` with live CoinGecko `CNY` `1 XLM ≈ ¥0.8111 CNY · CoinGecko` / `Security` App Lock), `Account Details` `Sheet` menus + **real AndroidKeyStore biometric preservation across passcode reprotect (`ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK`)**, HD derivation, `Switch` `Sheet`, Receive QR, dApps `redb` persistence, live Friendbot 10,000 XLM + Home fiat (`≈ $1,207.64 USD (CoinGecko)`), unified `Send` (`Scan QR` present, `Camera Photo QR` absent), and live Testnet Payment (5 XLM) submission.
+
+## 0.9.0 — UI Phase B (ground-truth rebuild vs Fresnica Mobile @ de7dbc40)
+
+Baseline: unmodified official Fresnica Mobile `de7dbc40` x86_64 release APK built from source, screenshots captured on Android 35, plus `Pixman022/fresnica-ui` `platform-token-source.json` v1.1.1.
+
+- Tokens: light/dark palette synced 1:1 from `platform-token-source.json` v1.1.1.
+- Icons: 51 Lucide vectors (paths extracted from `lucide-react-native` used by ref-mobile) + custom `navigationDapps` / `navigationSettings`, rendered as 3x `data:image/svg+xml;base64` via NSH `resvg`. Zero Unicode glyph icons.
+- Brand: official `fresnicaMark@3x` / `fresnicaActionsMark@3x` PNGs.
+- Navigation: 5-item tab bar (Home · Activity · centered dark Actions tile · dApps · Settings) + Actions sheet (Send / Swap / Receive / Manage assets / Markets / Account details / Scan QR).
+- Screens rebuilt to match reference: Home (account row on canvas, 3 action cards, Assets ⌄ category sheet, inactive-account card), Settings (4 grouped cards, icon tiles, bottom-only hairlines), General, Security, Account, Activity (search + chips), dApps (Discover / My Apps / Recent segmented control, search, category chips, ••• menu).
+- Copy: internal jargon (`fresnica-client`, `redb`, `WalletRecord`) removed from UI; en/zh strings follow ref-mobile translations.
+- Persistent status banner replaced by a dismissible toast above the tab bar; bottom sheets respect `safe-area-inset-bottom`.
+
+Verification:
+- `nsh check .`: no type errors. `nsh test .`: 29 passed (9 Rust + 20 TSX).
+- `Fresnica.apk` (arm64-v8a, x86_64): 38,601,507 bytes, SHA-256 `0cfef8d06554ba9d45535a64dd001f2e542c568fda4b395abf90da0885294223`, apksigner verified (debug key).
+- Android 35 E2E: `ANDROID_E2E_PASS cold_ms=224 relaunch_ms=223 live_submitted=True fatals=0` incl. `ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK`, Friendbot + live CoinGecko fiat, live Testnet payment. 16 screenshots (light/dark/zh) compared side by side with the reference.
+
+Known gaps vs React Native reference: identicon is a deterministic 5x5 pattern rather than DiceBear; dApp tiles use letter badges instead of remote app icons; Onboarding/Send/Swap/Markets forms keep the functional 0.8 layout restyled with new tokens rather than a pixel rebuild; no reference screenshots were available for Send/Swap/Receive sheets (FLAG_SECURE).

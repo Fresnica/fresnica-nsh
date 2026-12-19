@@ -2,21 +2,62 @@ import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
 import { Button, Input, Sheet, Switch } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
-import { appTheme, statusBanner } from "../state/wallet";
+import { t } from "../i18n";
+import { appTheme, statusBanner, themeMode } from "../state/wallet";
 import { FRESNICA_MARK_URI, XLM_AVATAR_URI } from "./brandAssets";
-import { accountIdenticonColor } from "./theme";
+import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
 
-export function AppBrandMark(props: { label?: string }) {
+export { AppIcon, type AppIconName } from "./icons";
+
+// Display-only UI preferences (local reactive signals)
+export const hapticsEnabled = signal<boolean>(true);
+export const useSystemSeparators = signal<boolean>(true);
+export const showReserveValue = signal<boolean>(true);
+
+export function hapticLight(): void {
+  if (!hapticsEnabled()) return;
+  try {
+    Haptics.impact("light");
+  } catch {
+    // desktop/headless fallback
+  }
+}
+
+export function hapticSuccess(): void {
+  if (!hapticsEnabled()) return;
+  try {
+    Haptics.notification("success");
+  } catch {
+    // desktop/headless fallback
+  }
+}
+
+export function AppBrandMark(props: { label?: string; size?: number }) {
+  const size = props.size ?? 32;
+  const inner = Math.round(size * 0.76);
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: appTheme().spacing.sm }}>
-      <Image
-        src={FRESNICA_MARK_URI}
-        style={{ width: 26, height: 26, borderRadius: appTheme().radii.sm }}
-      />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: Math.round(size / 2),
+          backgroundColor: "#101312",
+          borderWidth: themeMode() === "dark" ? 1 : 0,
+          borderColor: appTheme().colors.border,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Image
+          src={FRESNICA_MARK_URI}
+          style={{ width: inner, height: inner }}
+        />
+      </View>
       <Text
         style={{
-          fontSize: 20,
-          lineHeight: 26,
+          fontSize: 23,
+          lineHeight: 28,
           fontWeight: "700",
           color: appTheme().colors.textPrimary,
         }}
@@ -28,35 +69,40 @@ export function AppBrandMark(props: { label?: string }) {
 }
 
 export function AccountAvatar(props: { address: string; size?: number }) {
-  const size = props.size ?? 38;
-  const bg = () => accountIdenticonColor(props.address, appTheme().colors.surface);
-  const tag = () => (props.address.length >= 4 ? props.address.slice(-2) : "ST");
+  const size = props.size ?? 42;
   return (
-    <View
+    <Image
+      src={identiconDataUri(props.address || "STELLAR", themeMode() === "dark")}
       style={{
         width: size,
         height: size,
-        borderRadius: appTheme().radii.pill,
-        backgroundColor: bg(),
-        alignItems: "center",
-        justifyContent: "center",
+        borderRadius: Math.round(size * 0.24),
       }}
-    >
-      <Text style={{ color: "#FFFFFF", fontSize: Math.round(size * 0.36), fontWeight: "700" }}>
-        {tag()}
-      </Text>
-    </View>
+    />
   );
 }
 
 export function TokenAvatar(props: { identity: string; size?: number }) {
-  const size = props.size ?? 34;
+  const size = props.size ?? 38;
   if (props.identity === "XLM") {
+    const dark = () => themeMode() === "dark";
+    const inner = () => (dark() ? Math.round(size * 0.72) : size);
     return (
-      <Image
-        src={XLM_AVATAR_URI}
-        style={{ width: size, height: size, borderRadius: appTheme().radii.pill }}
-      />
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: appTheme().radii.pill,
+          backgroundColor: dark() ? "#F4F7F5" : "transparent",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Image
+          src={XLM_AVATAR_URI}
+          style={{ width: inner(), height: inner(), borderRadius: appTheme().radii.pill }}
+        />
+      </View>
     );
   }
   const code = props.identity.split(":")[0] ?? props.identity;
@@ -68,7 +114,7 @@ export function TokenAvatar(props: { identity: string; size?: number }) {
         borderRadius: appTheme().radii.pill,
         backgroundColor: appTheme().colors.actionPrimarySubtle,
         borderWidth: 1,
-        borderColor: appTheme().colors.border,
+        borderColor: appTheme().colors.separatorSubtle,
         alignItems: "center",
         justifyContent: "center",
       }}
@@ -86,6 +132,87 @@ export function TokenAvatar(props: { identity: string; size?: number }) {
   );
 }
 
+export function PrimaryTabHeader(props: {
+  title?: string;
+  brand?: boolean;
+  trailing?: JSX.Element;
+}) {
+  return (
+    <View
+      style={{
+        minHeight: 56,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        backgroundColor: appTheme().colors.surface,
+        borderBottomWidth: 1,
+        borderBottomColor: appTheme().colors.separatorSubtle,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 10,
+      }}
+    >
+      <If
+        when={Boolean(props.brand)}
+        else={
+          <Text
+            style={{
+              fontSize: 26,
+              lineHeight: 32,
+              fontWeight: "700",
+              color: appTheme().colors.textPrimary,
+            }}
+          >
+            {props.title ?? ""}
+          </Text>
+        }
+      >
+        <AppBrandMark size={30} />
+      </If>
+      <If when={props.trailing}>
+        {(tr) => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{tr()}</View>
+        )}
+      </If>
+    </View>
+  );
+}
+
+export function IconButton(props: {
+  icon: AppIconName;
+  accessibilityLabel: string;
+  onPress: () => void;
+  size?: number;
+  color?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      accessibilityLabel={props.accessibilityLabel}
+      disabled={props.disabled}
+      onPress={() => {
+        hapticLight();
+        props.onPress();
+      }}
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: props.disabled ? 0.45 : 1,
+      }}
+    >
+      <AppIcon
+        name={props.icon}
+        size={props.size ?? 20}
+        color={props.color ?? appTheme().colors.textPrimary}
+        strokeWidth={1.85}
+      />
+    </Button>
+  );
+}
+
 export function Header(props: {
   title: string;
   eyebrow?: string;
@@ -96,23 +223,28 @@ export function Header(props: {
   return (
     <View
       style={{
-        minHeight: 52,
+        minHeight: 54,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: appTheme().spacing.sm,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        backgroundColor: appTheme().colors.surface,
+        borderBottomWidth: 1,
+        borderBottomColor: appTheme().colors.separatorSubtle,
+        gap: 8,
       }}
     >
-      <View style={{ minWidth: 40, alignItems: "flex-start", justifyContent: "center" }}>
+      <View style={{ minWidth: 44, alignItems: "flex-start", justifyContent: "center" }}>
         {props.leading}
       </View>
-      <View style={{ flex: 1, alignItems: "center", gap: 2 }}>
+      <View style={{ flex: 1, alignItems: "center", gap: 1 }}>
         <If when={props.eyebrow}>
           {(ey) => (
             <Text
               style={{
                 ...appTheme().typography.eyebrow,
-                color: appTheme().colors.textSecondary,
+                color: appTheme().colors.textTertiary,
               }}
             >
               {ey().toUpperCase()}
@@ -121,7 +253,9 @@ export function Header(props: {
         </If>
         <Text
           style={{
-            ...appTheme().typography.sectionTitle,
+            fontSize: 18,
+            lineHeight: 22,
+            fontWeight: "700",
             color: appTheme().colors.textPrimary,
           }}
         >
@@ -131,7 +265,8 @@ export function Header(props: {
           {(sub) => (
             <Text
               style={{
-                ...appTheme().typography.caption,
+                fontSize: 12,
+                lineHeight: 16,
                 color: appTheme().colors.textSecondary,
               }}
             >
@@ -140,22 +275,55 @@ export function Header(props: {
           )}
         </If>
       </View>
-      <View style={{ minWidth: 40, alignItems: "flex-end", justifyContent: "center" }}>
+      <View style={{ minWidth: 44, alignItems: "flex-end", justifyContent: "center" }}>
         {props.trailing}
       </View>
     </View>
   );
 }
 
-export function FresnicaCard(props: { children: JSX.Element; gap?: number }) {
+export function SubpageHeader(props: {
+  title: string;
+  subtitle?: string;
+  onBack: () => void;
+  trailing?: JSX.Element;
+}) {
+  return (
+    <Header
+      title={props.title}
+      subtitle={props.subtitle}
+      leading={
+        <Button
+          accessibilityLabel={t("common.back")}
+          onPress={() => {
+            hapticLight();
+            props.onBack();
+          }}
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <AppIcon name="arrowLeft" size={22} color={appTheme().colors.textPrimary} strokeWidth={2} />
+        </Button>
+      }
+      trailing={props.trailing}
+    />
+  );
+}
+
+export function FresnicaCard(props: { children: JSX.Element; gap?: number; padding?: number }) {
   return (
     <View
       style={{
         backgroundColor: appTheme().colors.surface,
-        borderColor: appTheme().colors.border,
+        borderColor: appTheme().colors.separatorSubtle,
         borderWidth: 1,
         borderRadius: appTheme().radii.lg,
-        padding: appTheme().spacing.md,
+        padding: props.padding ?? 16,
         gap: props.gap ?? 12,
       }}
     >
@@ -164,15 +332,48 @@ export function FresnicaCard(props: { children: JSX.Element; gap?: number }) {
   );
 }
 
+export function GroupedCard(props: { children: JSX.Element }) {
+  return (
+    <View
+      style={{
+        backgroundColor: appTheme().colors.surface,
+        borderColor: appTheme().colors.separatorSubtle,
+        borderWidth: 1,
+        borderRadius: 16,
+        overflow: "hidden",
+      }}
+    >
+      {props.children}
+    </View>
+  );
+}
+
+export function SettingsIconTile(props: { name: AppIconName }) {
+  return (
+    <View
+      style={{
+        width: 39,
+        height: 39,
+        borderRadius: 12,
+        backgroundColor: appTheme().colors.surfaceMuted,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <AppIcon name={props.name} size={18} color={appTheme().colors.textSecondary} strokeWidth={1.8} />
+    </View>
+  );
+}
+
 export function SectionTitle(props: { title: string; subtitle?: string; eyebrow?: string }) {
   return (
-    <View style={{ gap: appTheme().spacing.xs }}>
+    <View style={{ gap: 2 }}>
       <If when={props.eyebrow}>
         {(ey) => (
           <Text
             style={{
               ...appTheme().typography.eyebrow,
-              color: appTheme().colors.textSecondary,
+              color: appTheme().colors.textTertiary,
             }}
           >
             {ey().toUpperCase()}
@@ -181,7 +382,9 @@ export function SectionTitle(props: { title: string; subtitle?: string; eyebrow?
       </If>
       <Text
         style={{
-          ...appTheme().typography.sectionTitle,
+          fontSize: 15,
+          lineHeight: 20,
+          fontWeight: "600",
           color: appTheme().colors.textPrimary,
         }}
       >
@@ -189,12 +392,7 @@ export function SectionTitle(props: { title: string; subtitle?: string; eyebrow?
       </Text>
       <If when={props.subtitle}>
         {(sub) => (
-          <Text
-            style={{
-              ...appTheme().typography.caption,
-              color: appTheme().colors.textSecondary,
-            }}
-          >
+          <Text style={{ fontSize: 12, lineHeight: 16, color: appTheme().colors.textSecondary }}>
             {sub()}
           </Text>
         )}
@@ -203,59 +401,82 @@ export function SectionTitle(props: { title: string; subtitle?: string; eyebrow?
   );
 }
 
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "outlinePrimary"
+  | "surface"
+  | "dark"
+  | "danger"
+  | "subtle"
+  | "ghost";
+
 export function FresnicaButton(props: {
   label: string;
   onPress: () => void;
-  variant?: "primary" | "secondary" | "ghost" | "danger";
-  compact?: boolean;
+  variant?: ButtonVariant;
   disabled?: boolean;
+  compact?: boolean;
+  icon?: AppIconName;
+  accessibilityLabel?: string;
 }) {
   const variant = props.variant ?? "primary";
-  const compact = props.compact ?? false;
-
   const bg = () => {
-    if (props.disabled) return appTheme().colors.border;
-    if (variant === "primary") return appTheme().colors.actionPrimary;
-    if (variant === "danger") return appTheme().colors.negative;
+    const c = appTheme().colors;
+    if (variant === "primary") return props.disabled ? c.disabledPrimary : c.actionPrimary;
+    if (variant === "danger") return c.negative;
+    if (variant === "subtle") return c.actionPrimarySubtle;
+    if (variant === "dark") return c.surfaceStrong;
     if (variant === "ghost") return "transparent";
-    return appTheme().colors.surface;
+    return c.surface;
   };
-  const borderCol = () => {
-    if (props.disabled) return appTheme().colors.border;
-    if (variant === "primary") return appTheme().colors.actionPrimary;
-    if (variant === "danger") return appTheme().colors.negative;
-    if (variant === "ghost") return "transparent";
-    return appTheme().colors.border;
+  const fg = () => {
+    const c = appTheme().colors;
+    if (variant === "primary") return props.disabled ? c.disabledPrimaryText : c.onActionPrimary;
+    if (variant === "danger") return c.onDanger;
+    if (variant === "subtle") return c.onActionPrimarySubtle;
+    if (variant === "dark") return c.onSurfaceStrong;
+    if (variant === "outlinePrimary") return c.actionPrimary;
+    return c.textPrimary;
   };
-  const textCol = () => {
-    if (props.disabled) return appTheme().colors.textTertiary;
-    if (variant === "primary") return appTheme().colors.onActionPrimary;
-    if (variant === "danger") return appTheme().colors.onDanger;
-    return appTheme().colors.textPrimary;
+  const border = () => {
+    const c = appTheme().colors;
+    if (variant === "outlinePrimary") return c.actionPrimary;
+    if (variant === "secondary" || variant === "surface") return c.border;
+    return bg();
   };
-
   return (
     <Button
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       disabled={props.disabled}
-      onPress={props.onPress}
+      onPress={() => {
+        hapticLight();
+        props.onPress();
+      }}
       style={{
-        minHeight: compact ? 44 : 52,
         backgroundColor: bg(),
-        borderColor: borderCol(),
-        borderWidth: variant === "ghost" ? 0 : 1,
-        borderRadius: appTheme().radii.md,
-        paddingVertical: compact ? 8 : 12,
-        paddingHorizontal: compact ? 12 : 16,
+        borderColor: border(),
+        borderWidth: variant === "primary" || variant === "danger" || variant === "subtle" || variant === "dark" || variant === "ghost" ? 0 : 1,
+        borderRadius: props.compact ? 10 : 14,
+        minHeight: props.compact ? 38 : 48,
+        paddingVertical: props.compact ? 8 : 12,
+        paddingHorizontal: props.compact ? 12 : 16,
         alignItems: "center",
         justifyContent: "center",
+        flexDirection: "row",
+        gap: 8,
+        opacity: props.disabled && variant !== "primary" ? 0.5 : 1,
       }}
     >
+      <If when={props.icon}>
+        {(ic) => <AppIcon name={ic()} size={props.compact ? 15 : 18} color={fg()} strokeWidth={2} />}
+      </If>
       <Text
         style={{
-          color: textCol(),
-          fontSize: compact ? 13 : appTheme().typography.button.fontSize,
-          lineHeight: compact ? 18 : appTheme().typography.button.lineHeight,
-          fontWeight: appTheme().typography.button.fontWeight,
+          color: fg(),
+          fontSize: props.compact ? 13 : 15,
+          lineHeight: props.compact ? 17 : 19,
+          fontWeight: "600",
         }}
       >
         {props.label}
@@ -264,8 +485,120 @@ export function FresnicaButton(props: {
   );
 }
 
+export function StatusPill(props: {
+  label: string;
+  tone?: "primary" | "warning" | "danger" | "neutral";
+}) {
+  const tone = props.tone ?? "neutral";
+  const bg = () => {
+    if (tone === "primary") return appTheme().colors.actionPrimarySubtle;
+    if (tone === "warning") return appTheme().colors.warningMuted;
+    if (tone === "danger") return appTheme().colors.negativeMuted;
+    return appTheme().colors.surfaceMuted;
+  };
+  const fg = () => {
+    if (tone === "primary") return appTheme().colors.onActionPrimarySubtle;
+    if (tone === "warning") return appTheme().colors.warning;
+    if (tone === "danger") return appTheme().colors.negative;
+    return appTheme().colors.textSecondary;
+  };
+  return (
+    <View
+      style={{
+        backgroundColor: bg(),
+        borderRadius: appTheme().radii.pill,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+      }}
+    >
+      <Text style={{ color: fg(), fontSize: 11, fontWeight: "700" }}>{props.label}</Text>
+    </View>
+  );
+}
+
+export function SelectPill(props: {
+  label: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Button
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      onPress={() => {
+        hapticLight();
+        props.onPress();
+      }}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: appTheme().colors.border,
+        backgroundColor: appTheme().colors.surface,
+      }}
+    >
+      <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+        {props.label}
+      </Text>
+      <AppIcon name="chevronDown" size={15} color={appTheme().colors.textSecondary} strokeWidth={2} />
+    </Button>
+  );
+}
+
+export function SearchBar(props: {
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        minHeight: 46,
+        paddingHorizontal: 14,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: appTheme().colors.separatorSubtle,
+        backgroundColor: appTheme().colors.surface,
+      }}
+    >
+      <AppIcon name="search" size={18} color={appTheme().colors.textSecondary} strokeWidth={1.9} />
+      <Input
+        accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
+        placeholder={props.placeholder}
+        value={props.value}
+        onChange={(e) => props.onChange(e.value)}
+        style={{
+          flex: 1,
+          borderWidth: 0,
+          paddingVertical: 8,
+          paddingHorizontal: 0,
+          fontSize: 15,
+          color: appTheme().colors.textPrimary,
+          backgroundColor: appTheme().colors.surface,
+        }}
+      />
+      <If when={props.value.length > 0}>
+        <Button
+          accessibilityLabel="Clear search"
+          onPress={() => props.onChange("")}
+          style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+        >
+          <AppIcon name="x" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
+        </Button>
+      </If>
+    </View>
+  );
+}
+
 export function SegmentedControl<T extends string>(props: {
-  options: Array<{ id: T; label: string }>;
+  options: { id: T; label: string }[];
   selected: T;
   onSelect: (id: T) => void;
 }) {
@@ -273,42 +606,42 @@ export function SegmentedControl<T extends string>(props: {
     <View
       style={{
         flexDirection: "row",
-        gap: 4,
         padding: 4,
-        borderRadius: appTheme().radii.lg,
+        borderRadius: 14,
         borderWidth: 1,
-        borderColor: appTheme().colors.border,
+        borderColor: appTheme().colors.separatorSubtle,
         backgroundColor: appTheme().colors.surface,
+        gap: 2,
       }}
     >
       <Each of={props.options} key={(o) => o.id}>
         {(opt) => (
           <Button
-            onPress={() => props.onSelect(opt().id)}
+            accessibilityLabel={opt().label}
+            onPress={() => {
+              hapticLight();
+              props.onSelect(opt().id);
+            }}
             style={{
               flex: 1,
-              minWidth: 0,
-              minHeight: 44,
-              paddingVertical: 8,
-              paddingHorizontal: 8,
-              borderRadius: appTheme().radii.md,
+              minHeight: 38,
+              borderRadius: 10,
               alignItems: "center",
               justifyContent: "center",
+              paddingHorizontal: 8,
               backgroundColor:
                 props.selected === opt().id
                   ? appTheme().colors.actionPrimarySubtle
-                  : "transparent",
+                  : appTheme().colors.surface,
             }}
           >
             <Text
               style={{
-                textAlign: "center",
-                fontSize: 13,
-                lineHeight: 17,
-                fontWeight: props.selected === opt().id ? "700" : "500",
+                fontSize: 14,
+                fontWeight: props.selected === opt().id ? "600" : "500",
                 color:
                   props.selected === opt().id
-                    ? appTheme().colors.onActionPrimarySubtle
+                    ? appTheme().colors.textPrimary
                     : appTheme().colors.textSecondary,
               }}
             >
@@ -323,39 +656,47 @@ export function SegmentedControl<T extends string>(props: {
 
 export function SelectableChip(props: {
   label: string;
-  selected?: boolean;
+  selected: boolean;
   onPress: () => void;
+  removable?: boolean;
 }) {
   return (
     <Button
-      onPress={props.onPress}
+      accessibilityLabel={props.label}
+      onPress={() => {
+        hapticLight();
+        props.onPress();
+      }}
       style={{
-        minHeight: 36,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: appTheme().radii.pill,
-        borderWidth: 1,
-        borderColor: props.selected
-          ? appTheme().colors.actionPrimaryOutline
-          : appTheme().colors.border,
-        backgroundColor: props.selected
-          ? appTheme().colors.actionPrimarySubtle
-          : appTheme().colors.surface,
+        flexDirection: "row",
         alignItems: "center",
-        justifyContent: "center",
+        gap: 6,
+        backgroundColor: appTheme().colors.surface,
+        borderColor: props.selected ? appTheme().colors.actionPrimary : appTheme().colors.border,
+        borderWidth: 1,
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        minHeight: 38,
       }}
     >
       <Text
         style={{
-          fontSize: 12,
+          color: props.selected ? appTheme().colors.actionPrimary : appTheme().colors.textPrimary,
+          fontSize: 13,
           fontWeight: "600",
-          color: props.selected
-            ? appTheme().colors.onActionPrimarySubtle
-            : appTheme().colors.textPrimary,
         }}
       >
         {props.label}
       </Text>
+      <If when={Boolean(props.removable)}>
+        <AppIcon
+          name="x"
+          size={13}
+          color={props.selected ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary}
+          strokeWidth={2.2}
+        />
+      </If>
     </Button>
   );
 }
@@ -363,31 +704,42 @@ export function SelectableChip(props: {
 export function ListRow(props: {
   title: string;
   subtitle?: string;
+  value?: string;
   leading?: JSX.Element;
-  trailingText?: string;
-  chevron?: boolean;
+  trailing?: JSX.Element;
+  navigation?: boolean;
+  appearance?: "default" | "settings";
+  last?: boolean;
+  selected?: boolean;
   onPress?: () => void;
-  actionButton?: JSX.Element;
+  accessibilityLabel?: string;
 }) {
-  const rowContent = (
+  const isSettings = props.appearance === "settings";
+  const rowContent = () => (
     <View
       style={{
+        minHeight: isSettings ? 60 : 56,
         flexDirection: "row",
         alignItems: "center",
-        justifyContent: "space-between",
-        paddingVertical: 10,
-        borderTopWidth: 1,
-        borderColor: appTheme().colors.separatorSubtle,
-        gap: appTheme().spacing.sm,
+        gap: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        borderBottomWidth: props.last ? 0 : 1,
+        borderBottomColor: appTheme().colors.separatorSubtle,
+        backgroundColor: props.selected
+          ? appTheme().colors.actionPrimarySubtle
+          : appTheme().colors.surface,
       }}
     >
       <If when={props.leading}>
-        {(lead) => <View>{lead()}</View>}
+        {(lead) => <View style={{ alignItems: "center", justifyContent: "center" }}>{lead()}</View>}
       </If>
       <View style={{ flex: 1, gap: 2 }}>
         <Text
           style={{
-            ...appTheme().typography.label,
+            fontSize: 15,
+            lineHeight: 20,
+            fontWeight: "600",
             color: appTheme().colors.textPrimary,
           }}
         >
@@ -397,7 +749,8 @@ export function ListRow(props: {
           {(sub) => (
             <Text
               style={{
-                ...appTheme().typography.caption,
+                fontSize: 12,
+                lineHeight: 16,
                 color: appTheme().colors.textSecondary,
               }}
             >
@@ -406,77 +759,90 @@ export function ListRow(props: {
           )}
         </If>
       </View>
-      <If when={props.trailingText}>
-        {(tr) => (
+      <If when={props.value}>
+        {(val) => (
           <Text
             style={{
-              ...appTheme().typography.label,
-              color: appTheme().colors.textPrimary,
+              fontSize: 13,
+              lineHeight: 18,
+              color: appTheme().colors.textSecondary,
             }}
           >
-            {tr()}
+            {val()}
           </Text>
         )}
       </If>
-      {props.actionButton}
-      <If when={props.chevron}>
-        <Text style={{ fontSize: 16, color: appTheme().colors.textTertiary }}>›</Text>
+      <If
+        when={props.trailing}
+        else={
+          <If when={Boolean(props.navigation)}>
+            <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
+          </If>
+        }
+      >
+        {(tr) => <View style={{ alignItems: "flex-end", justifyContent: "center" }}>{tr()}</View>}
       </If>
     </View>
   );
 
   if (props.onPress) {
     return (
-      <Button onPress={props.onPress} style={{ width: "100%" }}>
-        {rowContent}
+      <Button
+        accessibilityLabel={props.accessibilityLabel ?? props.title}
+        onPress={() => {
+          hapticLight();
+          props.onPress?.();
+        }}
+        style={{ width: "100%" }}
+      >
+        {rowContent()}
       </Button>
     );
   }
-  return rowContent;
+  return rowContent();
 }
 
-export function SwitchRow(props: {
-  label: string;
+export function AppSwitchRow(props: {
+  title: string;
   subtitle?: string;
   checked: boolean;
-  onChange: (checked: boolean) => void;
+  onChange: (value: boolean) => void;
+  last?: boolean;
 }) {
   return (
     <View
       style={{
+        minHeight: 58,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        paddingVertical: 8,
-        gap: appTheme().spacing.md,
+        gap: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        borderBottomWidth: props.last ? 0 : 1,
+        borderBottomColor: appTheme().colors.separatorSubtle,
+        backgroundColor: appTheme().colors.surface,
       }}
     >
       <View style={{ flex: 1, gap: 2 }}>
-        <Text
-          style={{
-            ...appTheme().typography.label,
-            color: appTheme().colors.textPrimary,
-          }}
-        >
-          {props.label}
+        <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+          {props.title}
         </Text>
         <If when={props.subtitle}>
           {(sub) => (
-            <Text
-              style={{
-                ...appTheme().typography.caption,
-                color: appTheme().colors.textSecondary,
-              }}
-            >
+            <Text style={{ fontSize: 12, lineHeight: 16, color: appTheme().colors.textSecondary }}>
               {sub()}
             </Text>
           )}
         </If>
       </View>
       <Switch
-        accessibilityLabel={props.label}
+        accessibilityLabel={props.title}
         checked={props.checked}
-        onChange={(e) => props.onChange(e.checked)}
+        onChange={(e) => {
+          hapticLight();
+          props.onChange(e.checked);
+        }}
         trackStyle={{
           width: 48,
           height: 28,
@@ -499,134 +865,6 @@ export function SwitchRow(props: {
   );
 }
 
-export function hapticLight(): void {
-  try {
-    Haptics.impact("light");
-  } catch {
-    // Ignore on platforms without haptics
-  }
-}
-
-export function hapticSuccess(): void {
-  try {
-    Haptics.notification("success");
-  } catch {
-    // Ignore on platforms without haptics
-  }
-}
-
-export function SubpageHeader(props: {
-  title: string;
-  subtitle?: string;
-  onBack: () => void;
-  right?: JSX.Element;
-}) {
-  return (
-    <View
-      style={{
-        minHeight: 48,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingBottom: 8,
-        borderBottomWidth: 1,
-        borderColor: appTheme().colors.separatorSubtle,
-        gap: 8,
-      }}
-    >
-      <FresnicaButton
-        label="Back"
-        variant="ghost"
-        compact={true}
-        onPress={() => {
-          hapticLight();
-          props.onBack();
-        }}
-      />
-      <View style={{ flex: 1, alignItems: "center" }}>
-        <Text
-          style={{
-            ...appTheme().typography.sectionTitle,
-            color: appTheme().colors.textPrimary,
-          }}
-        >
-          {props.title}
-        </Text>
-        <If when={props.subtitle}>
-          {(sub) => (
-            <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>{sub()}</Text>
-          )}
-        </If>
-      </View>
-      <View style={{ minWidth: 52, alignItems: "flex-end" }}>
-        {props.right ?? <View style={{ width: 52 }} />}
-      </View>
-    </View>
-  );
-}
-
-export function ActionTile(props: {
-  glyph: string;
-  label: string;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Button
-      disabled={props.disabled}
-      accessibilityLabel={props.label}
-      onPress={() => {
-        hapticLight();
-        props.onPress();
-      }}
-      style={{
-        flex: 1,
-        minHeight: 68,
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 6,
-        paddingVertical: 10,
-        paddingHorizontal: 6,
-        borderRadius: appTheme().radii.md,
-        backgroundColor: appTheme().colors.surface,
-        borderWidth: 1,
-        borderColor: appTheme().colors.border,
-        opacity: props.disabled ? 0.5 : 1,
-      }}
-    >
-      <View
-        style={{
-          width: 30,
-          height: 30,
-          borderRadius: 15,
-          backgroundColor: appTheme().colors.actionPrimarySubtle,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Text
-          style={{
-            fontSize: 15,
-            fontWeight: "700",
-            color: appTheme().colors.onActionPrimarySubtle,
-          }}
-        >
-          {props.glyph}
-        </Text>
-      </View>
-      <Text
-        style={{
-          fontSize: 12,
-          fontWeight: "600",
-          color: appTheme().colors.textPrimary,
-        }}
-      >
-        {props.label}
-      </Text>
-    </Button>
-  );
-}
-
 export function BottomSheet(props: {
   open: boolean;
   title: string;
@@ -645,9 +883,7 @@ export function BottomSheet(props: {
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      backdropStyle={{
-        backgroundColor: appTheme().colors.overlayBackdrop,
-      }}
+      backdropStyle={{ backgroundColor: appTheme().colors.overlayBackdrop }}
       grabberStyle={{
         width: 38,
         height: 4,
@@ -661,125 +897,270 @@ export function BottomSheet(props: {
         width: "100%",
         maxHeight: "86%",
         backgroundColor: appTheme().colors.surface,
-        borderTopLeftRadius: appTheme().radii.lg,
-        borderTopRightRadius: appTheme().radii.lg,
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
         borderTopWidth: 1,
-        borderColor: appTheme().colors.border,
-        paddingHorizontal: appTheme().spacing.md,
+        borderColor: appTheme().colors.separatorSubtle,
         paddingTop: 6,
-        paddingBottom: 20,
+        paddingBottom: "env(safe-area-inset-bottom)",
       }}
     >
-      <View style={{ gap: appTheme().spacing.sm }}>
+      <Scroll style={{ maxHeight: 560 }}>
         <View
           style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            paddingBottom: appTheme().spacing.sm,
-            borderBottomWidth: 1,
-            borderColor: appTheme().colors.separatorSubtle,
+            paddingHorizontal: 18,
+            paddingTop: 6,
+            paddingBottom: 28,
+            gap: 14,
+            backgroundColor: appTheme().colors.surface,
           }}
         >
-          <Text
+          <View
             style={{
-              ...appTheme().typography.sectionTitle,
-              color: appTheme().colors.textPrimary,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
             }}
           >
-            {props.title}
-          </Text>
-          <FresnicaButton label="Close" variant="ghost" compact={true} onPress={props.onClose} />
+            <Text
+              style={{
+                fontSize: 18,
+                lineHeight: 22,
+                fontWeight: "700",
+                color: appTheme().colors.textPrimary,
+              }}
+            >
+              {props.title}
+            </Text>
+            <IconButton
+              icon="x"
+              accessibilityLabel="Dismiss"
+              onPress={props.onClose}
+              size={18}
+              color={appTheme().colors.textSecondary}
+            />
+          </View>
+          {props.children}
         </View>
-        <Scroll style={{ maxHeight: 520 }}>
-          <View style={{ gap: 10, paddingBottom: 8 }}>{props.children}</View>
-        </Scroll>
-      </View>
+      </Scroll>
     </Sheet>
+  );
+}
+
+export function StatusToast(props: { message: string; onDismiss: () => void }) {
+  return (
+    <View
+      style={{
+        marginHorizontal: 12,
+        marginVertical: 6,
+        backgroundColor: appTheme().colors.surfaceStrong,
+        borderRadius: 12,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        borderWidth: 1,
+        borderColor: appTheme().colors.border,
+      }}
+    >
+      <Text
+        style={{
+          flex: 1,
+          fontSize: 13,
+          lineHeight: 18,
+          color: appTheme().colors.onSurfaceStrong,
+          fontWeight: "500",
+        }}
+      >
+        {props.message}
+      </Text>
+      <Button
+        accessibilityLabel="Dismiss notification"
+        onPress={props.onDismiss}
+        style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+      >
+        <AppIcon name="x" size={16} color={appTheme().colors.onSurfaceStrongMuted} strokeWidth={2} />
+      </Button>
+    </View>
+  );
+}
+
+export function CopyAddressButton(props: { address: string; label?: string }) {
+  return (
+    <Button
+      accessibilityLabel={props.label ?? "Copy address"}
+      onPress={() => {
+        hapticLight();
+        void Clipboard.writeText(props.address);
+        statusBanner.set("Copied address");
+      }}
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: 10,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <AppIcon name="copy" size={18} color={appTheme().colors.textSecondary} strokeWidth={1.85} />
+    </Button>
+  );
+}
+
+export function ReviewDetails(props: {
+  title: string;
+  rows: { label: string; value: string }[];
+}) {
+  return (
+    <GroupedCard>
+      <View
+        style={{
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+          borderBottomWidth: 1,
+          borderBottomColor: appTheme().colors.separatorSubtle,
+        }}
+      >
+        <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+          {props.title}
+        </Text>
+      </View>
+      <Each of={props.rows} key={(r) => r.label}>
+        {(row) => (
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              borderBottomWidth: 1,
+              borderBottomColor: appTheme().colors.separatorSubtle,
+            }}
+          >
+            <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+              {row().label}
+            </Text>
+            <Text
+              style={{
+                fontSize: 13,
+                color: appTheme().colors.textPrimary,
+                fontWeight: "600",
+                flexShrink: 1,
+              }}
+            >
+              {row().value}
+            </Text>
+          </View>
+        )}
+      </Each>
+    </GroupedCard>
   );
 }
 
 export function TransactionResult(props: {
   title: string;
-  summary: string;
-  hash: string;
+  hash?: string;
+  subtitle?: string;
+  summary?: string;
   ledger?: number;
-  network: "testnet" | "mainnet";
+  network?: string;
   onDone: () => void;
 }) {
-  const explorerUrl = () =>
-    `https://stellar.expert/explorer/${props.network === "mainnet" ? "public" : "testnet"}/tx/${props.hash}`;
   return (
-    <FresnicaCard gap={10}>
-      <View
-        style={{
-          alignSelf: "flex-start",
-          paddingHorizontal: 10,
-          paddingVertical: 4,
-          borderRadius: appTheme().radii.pill,
-          backgroundColor: appTheme().colors.positiveMuted,
-        }}
-      >
-        <Text
+    <FresnicaCard gap={14}>
+      <View style={{ alignItems: "center", gap: 8, paddingVertical: 6 }}>
+        <View
           style={{
-            fontSize: 12,
-            fontWeight: "700",
-            color: appTheme().colors.positive,
+            width: 48,
+            height: 48,
+            borderRadius: 24,
+            backgroundColor: appTheme().colors.actionPrimarySubtle,
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
+          <AppIcon name="check" size={24} color={appTheme().colors.primary} strokeWidth={2.4} />
+        </View>
+        <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
           {props.title}
         </Text>
+        <If when={props.subtitle ?? props.summary}>
+          {(sub) => (
+            <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary, textAlign: "center" }}>
+              {sub()}
+            </Text>
+          )}
+        </If>
+        <If when={props.ledger !== undefined}>
+          <Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>
+            {`Ledger ${props.ledger}${props.network ? ` · ${props.network}` : ""}`}
+          </Text>
+        </If>
       </View>
-      <Text style={{ ...appTheme().typography.label, color: appTheme().colors.textPrimary }}>
-        {props.summary}
-      </Text>
-      <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
-        {`Ledger ${props.ledger ?? "?"} · Hash: ${props.hash}`}
-      </Text>
-      <Text style={{ fontSize: 11, color: appTheme().colors.incoming }}>
-        {explorerUrl()}
-      </Text>
-      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-        <FresnicaButton
-          label="Copy hash"
-          variant="secondary"
-          compact={true}
-          onPress={() => {
-            void Clipboard.writeText(props.hash);
-            statusBanner.set("Copied transaction hash");
-          }}
-        />
-        <FresnicaButton
-          label="Copy explorer link"
-          variant="secondary"
-          compact={true}
-          onPress={() => {
-            void Clipboard.writeText(explorerUrl());
-            statusBanner.set("Copied Stellar Expert link");
-          }}
-        />
-        <FresnicaButton label="Done" variant="primary" compact={true} onPress={props.onDone} />
+      <If when={props.hash}>
+        {(h) => (
+          <View
+            style={{
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: appTheme().colors.surfaceMuted,
+              gap: 4,
+            }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "600", color: appTheme().colors.textTertiary }}>
+              Transaction hash
+            </Text>
+            <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>{h()}</Text>
+          </View>
+        )}
+      </If>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <If when={props.hash}>
+          {(h) => (
+            <View style={{ flex: 1 }}>
+              <FresnicaButton
+                label="Copy hash"
+                variant="secondary"
+                icon="copy"
+                onPress={() => {
+                  void Clipboard.writeText(h());
+                  statusBanner.set("Copied transaction hash");
+                }}
+              />
+            </View>
+          )}
+        </If>
+        <View style={{ flex: 1 }}>
+          <FresnicaButton label={t("common.done")} onPress={props.onDone} />
+        </View>
       </View>
     </FresnicaCard>
   );
 }
 
-export function StateView(props: { title: string; message: string }) {
+export function StateView(props: { title: string; message: string; icon?: AppIconName }) {
   return (
     <View
       style={{
-        padding: appTheme().spacing.md,
-        borderRadius: appTheme().radii.md,
+        padding: 20,
+        borderRadius: 16,
         backgroundColor: appTheme().colors.surfaceMuted,
-        gap: 4,
+        alignItems: "center",
+        gap: 6,
       }}
     >
-      <Text style={{ ...appTheme().typography.label, color: appTheme().colors.textPrimary }}>
+      <If when={props.icon}>
+        {(ic) => <AppIcon name={ic()} size={22} color={appTheme().colors.textTertiary} strokeWidth={1.8} />}
+      </If>
+      <Text style={{ fontSize: 15, fontWeight: "600", color: appTheme().colors.textPrimary }}>
         {props.title}
       </Text>
-      <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.textSecondary }}>
-        {props.message}
-      </Text>
+      <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>{props.message}</Text>
     </View>
   );
 }
@@ -797,7 +1178,7 @@ export function FieldInput(props: {
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Text
           style={{
-            ...appTheme().typography.caption,
+            fontSize: 12,
             fontWeight: "600",
             color: appTheme().colors.textSecondary,
           }}
@@ -808,10 +1189,22 @@ export function FieldInput(props: {
           <Button
             accessibilityLabel={`Toggle ${props.label} visibility`}
             onPress={() => revealed.set(!revealed())}
-            style={{ paddingHorizontal: 6, paddingVertical: 2 }}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+            }}
           >
-            <Text style={{ fontSize: 11, fontWeight: "600", color: appTheme().colors.primary }}>
-              {revealed() ? "Hide" : "Show"}
+            <AppIcon
+              name={revealed() ? "eyeOff" : "eye"}
+              size={14}
+              color={appTheme().colors.primary}
+              strokeWidth={2}
+            />
+            <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.primary }}>
+              {revealed() ? t("common.hide") : t("common.show")}
             </Text>
           </Button>
         </If>
@@ -825,20 +1218,16 @@ export function FieldInput(props: {
         style={{
           borderColor: appTheme().colors.border,
           borderWidth: 1,
-          borderRadius: appTheme().radii.md,
-          paddingVertical: 10,
-          paddingHorizontal: 12,
+          borderRadius: 12,
+          paddingVertical: 11,
+          paddingHorizontal: 13,
           color: appTheme().colors.textPrimary,
           backgroundColor: appTheme().colors.background,
-          fontSize: 14,
+          fontSize: 15,
         }}
       />
     </View>
   );
 }
 
-// Re-export legacy names cleanly if needed during incremental updates
-export {
-  FresnicaCard as Card,
-  FresnicaButton as PrimaryButton,
-};
+export { FresnicaCard as Card, FresnicaButton as PrimaryButton };
