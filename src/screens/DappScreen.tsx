@@ -43,6 +43,7 @@ import {
   ensureDappIcon,
   fetchDappCatalog,
   grantDapp,
+  inspectAuthEntryXdr,
   inspectExternalXdr,
   isDappOriginGranted,
   network,
@@ -54,6 +55,8 @@ import {
   selectedWallet,
   shortAddress,
   signExternalXdr,
+  signAuthEntry,
+  signAuthEntryWithBiometrics,
   signExternalXdrWithBiometrics,
   signSep53Message,
   signSep53WithBiometrics,
@@ -729,13 +732,25 @@ interface PendingPermissionUi {
 }
 
 interface PendingSignUi {
-  kind: "transaction" | "message";
+  kind: "transaction" | "message" | "authorization";
   origin: string;
   transactionXdr?: string;
+  authEntryXdr?: string;
   decoded?: {
+    isFeeBump?: boolean;
+    feeSource?: string;
+    innerFeeStroops?: number;
     feeStroops: number;
     sequence: number;
     operations: string[];
+    operationSummaries?: string[];
+  };
+  authDecoded?: {
+    kind: string;
+    contractId?: string;
+    functionName?: string;
+    nonce?: string;
+    signatureExpirationLedger?: number;
   };
   message?: string;
   encoding?: "base64" | "hex";
@@ -839,9 +854,13 @@ export function DappBrowserScreen() {
           origin: decision.origin,
           transactionXdr: decision.transactionXdrBase64,
           decoded: {
+            isFeeBump: info.isFeeBump,
+            feeSource: info.feeSource,
+            innerFeeStroops: info.innerFeeStroops,
             feeStroops: info.feeStroops,
             sequence: info.sequence,
             operations: info.operations,
+            operationSummaries: (info.operationDetails ?? []).map((d) => d.summary),
           },
         });
       } catch (err) {
@@ -860,6 +879,30 @@ export function DappBrowserScreen() {
         message: decision.message,
         encoding: decision.encoding,
       });
+      return;
+    }
+    if (decision.kind === "sign-authorization") {
+      signError.set(null);
+      dappPasscode.set("");
+      try {
+        const authInfo = inspectAuthEntryXdr(decision.preimage);
+        pendingSign.set({
+          kind: "authorization",
+          origin: decision.origin,
+          authEntryXdr: decision.preimage,
+          authDecoded: {
+            kind: authInfo.kind,
+            contractId: authInfo.contractId,
+            functionName: authInfo.functionName,
+            nonce: authInfo.nonce,
+            signatureExpirationLedger: authInfo.signatureExpirationLedger,
+          },
+        });
+      } catch (err) {
+        const reply = session?.finishSign({ status: "failed", error: "invalid-authorization" });
+        if (reply) sendReply(reply);
+        bridgeStatus.set(`Invalid authorization: ${err instanceof Error ? err.message : String(err)}`);
+      }
       return;
     }
     // Cleanly decline unsupported advanced requests so the dApp never hangs waiting for a reply
@@ -992,6 +1035,17 @@ export function DappBrowserScreen() {
       } else if (req.kind === "message" && req.message !== undefined) {
         const res = signSep53Message(req.message, pass);
         completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
+      } else if (req.kind === "authorization" && req.authEntryXdr) {
+        const summary = req.authDecoded?.functionName
+          ? `Auth ${req.authDecoded.functionName}`
+          : req.origin;
+        const res = signAuthEntry(req.authEntryXdr, pass, summary);
+        const reply = session?.finishSign({
+          status: "authorization-signed",
+          signature: res.signature,
+          signerAddress: res.signerAddress,
+        });
+        if (reply) sendReply(reply);
       }
       pendingSign.set(null);
       dappPasscode.set("");
@@ -1021,6 +1075,17 @@ export function DappBrowserScreen() {
       } else if (req.kind === "message" && req.message !== undefined) {
         const res = await signSep53WithBiometrics(req.message);
         completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
+      } else if (req.kind === "authorization" && req.authEntryXdr) {
+        const summary = req.authDecoded?.functionName
+          ? `Auth ${req.authDecoded.functionName}`
+          : req.origin;
+        const res = await signAuthEntryWithBiometrics(req.authEntryXdr, summary);
+        const reply = session?.finishSign({
+          status: "authorization-signed",
+          signature: res.signature,
+          signerAddress: res.signerAddress,
+        });
+        if (reply) sendReply(reply);
       }
       pendingSign.set(null);
       dappPasscode.set("");
@@ -1516,7 +1581,9 @@ export function DappBrowserScreen() {
         title={
           pendingSign()?.kind === "transaction"
             ? t("dapps.sign.txTitle")
-            : t("dapps.sign.msgTitle")
+            : pendingSign()?.kind === "authorization"
+              ? "Authorize Soroban Action"
+              : t("dapps.sign.msgTitle")
         }
         onClose={handleRejectSign}
       >
@@ -1524,7 +1591,15 @@ export function DappBrowserScreen() {
           {(req) => (
             <View style={{ gap: 12 }}>
               <ReviewDetails
-                title={req().kind === "transaction" ? "Transaction Details" : "Message Details"}
+                title={
+                  req().kind === "transaction"
+                    ? req().decoded?.isFeeBump
+                      ? "Fee-Bump Transaction Details"
+                      : "Transaction Details"
+                    : req().kind === "authorization"
+                      ? "Soroban Authorization Details"
+                      : "Message Details"
+                }
                 rows={
                   req().kind === "transaction"
                     ? [
@@ -1534,9 +1609,15 @@ export function DappBrowserScreen() {
                           label: t("dapps.account"),
                           value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
                         },
+                        ...(req().decoded?.isFeeBump && req().decoded?.feeSource
+                          ? [{ label: "Fee Payer", value: shortAddress(req().decoded!.feeSource!) }]
+                          : []),
                         {
                           label: t("dapps.sign.operations"),
-                          value: (req().decoded?.operations ?? []).join(", ") || "1",
+                          value:
+                            (req().decoded?.operationSummaries?.length
+                              ? req().decoded!.operationSummaries!.join(" · ")
+                              : (req().decoded?.operations ?? []).join(", ")) || "1",
                         },
                         {
                           label: t("dapps.sign.fee"),
@@ -1547,15 +1628,30 @@ export function DappBrowserScreen() {
                           value: String(req().decoded?.sequence ?? 0),
                         },
                       ]
-                    : [
-                        { label: t("dapps.sign.origin"), value: req().origin },
-                        { label: t("dapps.network"), value: networkDisplayLabel(network()) },
-                        {
-                          label: t("dapps.account"),
-                          value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
-                        },
-                        { label: t("dapps.sign.message"), value: req().message ?? "" },
-                      ]
+                    : req().kind === "authorization"
+                      ? [
+                          { label: t("dapps.sign.origin"), value: req().origin },
+                          { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                          { label: "Kind", value: req().authDecoded?.kind ?? "soroban-auth" },
+                          ...(req().authDecoded?.contractId
+                            ? [{ label: "Contract", value: shortAddress(req().authDecoded!.contractId!) }]
+                            : []),
+                          ...(req().authDecoded?.functionName
+                            ? [{ label: "Function", value: req().authDecoded!.functionName! }]
+                            : []),
+                          ...(req().authDecoded?.signatureExpirationLedger !== undefined
+                            ? [{ label: "Expires Ledger", value: String(req().authDecoded!.signatureExpirationLedger) }]
+                            : []),
+                        ]
+                      : [
+                          { label: t("dapps.sign.origin"), value: req().origin },
+                          { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                          {
+                            label: t("dapps.account"),
+                            value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
+                          },
+                          { label: t("dapps.sign.message"), value: req().message ?? "" },
+                        ]
                 }
               />
 

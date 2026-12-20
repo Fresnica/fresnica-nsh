@@ -982,7 +982,7 @@ export function AdvancedSettingsPage() {
         <ListRow
           appearance="settings"
           title={t("settings.appVersion")}
-          value="0.14.0"
+          value="0.15.0"
           last={true}
         />
       </GroupedCard>
@@ -1238,6 +1238,15 @@ export function PrivacySettingsPage() {
           </View>
         </View>
       </GroupedCard>
+      <GroupedCard>
+        <ListRow
+          appearance="settings"
+          leading={<SettingsIconTile name="shieldCheck" />}
+          title="Screen capture protection"
+          subtitle="Background privacy cover is active. OS-level screenshot blocking (Android FLAG_SECURE / iOS secure view) is not yet exposed by NSH 0.10.1."
+          value="Partial"
+        />
+      </GroupedCard>
     </SettingsPageShell>
   );
 }
@@ -1306,7 +1315,7 @@ export function AboutPage() {
   return (
     <SettingsPageShell title={t("settings.about")}>
       <GroupedCard>
-        <ListRow appearance="settings" title="Version" value="0.14.0" />
+        <ListRow appearance="settings" title="Version" value="0.15.0" />
         <ListRow appearance="settings" title="Wallet SDK" value={`v${sdkVersion().sdkApiVersion}`} />
         <ListRow
           appearance="settings"

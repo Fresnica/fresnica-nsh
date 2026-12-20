@@ -28,6 +28,10 @@ pub struct AssetBalance {
     pub balance: String,
     pub selling_liabilities: String,
     pub buying_liabilities: String,
+    pub limit: Option<String>,
+    pub is_authorized: Option<bool>,
+    pub is_authorized_to_maintain_liabilities: Option<bool>,
+    pub is_clawback_enabled: Option<bool>,
 }
 
 impl AssetBalance {
@@ -37,6 +41,14 @@ impl AssetBalance {
             balance: horizon_amount(value, "balance", true)?,
             selling_liabilities: horizon_amount(value, "selling_liabilities", false)?,
             buying_liabilities: horizon_amount(value, "buying_liabilities", false)?,
+            limit: text(value, "limit").map(str::to_owned),
+            is_authorized: value.get("is_authorized").and_then(JsonValue::as_bool),
+            is_authorized_to_maintain_liabilities: value
+                .get("is_authorized_to_maintain_liabilities")
+                .and_then(JsonValue::as_bool),
+            is_clawback_enabled: value
+                .get("is_clawback_enabled")
+                .and_then(JsonValue::as_bool),
         })
     }
 }
