@@ -1,3 +1,7 @@
+import { bytesToHex, fromBase64, toBase64, utf8fromString, utf8toString } from "./src/core/ref/bytes";
+import { createFreighterSession } from "./src/core/ref/freighterSession";
+import { buildBridgeReplyJs, buildNshFreighterInjectionScript, extractStrictHttpsOrigin, normalizeDappLaunchUrl } from "./src/core/dappBridgeScript";
+import { NETWORKS } from "./src/core/ref/networkPreferences";
 import { decodeStellarPublicKeyBytes, identiconDataUri, sep0033IdenticonSvg, sep0033Matrix } from "./src/ui/icons";
 import { isDustOperation } from "./src/screens/ActivityScreen";
 import { isDustHistory, isNormallyHiddenHistory } from "./src/core/historyDisplayVisibility";
@@ -11,6 +15,7 @@ import {
   resumeSession,
 } from "./src/core/sessionLockState";
 import { appLockEnabled, formatDisplayAmount, shouldAutoLockOnResume, useSystemSeparators, wallets } from "./src/state/wallet";
+import { FresnicaBridge } from "fresnica/native";
 import { expect, open, test } from "nsh/test";
 import {
   estimateFiat,
@@ -24,12 +29,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.13.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.14.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.13.0");
+  expect(aboutText).toContain("0.14.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -141,7 +146,20 @@ test("5. imports 12-word BIP-39 recovery phrase via Onboarding", async () => {
   expect(rendered).toContain("Your account is not activated");
 });
 
-test("6. manages strict https dApp grants in redb and cascades removal on Account Details delete", async () => {
+test("6. opens custom HTTPS URL without pre-granting and manages redb grants + cascade delete", async () => {
+  // Verify real redb bridge grant, revoke, and removeWallet cascade in isolated bridge
+  const b = new FresnicaBridge();
+  b.addWatchWallet("mainnet", "dApp Wallet", WATCH_ADDRESS);
+  b.grantDappOrigin("mainnet", "dApp Wallet", "https://app.stellar.org", JSON.stringify(["getPublicKey"]));
+  const g1 = JSON.parse(b.listDappGrants("mainnet", "dApp Wallet")) as { origin: string }[];
+  expect(g1.map((g) => g.origin)).toEqual(["https://app.stellar.org"]);
+  b.revokeDappOrigin("mainnet", "dApp Wallet", "https://app.stellar.org");
+  expect(JSON.parse(b.listDappGrants("mainnet", "dApp Wallet"))).toEqual([]);
+  b.grantDappOrigin("mainnet", "dApp Wallet", "https://app.stellar.org", JSON.stringify(["getPublicKey"]));
+  b.removeWallet("mainnet", "dApp Wallet");
+  expect(JSON.parse(b.listDappGrants("mainnet", "dApp Wallet"))).toEqual([]);
+
+  // Verify UI opening a custom URL does NOT pre-grant wallet access
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "dApp Wallet");
@@ -150,24 +168,8 @@ test("6. manages strict https dApp grants in redb and cascades removal on Accoun
 
   await app.press("dApps");
   await app.press("Open custom URL");
-  await app.press("Grant origin");
-  await app.press("My Apps");
-  expect(app.texts().join("\n")).toContain("app.stellar.org");
-
-  await app.press("More for https://app.stellar.org");
-  await app.press("Disconnect");
-  expect(app.texts().join("\n")).toContain("No connected dApps yet");
-
-  await app.press("Open custom URL");
-  await app.press("Grant origin");
-  expect(app.texts().join("\n")).toContain("app.stellar.org");
-
-  await app.press("Home");
-  await app.press("Actions");
-  await app.press("Account details");
-  await app.press("Delete Account");
-  await app.press("Confirm delete account");
-  await app.press("dApps");
+  await app.press("Open in browser");
+  await app.press("Close browser");
   await app.press("My Apps");
   expect(app.texts().join("\n")).toContain("No connected dApps yet");
 });
@@ -805,4 +807,198 @@ test("29. Ported ref-mobile homeAssetFilters and Home Asset Filters sheet work c
   expect(texts).toContain("Starred only");
   expect(texts).toContain("Hide zero balances");
   expect(texts).toContain("Manage assets");
+});
+
+test("30. Pure-TS bytes shim handles UTF-8, base64, hex, and rejects malformed base64", () => {
+  expect(toBase64(new Uint8Array(0))).toBe("");
+  expect(Array.from(fromBase64(""))).toEqual([]);
+  const sample = "Fresnica 钱包 🚀";
+  const b64 = toBase64(utf8fromString(sample));
+  expect(utf8toString(fromBase64(b64, { padding: true }))).toBe(sample);
+  expect(bytesToHex(new Uint8Array([0x00, 0x0f, 0xab, 0xff]))).toBe("000fabff");
+  expect(() => fromBase64("abc")).toThrow();
+  expect(() => fromBase64("AB==")).toThrow(); // non-canonical trailing bits
+});
+
+test("31. Verbatim ref-mobile createFreighterSession enforces full Freighter protocol", () => {
+  const origin = "https://mainnet.blend.capital";
+  const sel = {
+    accountId: "Main",
+    address: WATCH_ADDRESS,
+    networkId: "stellar-mainnet",
+    networkPassphrase: NETWORKS["stellar-mainnet"].networkPassphrase,
+    networkUrl: NETWORKS["stellar-mainnet"].horizonUrl,
+    revision: 1,
+  };
+  const session = createFreighterSession({
+    origin,
+    token: "fresnica-1",
+    initial: sel,
+    current: () => sel,
+    persistedAllowed: () => false,
+  });
+
+  // Wrong origin must be dropped
+  const dropped = session.receive(
+    JSON.stringify({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: 1, type: "REQUEST_CONNECTION_STATUS" }),
+    "https://evil.example/page",
+  );
+  expect(dropped.kind).toBe("drop");
+
+  // Connection status works before access grant
+  const conn = session.receive(
+    JSON.stringify({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: 2, type: "REQUEST_CONNECTION_STATUS" }),
+    `${origin}/pools`,
+  );
+  expect(conn.kind).toBe("respond");
+  if (conn.kind === "respond") {
+    expect(conn.response.source).toBe("FREIGHTER_EXTERNAL_MSG_RESPONSE");
+    expect(conn.response.messagedId).toBe(2);
+    expect(conn.response.isConnected).toBe(true);
+  }
+
+  // Allowed status is false before grant
+  const allowed0 = session.receive(
+    JSON.stringify({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: 3, type: "REQUEST_ALLOWED_STATUS" }),
+    origin,
+  );
+  expect(allowed0.kind === "respond" && allowed0.response.isAllowed).toBe(false);
+
+  // Public key is permission-gated
+  const pkDenied = session.receive(
+    JSON.stringify({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: 4, type: "REQUEST_PUBLIC_KEY" }),
+    origin,
+  );
+  expect(pkDenied.kind === "respond" && Boolean(pkDenied.response.error)).toBe(true);
+
+  // REQUEST_ACCESS triggers DappConnectSheet permission prompt
+  const accessReq = session.receive(
+    JSON.stringify({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: 5, type: "REQUEST_ACCESS" }),
+    origin,
+  );
+  expect(accessReq.kind).toBe("permission");
+
+  // Allow once approves session
+  const accessRes = session.resolvePermission(true);
+  expect(accessRes?.kind === "respond" && accessRes.response.publicKey === WATCH_ADDRESS).toBe(true);
+  expect(session.isReadConnected()).toBe(true);
+
+  // Network & details succeed after grant
+  const netDetails = session.receive(
+    JSON.stringify({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: 6, type: "REQUEST_NETWORK_DETAILS" }),
+    origin,
+  );
+  expect(netDetails.kind).toBe("respond");
+  if (netDetails.kind === "respond") {
+    expect(netDetails.response.networkDetails?.network).toBe("PUBLIC");
+    expect(netDetails.response.networkDetails?.networkPassphrase).toBe(
+      NETWORKS["stellar-mainnet"].networkPassphrase,
+    );
+  }
+
+  // SUBMIT_TRANSACTION -> sign-transaction -> finishSign
+  const fakeXdr = "AAAAAgAAAABtest";
+  const paddedXdr = toBase64(utf8fromString(fakeXdr));
+  const txDecision = session.receive(
+    JSON.stringify({
+      source: "FREIGHTER_EXTERNAL_MSG_REQUEST",
+      messageId: 7,
+      type: "SUBMIT_TRANSACTION",
+      transactionXdr: paddedXdr,
+    }),
+    origin,
+  );
+  expect(txDecision.kind).toBe("sign-transaction");
+  const signedXdr = toBase64(utf8fromString(`${fakeXdr}-signed`));
+  const txReply = session.finishSign({
+    status: "signed",
+    signedTransaction: signedXdr,
+    signerAddress: WATCH_ADDRESS,
+  });
+  expect(txReply?.signedTransaction).toBe(signedXdr);
+  expect(txReply?.signerAddress).toBe(WATCH_ADDRESS);
+
+  // SUBMIT_BLOB -> sign-message -> finishSign (base64 sig)
+  const blobDecision = session.receive(
+    JSON.stringify({
+      source: "FREIGHTER_EXTERNAL_MSG_REQUEST",
+      messageId: 8,
+      type: "SUBMIT_BLOB",
+      blob: "Hello Stellar",
+      blobEncoding: "utf8",
+      apiVersion: "5.0.0",
+    }),
+    origin,
+  );
+  expect(blobDecision.kind).toBe("sign-message");
+  const sig64 = new Uint8Array(64).fill(0xab);
+  const msgReply = session.finishSign({
+    status: "message-signed",
+    signedBlob: toBase64(sig64),
+    signerAddress: WATCH_ADDRESS,
+  });
+  expect(msgReply?.signedBlob).toBe(toBase64(sig64));
+  expect(msgReply?.signerAddress).toBe(WATCH_ADDRESS);
+
+  // Disconnect revokes access
+  session.disconnectAccess();
+  expect(session.isReadConnected()).toBe(false);
+});
+
+test("32. dappBridgeScript extracts strict HTTPS origins and injects Freighter markers", () => {
+  expect(extractStrictHttpsOrigin("https://mainnet.blend.capital/pools?tab=all#top")).toBe(
+    "https://mainnet.blend.capital",
+  );
+  expect(extractStrictHttpsOrigin("http://insecure.example.com")).toBeNull();
+  expect(extractStrictHttpsOrigin("https://user:pass@evil.example.com")).toBeNull();
+  expect(normalizeDappLaunchUrl("app.soroswap.finance")).toBe("https://app.soroswap.finance/");
+
+  const script = buildNshFreighterInjectionScript();
+  expect(script).toContain("window.freighter = true;");
+  expect(script).toContain('stellar.provider = "freighter";');
+  expect(script).toContain("FREIGHTER_EXTERNAL_MSG_REQUEST");
+  expect(script).toContain("FREIGHTER_EXTERNAL_MSG_RESPONSE");
+  expect(script).toContain("window.freighterApi =");
+  expect(script).toContain("window.nsh");
+
+  const replyJs = buildBridgeReplyJs({
+    source: "FREIGHTER_EXTERNAL_MSG_RESPONSE",
+    messagedId: 42,
+    isConnected: true,
+  });
+  expect(replyJs).toContain("__fresnicaDeliverBridgeResponse");
+  expect(replyJs).toContain("42");
+});
+
+test("33. DappDiscoverScreen preserves catalog category order and DappBrowserScreen opens compact browser menu", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "DappWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("dApps");
+  const discTexts = app.texts();
+  const defiIdx = discTexts.indexOf("defi");
+  const bridgeIdx = discTexts.indexOf("bridge");
+  expect(defiIdx).toBeGreaterThan(-1);
+  expect(bridgeIdx).toBeGreaterThan(defiIdx);
+
+  // Opening Blend launches browser immediately (no pre-grant gate) with compact header
+  await app.press("Blend");
+  const browserTexts = app.texts().join("\n");
+  expect(browserTexts).toContain("Blend");
+  expect(browserTexts).toContain("https://mainnet.blend.capital");
+  // Old cramped toolbar buttons are gone from top header
+  expect(browserTexts).not.toContain("Disconnect");
+
+  // Open Browser Menu sheet
+  await app.press("Browser menu");
+  const menuTexts = app.texts().join("\n");
+  expect(menuTexts).toContain("Back");
+  expect(menuTexts).toContain("Forward");
+  expect(menuTexts).toContain("Reload");
+  expect(menuTexts).toContain("Not connected");
+  expect(menuTexts).toContain("Copy URL");
+  expect(menuTexts).toContain("Share link");
 });

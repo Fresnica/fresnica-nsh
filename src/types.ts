@@ -1,3 +1,6 @@
+import type { BalanceLine } from "./core/ref/balanceTypes";
+import type { HistoryEntry } from "./core/ref/historyTypes";
+import type { StellarAccountState } from "./core/ref/stellarTypes";
 export type NetworkId = "testnet" | "mainnet";
 export type ThemeMode = "light" | "dark";
 export type TabId = "home" | "activity" | "dapps" | "settings";
@@ -82,6 +85,8 @@ export interface BalanceSnapshot {
   signers?: LedgerSignerInfo[];
   xlmBalance: string;
   assets: BalanceAsset[];
+  accountState?: StellarAccountState;
+  balanceLines?: BalanceLine[];
   warning?: string;
 }
 
@@ -96,6 +101,7 @@ export interface HistoryOperation {
   amount?: string | null;
   asset?: string | null;
   summary: string;
+  entry?: HistoryEntry;
 }
 
 export interface HistorySnapshot {

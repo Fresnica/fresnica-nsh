@@ -6,6 +6,10 @@ import { rustBackend } from "nsh-secure-storage/rust";
 import { locale, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
 import {
+  NETWORKS,
+  normalizeHorizonEndpoint,
+} from "../core/ref/networkPreferences";
+import {
   formatHomeAmount,
 } from "../core/formatHomeAmount";
 import {
@@ -354,11 +358,31 @@ export async function probeHorizonNode(
   return res;
 }
 
+export function activeHorizonUrl(): string {
+  const cfgUrl = networkConfig()?.horizonUrl?.trim();
+  if (cfgUrl) return cfgUrl;
+  const nodes = networkNodes();
+  const net = network();
+  const netId = net === "mainnet" ? "stellar-mainnet" : "stellar-testnet";
+  if (nodes) {
+    const selected = net === "mainnet" ? nodes.mainnet.activeEndpoint : nodes.testnet.activeEndpoint;
+    if (selected?.trim()) return selected.trim();
+  }
+  return NETWORKS[netId].horizonUrl;
+}
+
+export function isDappOriginGranted(origin: string): boolean {
+  const clean = origin.trim().replace(/\/+$/, "").toLowerCase();
+  if (!clean) return false;
+  return dappGrants().some((g) => g.origin.trim().replace(/\/+$/, "").toLowerCase() === clean);
+}
+
 export async function addHorizonNode(
   net: NetworkId,
   endpoint: string,
 ): Promise<{ nodes: NetworkNodesState; probe: NodeProbeResult; endpoint: string }> {
-  const raw = await getBridge().addHorizonNode(net, endpoint.trim());
+  const normalized = normalizeHorizonEndpoint(endpoint);
+  const raw = await getBridge().addHorizonNode(net, normalized);
   const res = JSON.parse(raw) as {
     nodes: NetworkNodesState;
     probe: NodeProbeResult;

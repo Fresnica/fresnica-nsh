@@ -1,12 +1,40 @@
-import { Clipboard, Image, Scroll, Text, View, WebView, computed, effect, signal, type WebViewRef } from "nsh";
+import {
+  Clipboard,
+  Image,
+  Scroll,
+  Text,
+  View,
+  WebView,
+  computed,
+  effect,
+  signal,
+  type WebViewNavigation,
+  type WebViewRef,
+} from "nsh";
+import { Share } from "nsh-extra";
 import { BackHandler } from "nsh/mobile";
 import { t } from "../i18n";
+import {
+  buildBridgeReplyJs,
+  buildNshFreighterInjectionScript,
+  extractStrictHttpsOrigin,
+  normalizeDappLaunchUrl,
+} from "../core/dappBridgeScript";
+import { bytesToHex, fromBase64 } from "../core/ref/bytes";
+import {
+  createFreighterSession,
+  type BridgeDecision,
+  type BridgeResponse,
+  type DappPublicSelection,
+} from "../core/ref/freighterSession";
+import { NETWORKS } from "../core/ref/networkPreferences";
 import {
   activeDappUrl,
   dappsStack,
   openDappInBrowser,
 } from "../state/navigation";
 import {
+  activeHorizonUrl,
   appTheme,
   canUseBiometricTxSigning,
   dappCatalog,
@@ -16,11 +44,13 @@ import {
   fetchDappCatalog,
   grantDapp,
   inspectExternalXdr,
+  isDappOriginGranted,
   network,
   recentDappUrls,
   recordRecentDapp,
   remoteDappIconsEnabled,
   revokeDapp,
+  selectWallet,
   selectedWallet,
   shortAddress,
   signExternalXdr,
@@ -28,31 +58,45 @@ import {
   signSep53Message,
   signSep53WithBiometrics,
   statusBanner,
+  visibleWallets,
+  walletDisplayName,
 } from "../state/wallet";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
+  AccountAvatar,
   AppIcon,
   BottomSheet,
   FieldInput,
   FresnicaButton,
-  FresnicaCard,
   GroupedCard,
   IconButton,
   ListRow,
   PrimaryTabHeader,
+  ReviewDetails,
   SearchBar,
   SegmentedControl,
   SelectableChip,
   StateView,
-  SubpageHeader,
 } from "../ui/components";
 
-const CURATED_LIST = [
+interface CuratedDappMeta {
+  id: string;
+  name: string;
+  category: string;
+  origin: string;
+  url: string;
+  description: string;
+  color: string;
+  iconUrl?: string;
+}
+
+const CURATED_LIST: CuratedDappMeta[] = [
   {
     id: "blend",
     name: "Blend",
     category: "defi",
     origin: "https://mainnet.blend.capital",
+    url: "https://mainnet.blend.capital",
     description: "A universal liquidity protocol primitive",
     color: "#1B8A5A",
   },
@@ -61,6 +105,7 @@ const CURATED_LIST = [
     name: "Cross Mesh",
     category: "bridge",
     origin: "https://app.stellar.org",
+    url: "https://app.stellar.org",
     description: "Bridge native USDC across supported blockchains",
     color: "#2563EB",
   },
@@ -69,59 +114,83 @@ const CURATED_LIST = [
     name: "Soroswap",
     category: "defi",
     origin: "https://app.soroswap.finance",
+    url: "https://app.soroswap.finance",
     description: "Decentralized token swap protocol on Soroban",
     color: "#6956C8",
   },
 ];
 
-const BRIDGE_JS = `
-(function() {
-  if (window.fresnica) return;
-  const pending = new Map();
-  let seq = 1;
-  window.__fresnicaReply = function(id, ok, payload) {
-    const entry = pending.get(String(id));
-    if (!entry) return;
-    pending.delete(String(id));
-    if (ok) entry.resolve(payload);
-    else entry.reject(new Error(String(payload || "Request rejected")));
-  };
-  function sendReq(method, extra) {
-    const id = String(seq++);
-    return new Promise(function(resolve, reject) {
-      pending.set(id, { resolve, reject });
-      window.nsh && window.nsh.postMessage(JSON.stringify(Object.assign({ id: id, method: method }, extra || {})));
-    });
-  }
-  window.fresnica = {
-    request: function(payload) {
-      return sendReq(payload.method, { message: payload.message || "", xdr: payload.xdr || "" });
-    }
-  };
-  window.freighterApi = {
-    isConnected: function() { return sendReq("isConnected"); },
-    getPublicKey: function() { return sendReq("getPublicKey"); },
-    getAddress: function() { return sendReq("getAddress"); },
-    getNetwork: function() { return sendReq("getNetwork"); },
-    signMessage: function(message) { return sendReq("signMessage", { message: String(message || "") }); },
-    signTransaction: function(xdr) { return sendReq("signTransaction", { xdr: String(xdr || "") }); }
-  };
-})();
-true;
-`;
+const FREIGHTER_BRIDGE_JS = buildNshFreighterInjectionScript();
 
-interface PendingRequest {
-  id: string;
-  origin: string;
-  method: "getPublicKey" | "getAddress" | "signMessage" | "signTransaction";
-  message: string;
-  xdr: string;
-  decodedSummary?: string;
+function resolveCatalogMeta(rawUrl: string): CuratedDappMeta | undefined {
+  const origin = extractStrictHttpsOrigin(rawUrl) ?? rawUrl.trim().replace(/\/+$/, "");
+  const lower = origin.toLowerCase();
+  const liveMatch = dappCatalog().find(
+    (d) => (extractStrictHttpsOrigin(d.origin) ?? d.origin).toLowerCase() === lower,
+  );
+  if (liveMatch) {
+    return {
+      id: liveMatch.id,
+      name: liveMatch.name,
+      category: liveMatch.category || "defi",
+      origin: extractStrictHttpsOrigin(liveMatch.origin) ?? liveMatch.origin,
+      url: liveMatch.url || liveMatch.origin,
+      description: liveMatch.description || origin.replace(/^https:\/\//, ""),
+      color: "#0F7954",
+      iconUrl: liveMatch.iconUrl ?? undefined,
+    };
+  }
+  return CURATED_LIST.find((d) => d.origin.toLowerCase() === lower);
+}
+
+function originHost(rawUrl: string): string {
+  const origin = extractStrictHttpsOrigin(rawUrl);
+  if (origin) return origin.replace(/^https:\/\//, "");
+  return rawUrl.replace(/^https?:\/\//, "").split("/")[0] || rawUrl;
+}
+
+function isReadOnlyWallet(w: { walletType: string } | null | undefined): boolean {
+  return !w || w.walletType.toLowerCase().includes("watch");
+}
+
+function networkDisplayLabel(net: "mainnet" | "testnet"): string {
+  return net === "mainnet" ? "Mainnet" : "Testnet";
+}
+
+function buildDappSelection(revision: number): DappPublicSelection | undefined {
+  const w = selectedWallet();
+  if (!w) return undefined;
+  const netId = network() === "mainnet" ? "stellar-mainnet" : "stellar-testnet";
+  return {
+    accountId: w.name,
+    address: w.address,
+    networkId: netId,
+    networkPassphrase: NETWORKS[netId].networkPassphrase,
+    networkUrl: activeHorizonUrl(),
+    revision,
+  };
+}
+
+async function shareTextOrCopy(text: string, copiedLabel: string): Promise<void> {
+  try {
+    await Share.show({ title: "Fresnica dApp", text });
+  } catch {
+    await Clipboard.writeText(text);
+    statusBanner.set(copiedLabel);
+  }
 }
 
 type DappTab = "discover" | "myApps" | "recent";
 
-function DappIconTile(props: { name: string; color: string; iconUrl?: string }) {
+function DappIconTile(props: {
+  name: string;
+  color: string;
+  iconUrl?: string;
+  size?: number;
+  radius?: number;
+}) {
+  const size = () => props.size ?? 44;
+  const radius = () => props.radius ?? 12;
   const cachedUri = () =>
     remoteDappIconsEnabled() && props.iconUrl ? dappIconCache()[props.iconUrl] : undefined;
   effect(() => {
@@ -136,15 +205,21 @@ function DappIconTile(props: { name: string; color: string; iconUrl?: string }) 
       else={
         <View
           style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
+            width: size(),
+            height: size(),
+            borderRadius: radius(),
             backgroundColor: props.color,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Text style={{ fontSize: 18, fontWeight: "700", color: "#FFFFFF" }}>
+          <Text
+            style={{
+              fontSize: Math.max(11, Math.round(size() * 0.38)),
+              fontWeight: "700",
+              color: "#FFFFFF",
+            }}
+          >
             {props.name.slice(0, 1).toUpperCase()}
           </Text>
         </View>
@@ -152,19 +227,22 @@ function DappIconTile(props: { name: string; color: string; iconUrl?: string }) 
     >
       <View
         style={{
-          width: 44,
-          height: 44,
-          borderRadius: 12,
+          width: size(),
+          height: size(),
+          borderRadius: radius(),
           backgroundColor: "#FFFFFF",
           borderWidth: 1,
           borderColor: appTheme().colors.separatorSubtle,
-          padding: 3,
+          padding: 2,
           alignItems: "center",
           justifyContent: "center",
           overflow: "hidden",
         }}
       >
-        <Image src={cachedUri() ?? ""} style={{ width: 38, height: 38, borderRadius: 9 }} />
+        <Image
+          src={cachedUri() ?? ""}
+          style={{ width: size() - 6, height: size() - 6, borderRadius: Math.max(6, radius() - 3) }}
+        />
       </View>
     </If>
   );
@@ -179,8 +257,16 @@ export function DappDiscoverScreen() {
   const addOpen = signal(false);
   const scannerOpen = signal(false);
   const originInput = signal("https://app.stellar.org");
+  const originError = signal<string | null>(null);
   const dirBusy = signal(false);
-  const menuTarget = signal<{ name: string; origin: string } | null>(null);
+  const menuTarget = signal<{
+    name: string;
+    origin: string;
+    url: string;
+    description: string;
+    color: string;
+    iconUrl?: string;
+  } | null>(null);
 
   const handleLoadDirectory = async () => {
     dirBusy.set(true);
@@ -206,43 +292,120 @@ export function DappDiscoverScreen() {
     }
   });
 
-  const discoverItems = computed(() => {
+  const catalogItems = computed<CuratedDappMeta[]>(() => {
     const live = dappCatalog().map((d) => ({
       id: d.id,
       name: d.name,
       category: d.category || "defi",
-      origin: d.origin,
-      description: d.description || d.origin.replace("https://", ""),
+      origin: extractStrictHttpsOrigin(d.origin) ?? d.origin,
+      url: d.url || d.origin,
+      description: d.description || originHost(d.origin),
       color: "#0F7954",
       iconUrl: d.iconUrl ?? undefined,
     }));
-    const source = live.length > 0
-      ? live
-      : CURATED_LIST.map((item) => ({ ...item, iconUrl: undefined as string | undefined }));
+    return live.length > 0 ? live : CURATED_LIST;
+  });
+
+  const discoverItems = computed(() => {
+    const source = catalogItems();
     const cat = category();
     const q = query().trim().toLowerCase();
     return source.filter((item) => {
       if (cat !== "All" && item.category.toLowerCase() !== cat.toLowerCase()) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !item.description.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !item.description.toLowerCase().includes(q) &&
+        !item.origin.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   });
 
+  // Preserve catalog category ordering (All, defi, bridge, ...) matching ref-mobile
   const availableCategories = computed(() => {
-    const live = dappCatalog();
-    const cats = new Set<string>();
-    const list = live.length > 0 ? live : CURATED_LIST;
-    for (const item of list) {
-      if (item.category?.trim()) cats.add(item.category.trim().toLowerCase());
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const item of catalogItems()) {
+      const key = item.category?.trim().toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        ordered.push(key);
+      }
     }
-    return ["All", ...Array.from(cats).sort()];
+    return ["All", ...ordered];
   });
 
-  const openApp = (origin: string) => {
-    grantDapp(origin);
-    void recordRecentDapp(origin);
-    openDappInBrowser(origin);
+  const openApp = (rawUrl: string) => {
+    const normalized = normalizeDappLaunchUrl(rawUrl);
+    if (!normalized) {
+      originError.set("Enter a valid https:// URL");
+      return;
+    }
+    originError.set(null);
+    void recordRecentDapp(normalized);
+    openDappInBrowser(normalized);
   };
+
+  const openDetailFor = (rawUrl: string, fallbackName?: string, fallbackDesc?: string) => {
+    const meta = resolveCatalogMeta(rawUrl);
+    const origin = extractStrictHttpsOrigin(rawUrl) ?? rawUrl;
+    menuTarget.set({
+      name: meta?.name ?? fallbackName ?? originHost(rawUrl),
+      origin,
+      url: meta?.url ?? rawUrl,
+      description: meta?.description ?? fallbackDesc ?? originHost(rawUrl),
+      color: meta?.color ?? "#0F7954",
+      iconUrl: meta?.iconUrl,
+    });
+  };
+
+  const myAppsItems = computed(() => {
+    const q = query().trim().toLowerCase();
+    return dappGrants()
+      .map((grant) => {
+        const meta = resolveCatalogMeta(grant.origin);
+        return {
+          key: `${grant.walletName}:${grant.origin}`,
+          name: meta?.name ?? originHost(grant.origin),
+          origin: grant.origin,
+          url: meta?.url ?? grant.origin,
+          description: meta?.description ?? t("dapps.connected"),
+          color: meta?.color ?? "#0F7954",
+          iconUrl: meta?.iconUrl,
+        };
+      })
+      .filter(
+        (item) =>
+          !q ||
+          item.name.toLowerCase().includes(q) ||
+          item.origin.toLowerCase().includes(q),
+      );
+  });
+
+  const recentItems = computed(() => {
+    const q = query().trim().toLowerCase();
+    return recentDappUrls()
+      .map((url) => {
+        const meta = resolveCatalogMeta(url);
+        return {
+          url,
+          name: meta?.name ?? originHost(url),
+          origin: extractStrictHttpsOrigin(url) ?? url,
+          description: meta?.description ?? originHost(url),
+          color: meta?.color ?? "#0F7954",
+          iconUrl: meta?.iconUrl,
+        };
+      })
+      .filter(
+        (item) =>
+          !q ||
+          item.name.toLowerCase().includes(q) ||
+          item.url.toLowerCase().includes(q),
+      );
+  });
 
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
@@ -259,7 +422,10 @@ export function DappDiscoverScreen() {
             <IconButton
               icon="plus"
               accessibilityLabel={t("dapps.customUrl")}
-              onPress={() => addOpen.set(true)}
+              onPress={() => {
+                originError.set(null);
+                addOpen.set(true);
+              }}
             />
           </View>
         }
@@ -316,10 +482,10 @@ export function DappDiscoverScreen() {
                           size={19}
                           color={appTheme().colors.textSecondary}
                           accessibilityLabel={`More for ${item().name}`}
-                          onPress={() => menuTarget.set({ name: item().name, origin: item().origin })}
+                          onPress={() => openDetailFor(item().url, item().name, item().description)}
                         />
                       }
-                      onPress={() => openApp(item().origin)}
+                      onPress={() => openApp(item().url)}
                     />
                   )}
                 </Each>
@@ -329,36 +495,38 @@ export function DappDiscoverScreen() {
 
           <If when={segment() === "myApps"}>
             <If
-              when={dappGrants().length > 0}
+              when={myAppsItems().length > 0}
               else={
                 <StateView
                   icon="link2"
                   title={t("dapps.emptyMyApps")}
-                  message="Tap + to connect an HTTPS dApp origin."
+                  message="Connect inside a dApp browser session to see it here."
                 />
               }
             >
               <GroupedCard>
-                <Each of={dappGrants()} key={(g) => `${g.walletName}:${g.origin}`}>
+                <Each of={myAppsItems()} key={(g) => g.key}>
                   {(grant) => (
                     <ListRow
-                      title={grant().origin.replace("https://", "")}
-                      subtitle={grant().scopes.join(", ")}
+                      leading={
+                        <DappIconTile
+                          name={grant().name}
+                          color={grant().color}
+                          iconUrl={grant().iconUrl}
+                        />
+                      }
+                      title={grant().name}
+                      subtitle={`${t("dapps.connected")} · ${originHost(grant().origin)}`}
                       trailing={
                         <IconButton
                           icon="ellipsis"
                           size={19}
                           color={appTheme().colors.textSecondary}
-                          accessibilityLabel={`More for ${grant().origin}`}
-                          onPress={() =>
-                            menuTarget.set({
-                              name: grant().origin.replace("https://", ""),
-                              origin: grant().origin,
-                            })
-                          }
+                          accessibilityLabel={`More for ${grant().name}`}
+                          onPress={() => openDetailFor(grant().origin, grant().name, grant().description)}
                         />
                       }
-                      onPress={() => openApp(grant().origin)}
+                      onPress={() => openApp(grant().url)}
                     />
                   )}
                 </Each>
@@ -368,7 +536,7 @@ export function DappDiscoverScreen() {
 
           <If when={segment() === "recent"}>
             <If
-              when={recentDappUrls().length > 0}
+              when={recentItems().length > 0}
               else={
                 <StateView
                   icon="clock"
@@ -378,13 +546,28 @@ export function DappDiscoverScreen() {
               }
             >
               <GroupedCard>
-                <Each of={recentDappUrls()} key={(u) => u}>
-                  {(url) => (
+                <Each of={recentItems()} key={(item) => item.url}>
+                  {(item) => (
                     <ListRow
-                      title={url().replace("https://", "")}
-                      subtitle={url()}
-                      navigation={true}
-                      onPress={() => openApp(url())}
+                      leading={
+                        <DappIconTile
+                          name={item().name}
+                          color={item().color}
+                          iconUrl={item().iconUrl}
+                        />
+                      }
+                      title={item().name}
+                      subtitle={originHost(item().origin)}
+                      trailing={
+                        <IconButton
+                          icon="ellipsis"
+                          size={19}
+                          color={appTheme().colors.textSecondary}
+                          accessibilityLabel={`More for ${item().name}`}
+                          onPress={() => openDetailFor(item().url, item().name, item().description)}
+                        />
+                      }
+                      onPress={() => openApp(item().url)}
                     />
                   )}
                 </Each>
@@ -394,20 +577,38 @@ export function DappDiscoverScreen() {
         </View>
       </Scroll>
 
-      {/* Add / Grant custom HTTPS origin Sheet */}
-      <BottomSheet open={addOpen()} title={t("dapps.customUrl")} onClose={() => addOpen.set(false)}>
+      {/* Open custom HTTPS URL Sheet (does NOT pre-grant wallet access) */}
+      <BottomSheet
+        open={addOpen()}
+        title={t("dapps.customUrl")}
+        onClose={() => addOpen.set(false)}
+      >
         <FieldInput
-          label="HTTPS origin"
+          label="HTTPS URL"
           placeholder="https://app.stellar.org"
           value={originInput()}
-          onChange={(v) => originInput.set(v)}
+          onChange={(v) => {
+            originInput.set(v);
+            if (originError()) originError.set(null);
+          }}
         />
+        <If when={originError()}>
+          {(err) => (
+            <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
+          )}
+        </If>
         <View style={{ flexDirection: "row", gap: 8 }}>
           <View style={{ flex: 1 }}>
             <FresnicaButton
-              label={t("dapps.grantOrigin")}
+              label={t("dapps.openInBrowser")}
               onPress={() => {
-                if (grantDapp(originInput())) addOpen.set(false);
+                const normalized = normalizeDappLaunchUrl(originInput());
+                if (!normalized) {
+                  originError.set("Enter a valid https:// URL");
+                  return;
+                }
+                addOpen.set(false);
+                openApp(normalized);
               }}
             />
           </View>
@@ -425,7 +626,7 @@ export function DappDiscoverScreen() {
         </View>
       </BottomSheet>
 
-      {/* dApp item quick menu Sheet */}
+      {/* Official-style DappDetailSheet */}
       <BottomSheet
         open={menuTarget() !== null}
         title={menuTarget()?.name ?? t("dapps.manage")}
@@ -433,33 +634,77 @@ export function DappDiscoverScreen() {
       >
         <If when={menuTarget()}>
           {(target) => (
-            <View style={{ gap: 10 }}>
+            <View style={{ gap: 14 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                <DappIconTile
+                  name={target().name}
+                  color={target().color}
+                  iconUrl={target().iconUrl}
+                  size={48}
+                  radius={12}
+                />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{
+                      fontSize: 16,
+                      fontWeight: "700",
+                      color: appTheme().colors.textPrimary,
+                    }}
+                  >
+                    {target().name}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                    {target().origin}
+                  </Text>
+                </View>
+              </View>
+              <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
+                {target().description}
+              </Text>
               <FresnicaButton
-                label={t("common.open")}
+                label={t("dapps.openInBrowser")}
                 onPress={() => {
-                  const orig = target().origin;
+                  const url = target().url;
                   menuTarget.set(null);
-                  openApp(orig);
+                  openApp(url);
                 }}
               />
-              <FresnicaButton
-                label={t("common.copy")}
-                variant="secondary"
-                icon="copy"
-                onPress={() => {
-                  void Clipboard.writeText(target().origin);
-                  statusBanner.set("Copied dApp URL");
-                  menuTarget.set(null);
-                }}
-              />
-              <FresnicaButton
-                label={t("dapps.disconnect")}
-                variant="danger"
-                onPress={() => {
-                  revokeDapp(target().origin);
-                  menuTarget.set(null);
-                }}
-              />
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton
+                    label={t("dapps.copyUrl")}
+                    variant="secondary"
+                    icon="copy"
+                    onPress={() => {
+                      void Clipboard.writeText(target().url);
+                      statusBanner.set("Copied dApp URL");
+                      menuTarget.set(null);
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton
+                    label={t("dapps.shareUrl")}
+                    variant="secondary"
+                    icon="share2"
+                    onPress={() => {
+                      const url = target().url;
+                      menuTarget.set(null);
+                      void shareTextOrCopy(url, "Copied dApp URL");
+                    }}
+                  />
+                </View>
+              </View>
+              <If when={isDappOriginGranted(target().origin)}>
+                <FresnicaButton
+                  label={t("dapps.disconnect")}
+                  variant="danger"
+                  onPress={() => {
+                    revokeDapp(target().origin);
+                    menuTarget.set(null);
+                  }}
+                />
+              </If>
             </View>
           )}
         </If>
@@ -469,235 +714,892 @@ export function DappDiscoverScreen() {
         open={scannerOpen()}
         title="Scan dApp QR"
         onClose={() => scannerOpen.set(false)}
-        onDecoded={(raw) => {
-          if (raw.startsWith("https://")) {
-            originInput.set(raw);
-            grantDapp(raw);
-          } else {
-            statusBanner.set("Scanned non-HTTPS QR value");
-          }
+        onDecoded={(raw: string) => {
+          originInput.set(raw);
+          addOpen.set(true);
         }}
       />
     </View>
   );
 }
 
+interface PendingPermissionUi {
+  messageId: string | number;
+  origin: string;
+}
+
+interface PendingSignUi {
+  kind: "transaction" | "message";
+  origin: string;
+  transactionXdr?: string;
+  decoded?: {
+    feeStroops: number;
+    sequence: number;
+    operations: string[];
+  };
+  message?: string;
+  encoding?: "base64" | "hex";
+}
+
 export function DappBrowserScreen() {
-  const pendingReq = signal<PendingRequest | null>(null);
+  const launchUrl = activeDappUrl() ?? "";
+  const strictOrigin = extractStrictHttpsOrigin(launchUrl) ?? "";
+  const currentUrl = signal(launchUrl);
+  const pageTitle = signal("");
+  const navLoading = signal(true);
+  const canGoBack = signal(false);
+  const canGoForward = signal(false);
+  const menuOpen = signal(false);
+  const accountPickerOpen = signal(false);
+  const pendingPermission = signal<PendingPermissionUi | null>(null);
+  const pendingSign = signal<PendingSignUi | null>(null);
   const dappPasscode = signal("");
-  const bridgeMessage = signal<string | null>(null);
+  const signError = signal<string | null>(null);
+  const signBusy = signal(false);
+  const bridgeStatus = signal<string | null>(null);
+  const connectedFlag = signal(isDappOriginGranted(strictOrigin));
+
   let webViewRef: WebViewRef | null = null;
+  let selectionRevision = 1;
+  let session: ReturnType<typeof createFreighterSession> | null = null;
 
-  const isGranted = (origin: string): boolean =>
-    dappGrants().some((g) => g.origin.toLowerCase() === origin.toLowerCase());
+  const catalogMeta = computed(() => resolveCatalogMeta(strictOrigin || launchUrl));
+  const displayTitle = computed(() => {
+    const meta = catalogMeta();
+    if (meta?.name) return meta.name;
+    const title = pageTitle().trim();
+    if (title && title !== launchUrl) return title;
+    return originHost(strictOrigin || launchUrl);
+  });
+  const displayOrigin = computed(() => strictOrigin || launchUrl);
 
-  const replyToPage = (id: string, ok: boolean, payload: unknown) => {
-    const js = `window.__fresnicaReply && window.__fresnicaReply(${JSON.stringify(id)}, ${ok ? "true" : "false"}, ${JSON.stringify(payload)});`;
-    webViewRef?.injectJavaScript(js);
+  const sendReply = (response: BridgeResponse) => {
+    if (!webViewRef) return;
+    webViewRef.injectJavaScript(buildBridgeReplyJs(response));
+  };
+
+  const ensureSession = () => {
+    const sel = buildDappSelection(selectionRevision);
+    if (!sel || !strictOrigin) {
+      session = null;
+      return null;
+    }
+    if (session && session.isLive()) {
+      return session;
+    }
+    session?.revoke();
+    session = createFreighterSession({
+      origin: strictOrigin,
+      token: `fresnica-${selectionRevision}`,
+      initial: sel,
+      current: () => buildDappSelection(selectionRevision),
+      persistedAllowed: () => isDappOriginGranted(strictOrigin),
+      persistedNotificationAllowed: () => false,
+    });
+    return session;
+  };
+
+  // Initialize session on mount and recreate if wallet or network changes (no signal writes inside effect)
+  let lastWalletKey = `${network()}:${selectedWallet()?.name ?? ""}:${selectedWallet()?.address ?? ""}`;
+  ensureSession();
+  effect(() => {
+    const w = selectedWallet();
+    const net = network();
+    const key = `${net}:${w?.name ?? ""}:${w?.address ?? ""}`;
+    if (key !== lastWalletKey) {
+      selectionRevision += 1;
+      lastWalletKey = key;
+      session?.revoke();
+      session = null;
+      ensureSession();
+    }
+  });
+
+  const handleDecision = (decision: BridgeDecision) => {
+    if (decision.kind === "drop") return;
+    if (decision.kind === "respond") {
+      sendReply(decision.response);
+      if (session) connectedFlag.set(session.isReadConnected());
+      return;
+    }
+    if (decision.kind === "permission") {
+      pendingPermission.set({
+        messageId: decision.messageId,
+        origin: decision.origin,
+      });
+      return;
+    }
+    if (decision.kind === "sign-transaction") {
+      signError.set(null);
+      dappPasscode.set("");
+      try {
+        const info = inspectExternalXdr(decision.transactionXdrBase64);
+        pendingSign.set({
+          kind: "transaction",
+          origin: decision.origin,
+          transactionXdr: decision.transactionXdrBase64,
+          decoded: {
+            feeStroops: info.feeStroops,
+            sequence: info.sequence,
+            operations: info.operations,
+          },
+        });
+      } catch (err) {
+        const reply = session?.finishSign({ status: "failed", error: "invalid-transaction" });
+        if (reply) sendReply(reply);
+        bridgeStatus.set(`Invalid transaction: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return;
+    }
+    if (decision.kind === "sign-message") {
+      signError.set(null);
+      dappPasscode.set("");
+      pendingSign.set({
+        kind: "message",
+        origin: decision.origin,
+        message: decision.message,
+        encoding: decision.encoding,
+      });
+      return;
+    }
+    // Cleanly decline unsupported advanced requests so the dApp never hangs waiting for a reply
+    const reply = session?.finishSign({ status: "declined" });
+    if (reply) sendReply(reply);
+  };
+
+  const handleWebViewMessage = (raw: string) => {
+    const s = ensureSession();
+    if (!s) return;
+    const msgUrl = currentUrl() || launchUrl;
+    const decision = s.receive(raw, msgUrl);
+    handleDecision(decision);
+  };
+
+  const updateNav = (e: WebViewNavigation) => {
+    if (e.url) currentUrl.set(e.url);
+    if (e.title) pageTitle.set(e.title);
+    canGoBack.set(Boolean(e.canGoBack));
+    canGoForward.set(Boolean(e.canGoForward));
+    const nextOrigin = extractStrictHttpsOrigin(e.url);
+    if (nextOrigin && session) {
+      session.activateDocument(nextOrigin);
+      connectedFlag.set(session.isReadConnected());
+    }
+  };
+
+  const closeBrowser = () => {
+    session?.revoke();
+    session = null;
+    pendingPermission.set(null);
+    pendingSign.set(null);
+    menuOpen.set(false);
+    dappsStack.pop();
   };
 
   effect(() => {
     try {
       return BackHandler.on("press", () => {
-        if (pendingReq()) {
-          pendingReq.set(null);
+        if (pendingSign()) {
+          const reply = session?.finishSign({ status: "declined" });
+          if (reply) sendReply(reply);
+          pendingSign.set(null);
           return true;
         }
-        if (webViewRef) {
+        if (pendingPermission()) {
+          const dec = session?.resolvePermission(false);
+          if (dec && dec.kind === "respond") sendReply(dec.response);
+          pendingPermission.set(null);
+          return true;
+        }
+        if (accountPickerOpen()) {
+          accountPickerOpen.set(false);
+          return true;
+        }
+        if (menuOpen()) {
+          menuOpen.set(false);
+          return true;
+        }
+        if (canGoBack() && webViewRef) {
           webViewRef.goBack();
           return true;
         }
-        dappsStack.pop();
+        closeBrowser();
         return true;
       });
     } catch {
-      // Headless/non-Android fallback
       return undefined;
     }
   });
 
-  const handleWebViewMessage = (raw: string) => {
-    const active = activeDappUrl();
-    if (!active || !isGranted(active)) return;
-    try {
-      const msg = JSON.parse(raw) as { id?: string; method?: string; message?: string; xdr?: string };
-      if (!msg.id || !msg.method) return;
-      if (msg.method === "isConnected") {
-        replyToPage(msg.id, true, { isConnected: Boolean(selectedWallet()) });
-        return;
-      }
-      if (msg.method === "getNetwork") {
-        replyToPage(msg.id, true, {
-          network: network() === "mainnet" ? "PUBLIC" : "TESTNET",
-          networkPassphrase:
-            network() === "mainnet"
-              ? "Public Global Stellar Network ; September 2015"
-              : "Test SDF Network ; September 2015",
-        });
-        return;
-      }
-      if (
-        msg.method !== "getPublicKey" &&
-        msg.method !== "getAddress" &&
-        msg.method !== "signMessage" &&
-        msg.method !== "signTransaction"
-      ) {
-        replyToPage(msg.id, false, `Unsupported method: ${msg.method}`);
-        return;
-      }
-      let decodedSummary: string | undefined;
-      if (msg.method === "signTransaction") {
-        const rev = inspectExternalXdr(msg.xdr ?? "");
-        decodedSummary = `${rev.operations.join(", ")} (fee ${rev.feeStroops} stroops, seq ${rev.sequence})`;
-      }
-      pendingReq.set({
-        id: msg.id,
-        origin: active,
-        method: msg.method,
-        message: msg.message ?? "",
-        xdr: msg.xdr ?? "",
-        decodedSummary,
-      });
-      bridgeMessage.set(null);
-    } catch (err) {
-      bridgeMessage.set(`Rejected invalid dApp request: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  const handleAllowOnce = () => {
+    const dec = session?.resolvePermission(true);
+    pendingPermission.set(null);
+    if (dec && dec.kind === "respond") sendReply(dec.response);
+    if (session) connectedFlag.set(session.isReadConnected());
   };
 
-  const handleApprovePending = () => {
-    const req = pendingReq();
+  const handleAllowAlways = () => {
+    const perm = pendingPermission();
+    if (perm) grantDapp(perm.origin);
+    const dec = session?.resolvePermission(true);
+    pendingPermission.set(null);
+    if (dec && dec.kind === "respond") sendReply(dec.response);
+    if (session) connectedFlag.set(session.isReadConnected());
+  };
+
+  const handleRejectPermission = () => {
+    const dec = session?.resolvePermission(false);
+    pendingPermission.set(null);
+    if (dec && dec.kind === "respond") sendReply(dec.response);
+    if (session) connectedFlag.set(session.isReadConnected());
+  };
+
+  const completeMessageSign = (b64Sig: string, signerPublicKey: string, encoding: "base64" | "hex") => {
+    const signedBlob = encoding === "hex" ? bytesToHex(fromBase64(b64Sig)) : b64Sig;
+    const reply = session?.finishSign({
+      status: "message-signed",
+      signedBlob,
+      signerAddress: signerPublicKey,
+    });
+    if (reply) sendReply(reply);
+  };
+
+  const handleApproveSign = () => {
+    const req = pendingSign();
     const w = selectedWallet();
     if (!req || !w) return;
-    if (req.method === "getPublicKey" || req.method === "getAddress") {
-      replyToPage(req.id, true, req.method === "getAddress" ? { address: w.address } : w.address);
-      bridgeMessage.set(`Shared ${shortAddress(w.address)} with ${req.origin}`);
-      pendingReq.set(null);
+    if (isReadOnlyWallet(w)) {
+      signError.set(t("dapps.sign.readOnlyBlocked"));
       return;
     }
+    const pass = dappPasscode();
+    if (!pass.trim()) {
+      signError.set("Enter your wallet passcode");
+      return;
+    }
+    signBusy.set(true);
+    signError.set(null);
     try {
-      if (req.method === "signTransaction") {
-        const signedXdr = signExternalXdr(req.xdr, dappPasscode(), req.decodedSummary ?? req.origin);
-        replyToPage(req.id, true, { signedTxXdr: signedXdr, signerAddress: w.address });
-        bridgeMessage.set(`Signed tx for ${req.origin}`);
-      } else {
-        const res = signSep53Message(req.message, dappPasscode());
-        replyToPage(req.id, true, { signedMessage: res.signature, signerAddress: res.signerPublicKey });
-        bridgeMessage.set(`Signed SEP-53 message for ${req.origin}`);
+      if (req.kind === "transaction" && req.transactionXdr) {
+        const summary = req.decoded?.operations.join(", ") || req.origin;
+        const signedXdr = signExternalXdr(req.transactionXdr, pass, summary);
+        const reply = session?.finishSign({
+          status: "signed",
+          signedTransaction: signedXdr,
+          signerAddress: w.address,
+        });
+        if (reply) sendReply(reply);
+      } else if (req.kind === "message" && req.message !== undefined) {
+        const res = signSep53Message(req.message, pass);
+        completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
       }
+      pendingSign.set(null);
       dappPasscode.set("");
-      pendingReq.set(null);
     } catch (err) {
-      dappPasscode.set("");
-      const errMsg = err instanceof Error ? err.message : String(err);
-      replyToPage(req.id, false, errMsg);
-      bridgeMessage.set(errMsg);
+      signError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      signBusy.set(false);
     }
   };
 
-  const handleApprovePendingBio = async () => {
-    const req = pendingReq();
+  const handleApproveSignBio = async () => {
+    const req = pendingSign();
     const w = selectedWallet();
-    if (!req || !w) return;
+    if (!req || !w || isReadOnlyWallet(w)) return;
+    signBusy.set(true);
+    signError.set(null);
     try {
-      if (req.method === "signTransaction") {
-        const signedXdr = await signExternalXdrWithBiometrics(req.xdr, req.decodedSummary ?? req.origin);
-        replyToPage(req.id, true, { signedTxXdr: signedXdr, signerAddress: w.address });
-        bridgeMessage.set(`Biometrically signed tx for ${req.origin}`);
-      } else if (req.method === "signMessage") {
+      if (req.kind === "transaction" && req.transactionXdr) {
+        const summary = req.decoded?.operations.join(", ") || req.origin;
+        const signedXdr = await signExternalXdrWithBiometrics(req.transactionXdr, summary);
+        const reply = session?.finishSign({
+          status: "signed",
+          signedTransaction: signedXdr,
+          signerAddress: w.address,
+        });
+        if (reply) sendReply(reply);
+      } else if (req.kind === "message" && req.message !== undefined) {
         const res = await signSep53WithBiometrics(req.message);
-        replyToPage(req.id, true, { signedMessage: res.signature, signerAddress: res.signerPublicKey });
-        bridgeMessage.set(`Biometrically signed SEP-53 message for ${req.origin}`);
+        completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
       }
-      pendingReq.set(null);
+      pendingSign.set(null);
+      dappPasscode.set("");
     } catch (err) {
-      bridgeMessage.set(
-        `Biometric approval cancelled — retry or use passcode (${err instanceof Error ? err.message : String(err)})`,
-      );
+      signError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      signBusy.set(false);
     }
   };
+
+  const handleRejectSign = () => {
+    const reply = session?.finishSign({ status: "declined" });
+    if (reply) sendReply(reply);
+    pendingSign.set(null);
+    dappPasscode.set("");
+    signError.set(null);
+  };
+
+  const handleDisconnect = () => {
+    session?.disconnectAccess();
+    if (strictOrigin) revokeDapp(strictOrigin);
+    connectedFlag.set(false);
+    menuOpen.set(false);
+    bridgeStatus.set("Disconnected");
+  };
+
+  const netDotColor = () =>
+    network() === "mainnet" ? appTheme().colors.positive : "#D97706";
 
   return (
-    <View style={{ flex: 1, gap: 6, padding: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-        <FresnicaButton label="Close" variant="ghost" compact={true} onPress={() => dappsStack.pop()} />
-        <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textPrimary, flex: 1 }}>
-          {activeDappUrl() ?? ""}
-        </Text>
-        <FresnicaButton label="Back" variant="secondary" compact={true} onPress={() => webViewRef?.goBack()} />
-        <FresnicaButton label="Reload" variant="secondary" compact={true} onPress={() => webViewRef?.reload()} />
-        <FresnicaButton
-          label="Disconnect"
-          variant="danger"
-          compact={true}
-          onPress={() => {
-            const origin = activeDappUrl();
-            if (origin) revokeDapp(origin);
-            pendingReq.set(null);
-            dappsStack.pop();
-          }}
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+      {/* Official ref-mobile compact browser header: icon + title + origin on left; [dot + ellipsis] & [x] on right */}
+      <View
+        style={{
+          paddingHorizontal: 10,
+          paddingVertical: 8,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          backgroundColor: appTheme().colors.surface,
+          borderBottomWidth: 1,
+          borderBottomColor: appTheme().colors.separatorSubtle,
+        }}
+      >
+        <DappIconTile
+          name={displayTitle()}
+          color={catalogMeta()?.color ?? "#0F7954"}
+          iconUrl={catalogMeta()?.iconUrl}
+          size={32}
+          radius={10}
         />
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <Text
+            style={{
+              fontSize: 14,
+              fontWeight: "700",
+              color: appTheme().colors.textPrimary,
+            }}
+          >
+            {displayTitle()}
+          </Text>
+          <Text
+            style={{
+              fontSize: 11,
+              color: appTheme().colors.textSecondary,
+            }}
+          >
+            {displayOrigin()}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View
+            accessibilityLabel="Browser menu"
+            onPress={() => menuOpen.set(true)}
+            style={{
+              minWidth: 40,
+              height: 36,
+              borderRadius: 10,
+              paddingHorizontal: 8,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 4,
+            }}
+          >
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 4,
+                backgroundColor: netDotColor(),
+              }}
+            />
+            <AppIcon name="ellipsis" size={19} color={appTheme().colors.textPrimary} />
+          </View>
+          <IconButton
+            icon="x"
+            size={20}
+            accessibilityLabel="Close browser"
+            onPress={closeBrowser}
+          />
+        </View>
       </View>
 
-      <If when={bridgeMessage()}>
-        {(msg) => <Text style={{ color: appTheme().colors.incoming, fontSize: 12 }}>{msg()}</Text>}
+      {/* Subtle loading indicator bar */}
+      <If when={navLoading()}>
+        <View style={{ height: 2, backgroundColor: appTheme().colors.actionPrimary }} />
       </If>
 
-      <If when={activeDappUrl()}>
-        {(origin) => (
-          <If when={isGranted(origin())}>
-            <WebView
-              ref={(node) => { webViewRef = node; }}
-              src={origin()}
-              allowOrigin={origin()}
-              incognito={true}
-              injectedJavaScriptBeforeContentLoaded={BRIDGE_JS}
-              onMessage={(e) => handleWebViewMessage(e.data)}
-              onError={(e) => bridgeMessage.set(`WebView error (${e.code ?? "err"}): ${e.message}`)}
-              style={{ flex: 1, minHeight: 460, borderRadius: 8 }}
-            />
-          </If>
+      <If when={bridgeStatus()}>
+        {(msg) => (
+          <View
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              backgroundColor: appTheme().colors.surfaceMuted,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{msg()}</Text>
+          </View>
         )}
       </If>
 
-      <BottomSheet
-        open={pendingReq() !== null}
-        title={pendingReq() ? `Approve ${pendingReq()!.method}?` : "Approve Request"}
-        onClose={() => {
-          const req = pendingReq();
-          if (req) replyToPage(req.id, false, "User rejected request");
-          pendingReq.set(null);
-        }}
+      {/* WebView loads immediately with strict HTTPS origin — NO pre-grant gate */}
+      <If
+        when={Boolean(strictOrigin && launchUrl)}
+        else={
+          <View style={{ flex: 1, padding: 24, justifyContent: "center" }}>
+            <StateView
+              icon="circleAlert"
+              title="Invalid dApp URL"
+              message="Only strict HTTPS URLs without credentials can open in the dApp browser."
+            />
+          </View>
+        }
       >
-        <If when={pendingReq()}>
-          {(req) => (
-            <View style={{ gap: 10 }}>
-              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                {`Origin: ${req().origin}`}
+        <WebView
+          ref={(node) => {
+            webViewRef = node;
+          }}
+          src={launchUrl}
+          allowOrigin={strictOrigin}
+          incognito={true}
+          injectedJavaScriptBeforeContentLoaded={FREIGHTER_BRIDGE_JS}
+          injectedJavaScript={FREIGHTER_BRIDGE_JS}
+          onLoadStart={(e) => {
+            navLoading.set(true);
+            updateNav(e);
+            session?.reset();
+            if (extractStrictHttpsOrigin(e.url)) {
+              webViewRef?.injectJavaScript(FREIGHTER_BRIDGE_JS);
+            }
+          }}
+          onLoad={(e) => {
+            navLoading.set(false);
+            updateNav(e);
+            if (extractStrictHttpsOrigin(e.url)) {
+              webViewRef?.injectJavaScript(FREIGHTER_BRIDGE_JS);
+            }
+          }}
+          onNavigationStateChange={(e) => updateNav(e)}
+          onMessage={(e) => handleWebViewMessage(e.data)}
+          onError={(e) => {
+            navLoading.set(false);
+            bridgeStatus.set(`WebView error (${e.code ?? "err"}): ${e.message}`);
+          }}
+          style={{ flex: 1 }}
+        />
+      </If>
+
+      {/* Browser Menu Sheet matching ref-mobile */}
+      <BottomSheet
+        open={menuOpen()}
+        title={displayTitle()}
+        onClose={() => menuOpen.set(false)}
+      >
+        <View style={{ gap: 12 }}>
+          {/* Identity + Connection Status */}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <DappIconTile
+              name={displayTitle()}
+              color={catalogMeta()?.color ?? "#0F7954"}
+              iconUrl={catalogMeta()?.iconUrl}
+              size={42}
+              radius={10}
+            />
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text
+                style={{
+                  fontSize: 15,
+                  fontWeight: "700",
+                  color: appTheme().colors.textPrimary,
+                }}
+                  >
+                {displayTitle()}
               </Text>
-              <If when={req().method === "signMessage" || req().method === "signTransaction"}>
-                <View style={{ gap: 8 }}>
-                  <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
-                    {req().method === "signTransaction"
-                      ? `Decoded Rust XDR: ${req().decodedSummary ?? ""}`
-                      : `Message: ${req().message}`}
+              <Text
+                style={{ fontSize: 12, color: appTheme().colors.textSecondary }}
+                  >
+                {displayOrigin()}
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                <View
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: connectedFlag()
+                      ? appTheme().colors.positive
+                      : appTheme().colors.textTertiary,
+                  }}
+                />
+                <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
+                  {connectedFlag() ? t("dapps.connected") : t("dapps.notConnected")}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* 3-tile navigation grid: Back / Forward / Reload */}
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 6,
+              padding: 4,
+              borderRadius: 12,
+              backgroundColor: appTheme().colors.surfaceMuted,
+            }}
+          >
+            <View
+              disabled={!canGoBack()}
+              onPress={() => {
+                menuOpen.set(false);
+                webViewRef?.goBack();
+              }}
+              style={{
+                flex: 1,
+                minHeight: 54,
+                borderRadius: 10,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 4,
+                opacity: canGoBack() ? 1 : 0.35,
+              }}
+            >
+              <AppIcon name="chevronLeft" size={20} color={appTheme().colors.textPrimary} />
+              <Text style={{ fontSize: 11, color: appTheme().colors.textPrimary }}>
+                {t("dapps.back")}
+              </Text>
+            </View>
+            <View
+              disabled={!canGoForward()}
+              onPress={() => {
+                menuOpen.set(false);
+                webViewRef?.goForward();
+              }}
+              style={{
+                flex: 1,
+                minHeight: 54,
+                borderRadius: 10,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 4,
+                opacity: canGoForward() ? 1 : 0.35,
+              }}
+            >
+              <AppIcon name="chevronRight" size={20} color={appTheme().colors.textPrimary} />
+              <Text style={{ fontSize: 11, color: appTheme().colors.textPrimary }}>
+                {t("dapps.forward")}
+              </Text>
+            </View>
+            <View
+              onPress={() => {
+                menuOpen.set(false);
+                webViewRef?.reload();
+              }}
+              style={{
+                flex: 1,
+                minHeight: 54,
+                borderRadius: 10,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 4,
+              }}
+            >
+              <AppIcon name="refreshCw" size={18} color={appTheme().colors.textPrimary} />
+              <Text style={{ fontSize: 11, color: appTheme().colors.textPrimary }}>
+                {t("dapps.reload")}
+              </Text>
+            </View>
+          </View>
+
+          <GroupedCard>
+            <ListRow
+              leading={<AccountAvatar address={selectedWallet()?.address ?? ""} size={32} />}
+              title={walletDisplayName(selectedWallet())}
+              subtitle={selectedWallet() ? shortAddress(selectedWallet()!.address) : ""}
+              navigation={visibleWallets().length > 1}
+              onPress={() => {
+                if (visibleWallets().length > 1) {
+                  menuOpen.set(false);
+                  accountPickerOpen.set(true);
+                }
+              }}
+            />
+            <ListRow
+              leading={
+                <View
+                  style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: 5,
+                    backgroundColor: netDotColor(),
+                  }}
+                />
+              }
+              title={networkDisplayLabel(network())}
+              subtitle={originHost(activeHorizonUrl())}
+            />
+            <ListRow
+              leading={<AppIcon name="copy" size={18} color={appTheme().colors.textSecondary} />}
+              title={t("dapps.copyUrl")}
+              onPress={() => {
+                void Clipboard.writeText(currentUrl() || launchUrl);
+                statusBanner.set("Copied URL");
+                menuOpen.set(false);
+              }}
+            />
+            <ListRow
+              leading={<AppIcon name="share2" size={18} color={appTheme().colors.textSecondary} />}
+              title={t("dapps.shareUrl")}
+              onPress={() => {
+                const url = currentUrl() || launchUrl;
+                menuOpen.set(false);
+                void shareTextOrCopy(url, "Copied URL");
+              }}
+            />
+          </GroupedCard>
+
+          <If when={connectedFlag() || isDappOriginGranted(strictOrigin)}>
+            <FresnicaButton
+              label={t("dapps.disconnect")}
+              variant="danger"
+              onPress={handleDisconnect}
+            />
+          </If>
+        </View>
+      </BottomSheet>
+
+      {/* Account switcher sheet inside browser */}
+      <BottomSheet
+        open={accountPickerOpen()}
+        title={t("dapps.switchAccount")}
+        onClose={() => accountPickerOpen.set(false)}
+      >
+        <GroupedCard>
+          <Each of={visibleWallets()} key={(w) => w.name}>
+            {(w) => (
+              <ListRow
+                leading={<AccountAvatar address={w().address} size={34} />}
+                title={walletDisplayName(w())}
+                subtitle={shortAddress(w().address)}
+                trailing={
+                  selectedWallet()?.name === w().name ? (
+                    <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+                  ) : undefined
+                }
+                onPress={() => {
+                  selectWallet(w().name);
+                  accountPickerOpen.set(false);
+                  webViewRef?.reload();
+                }}
+              />
+            )}
+          </Each>
+        </GroupedCard>
+      </BottomSheet>
+
+      {/* Official-style DappConnectSheet: Allow once / Allow always / Reject */}
+      <BottomSheet
+        open={pendingPermission() !== null}
+        title={t("dapps.permission.connectTitle")}
+        onClose={handleRejectPermission}
+      >
+        <If when={pendingPermission()}>
+          {(perm) => (
+            <View style={{ gap: 14 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                <DappIconTile
+                  name={resolveCatalogMeta(perm().origin)?.name ?? originHost(perm().origin)}
+                  color={resolveCatalogMeta(perm().origin)?.color ?? "#0F7954"}
+                  iconUrl={resolveCatalogMeta(perm().origin)?.iconUrl}
+                  size={44}
+                  radius={12}
+                />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text
+                    style={{
+                      fontSize: 15,
+                      fontWeight: "700",
+                      color: appTheme().colors.textPrimary,
+                    }}
+                          >
+                    {resolveCatalogMeta(perm().origin)?.name ?? originHost(perm().origin)}
                   </Text>
-                  <FieldInput label="dApp signing passcode" placeholder="Enter wallet passcode" value={dappPasscode()} masked={true} onChange={(v) => dappPasscode.set(v)} />
+                  <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                    {perm().origin}
+                  </Text>
                 </View>
+              </View>
+
+              <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
+                {t("dapps.permission.connectMessage")}
+              </Text>
+
+              <GroupedCard>
+                <View style={{ padding: 12, gap: 10 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <AccountAvatar address={selectedWallet()?.address ?? ""} size={38} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontWeight: "700",
+                          color: appTheme().colors.textPrimary,
+                        }}
+                      >
+                        {walletDisplayName(selectedWallet())}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          color: appTheme().colors.textSecondary,
+                        }}
+                      >
+                        {selectedWallet()?.address ?? ""}
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingTop: 8,
+                      borderTopWidth: 1,
+                      borderTopColor: appTheme().colors.separatorSubtle,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                      {t("dapps.permission.network")}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: "600",
+                        color: appTheme().colors.textPrimary,
+                      }}
+                    >
+                      {networkDisplayLabel(network())}
+                    </Text>
+                  </View>
+                </View>
+              </GroupedCard>
+
+              <Text style={{ fontSize: 12, lineHeight: 17, color: appTheme().colors.textTertiary }}>
+                {t("dapps.permission.manageHint")}
+              </Text>
+
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton
+                    label={t("dapps.permission.allowOnce")}
+                    variant="secondary"
+                    onPress={handleAllowOnce}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton
+                    label={t("dapps.permission.allowAlways")}
+                    onPress={handleAllowAlways}
+                  />
+                </View>
+              </View>
+            </View>
+          )}
+        </If>
+      </BottomSheet>
+
+      {/* Official-style DappSignSheet */}
+      <BottomSheet
+        open={pendingSign() !== null}
+        title={
+          pendingSign()?.kind === "transaction"
+            ? t("dapps.sign.txTitle")
+            : t("dapps.sign.msgTitle")
+        }
+        onClose={handleRejectSign}
+      >
+        <If when={pendingSign()}>
+          {(req) => (
+            <View style={{ gap: 12 }}>
+              <ReviewDetails
+                title={req().kind === "transaction" ? "Transaction Details" : "Message Details"}
+                rows={
+                  req().kind === "transaction"
+                    ? [
+                        { label: t("dapps.sign.origin"), value: req().origin },
+                        { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                        {
+                          label: t("dapps.account"),
+                          value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
+                        },
+                        {
+                          label: t("dapps.sign.operations"),
+                          value: (req().decoded?.operations ?? []).join(", ") || "1",
+                        },
+                        {
+                          label: t("dapps.sign.fee"),
+                          value: String(req().decoded?.feeStroops ?? 0),
+                        },
+                        {
+                          label: t("dapps.sign.sequence"),
+                          value: String(req().decoded?.sequence ?? 0),
+                        },
+                      ]
+                    : [
+                        { label: t("dapps.sign.origin"), value: req().origin },
+                        { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                        {
+                          label: t("dapps.account"),
+                          value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
+                        },
+                        { label: t("dapps.sign.message"), value: req().message ?? "" },
+                      ]
+                }
+              />
+
+              <If when={isReadOnlyWallet(selectedWallet())}>
+                <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
+                  {t("dapps.sign.readOnlyBlocked")}
+                </Text>
               </If>
-              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                <FresnicaButton label="Approve request" compact={true} onPress={handleApprovePending} />
-                <If when={canUseBiometricTxSigning() && (req().method === "signMessage" || req().method === "signTransaction")}>
-                  <FresnicaButton label="Approve with Biometrics" variant="secondary" compact={true} onPress={() => void handleApprovePendingBio()} />
+
+              <If when={!isReadOnlyWallet(selectedWallet())}>
+                <FieldInput
+                  label={t("dapps.sign.passcode")}
+                  placeholder="Enter wallet passcode"
+                  value={dappPasscode()}
+                  masked={true}
+                  onChange={(v) => dappPasscode.set(v)}
+                />
+              </If>
+
+              <If when={signError()}>
+                {(err) => (
+                  <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
+                )}
+              </If>
+
+              <View style={{ gap: 8 }}>
+                <FresnicaButton
+                  label={t("dapps.sign.approve")}
+                  disabled={signBusy() || isReadOnlyWallet(selectedWallet())}
+                  onPress={handleApproveSign}
+                />
+                <If when={canUseBiometricTxSigning() && !isReadOnlyWallet(selectedWallet())}>
+                  <FresnicaButton
+                    label={t("dapps.sign.biometric")}
+                    variant="secondary"
+                    disabled={signBusy()}
+                    onPress={() => void handleApproveSignBio()}
+                  />
                 </If>
                 <FresnicaButton
-                  label="Reject"
-                  variant="secondary"
-                  compact={true}
-                  onPress={() => {
-                    replyToPage(req().id, false, "User rejected request");
-                    bridgeMessage.set(`Rejected ${req().method} from ${req().origin}`);
-                    pendingReq.set(null);
-                  }}
+                  label={t("dapps.permission.reject")}
+                  variant="ghost"
+                  disabled={signBusy()}
+                  onPress={handleRejectSign}
                 />
               </View>
             </View>

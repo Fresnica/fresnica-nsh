@@ -1,32 +1,42 @@
-// Direct pure-TS port of ref-mobile/src/features/home/homeAssetFilters.ts
+// Thin adapter over verbatim ref-mobile/src/features/home/homeAssetFilters.ts
 import type { BalanceAsset } from "../types";
+import type { BalanceLine } from "./ref/balanceTypes";
+import {
+  defaultHomeAssetFilters,
+  filterHomeAssetBalances as refFilterHomeAssetBalances,
+  type HomeAssetFilters,
+} from "./ref/homeAssetFilters";
 
-export type HomeAssetFilters = Readonly<{
-  starredOnly: boolean;
-  hideZero: boolean;
-}>;
-
-export const defaultHomeAssetFilters: HomeAssetFilters = Object.freeze({
-  starredOnly: false,
-  hideZero: false,
-});
+export { defaultHomeAssetFilters, refFilterHomeAssetBalances, type HomeAssetFilters };
 
 export function isZeroAssetBalance(balance: string): boolean {
   return /^0(?:[.]0{1,7})?$/.test(balance.trim());
 }
 
-/** Filters non-native portfolio balances while always keeping native XLM visible outside this list. */
+export function toBalanceLine(asset: BalanceAsset): BalanceLine {
+  if (asset.identity === "XLM") {
+    return { asset: { kind: "native", code: "XLM" }, balance: asset.balance, sellingLiabilities: asset.sellingLiabilities, buyingLiabilities: asset.buyingLiabilities };
+  }
+  const [code = asset.identity, issuer = ""] = asset.identity.split(":");
+  return {
+    asset: { kind: "credit", code, issuer },
+    balance: asset.balance,
+    sellingLiabilities: asset.sellingLiabilities,
+    buyingLiabilities: asset.buyingLiabilities,
+  };
+}
+
 export function filterHomeAssetBalances(
   balances: readonly BalanceAsset[],
   filters: HomeAssetFilters,
   favoriteAssetKeys: readonly string[],
 ): BalanceAsset[] {
   if (!filters.starredOnly && !filters.hideZero) return [...balances];
-  const favorites = filters.starredOnly ? new Set(favoriteAssetKeys) : undefined;
-  return balances.filter((line) => {
-    if (line.identity === "XLM") return true;
-    if (favorites && !favorites.has(line.identity)) return false;
-    if (filters.hideZero && isZeroAssetBalance(line.balance)) return false;
-    return true;
-  });
+  const lines = balances.map(toBalanceLine);
+  const kept = new Set(
+    refFilterHomeAssetBalances(lines, filters, favoriteAssetKeys).map((line) =>
+      line.asset.kind === "native" ? "XLM" : `${line.asset.code}:${line.asset.issuer}`,
+    ),
+  );
+  return balances.filter((b) => kept.has(b.identity));
 }

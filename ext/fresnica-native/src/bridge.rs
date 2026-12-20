@@ -248,7 +248,210 @@ fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
     })
 }
 
-fn format_history_op(op: &HistoryOperation) -> serde_json::Value {
+fn history_asset_json(asset: &fresnica_client::HistoryAsset) -> serde_json::Value {
+    match asset {
+        fresnica_client::HistoryAsset::Native => json!({ "kind": "native", "code": "XLM" }),
+        fresnica_client::HistoryAsset::Issued { code, issuer } => {
+            json!({ "kind": "credit", "code": code, "issuer": issuer })
+        }
+    }
+}
+
+fn history_entry_json(op: &HistoryOperation, account_address: &str) -> serde_json::Value {
+    let id = op.operation_id.clone().unwrap_or_default();
+    let paging_token = op.paging_token.clone().unwrap_or_else(|| id.clone());
+    let op_type = op.kind.operation_type();
+    let occurred_at = op.created_at.clone().unwrap_or_default();
+    let tx_hash = op.transaction_hash.clone().unwrap_or_default();
+    let source_account = op.source_account.clone().unwrap_or_default();
+
+    let mut obj = match &op.kind {
+        HistoryOperationKind::Payment {
+            from,
+            to,
+            amount,
+            asset,
+        } => {
+            let from_str = from.clone().unwrap_or_else(|| source_account.clone());
+            let to_str = to.clone().unwrap_or_default();
+            let amt_str = amount.clone().unwrap_or_else(|| "0".to_owned());
+            let from_self = !account_address.is_empty() && from_str == account_address;
+            let to_self = !account_address.is_empty() && to_str == account_address;
+            let direction = if from_self && to_self {
+                "self"
+            } else if to_self {
+                "incoming"
+            } else if from_self {
+                "outgoing"
+            } else {
+                "neutral"
+            };
+            let counterparty = if from_self { to_str.clone() } else { from_str.clone() };
+            let asset_val = asset
+                .as_ref()
+                .map(history_asset_json)
+                .unwrap_or_else(|| json!({ "kind": "native", "code": "XLM" }));
+            json!({
+                "kind": "payment",
+                "successful": true,
+                "direction": direction,
+                "amount": amt_str,
+                "asset": asset_val,
+                "counterparty": counterparty,
+                "participants": [
+                    { "role": "sender", "identity": from_str },
+                    { "role": "recipient", "identity": to_str },
+                ],
+            })
+        }
+        HistoryOperationKind::CreateAccount {
+            funder,
+            account,
+            starting_balance,
+        } => {
+            let funder_str = funder.clone().unwrap_or_else(|| source_account.clone());
+            let account_str = account.clone().unwrap_or_default();
+            let sb = starting_balance.clone().unwrap_or_else(|| "0".to_owned());
+            let from_self = !account_address.is_empty() && funder_str == account_address;
+            let to_self = !account_address.is_empty() && account_str == account_address;
+            let direction = if from_self && to_self {
+                "self"
+            } else if to_self {
+                "incoming"
+            } else if from_self {
+                "outgoing"
+            } else {
+                "neutral"
+            };
+            let counterparty = if from_self {
+                account_str.clone()
+            } else {
+                funder_str.clone()
+            };
+            json!({
+                "kind": "create-account",
+                "successful": true,
+                "direction": direction,
+                "startingBalance": sb,
+                "counterparty": counterparty,
+                "participants": [
+                    { "role": "funder", "identity": funder_str },
+                    { "role": "created-account", "identity": account_str },
+                ],
+            })
+        }
+        HistoryOperationKind::ChangeTrust { asset, limit } => match asset {
+            fresnica_client::HistoryTrustAsset::Classic(a) => match a {
+                fresnica_client::HistoryAsset::Issued { code, issuer } => json!({
+                    "kind": "change-trust",
+                    "successful": true,
+                    "asset": { "kind": "credit", "code": code, "issuer": issuer },
+                    "limit": limit.clone().unwrap_or_else(|| "0".to_owned()),
+                    "participants": [
+                        { "role": "trustor", "identity": source_account },
+                        { "role": "issuer", "identity": issuer },
+                    ],
+                }),
+                fresnica_client::HistoryAsset::Native => json!({
+                    "kind": "unsupported",
+                    "reason": "operation-shape",
+                }),
+            },
+            _ => json!({
+                "kind": "unsupported",
+                "reason": "operation-shape",
+            }),
+        },
+        HistoryOperationKind::ManageSellOffer {
+            offer_id,
+            amount,
+            selling_asset,
+            buying_asset,
+            ..
+        }
+        | HistoryOperationKind::CreatePassiveSellOffer {
+            offer_id,
+            amount,
+            selling_asset,
+            buying_asset,
+            ..
+        }
+        | HistoryOperationKind::ManageBuyOffer {
+            offer_id,
+            amount,
+            selling_asset,
+            buying_asset,
+            ..
+        } => {
+            let amt = amount.clone().unwrap_or_else(|| "0".to_owned());
+            let cancellation = amt == "0" || amt == "0.0000000";
+            let mut val = json!({
+                "kind": "offer",
+                "successful": true,
+                "buyingAsset": buying_asset.as_ref().map(history_asset_json).unwrap_or_else(|| json!({ "kind": "native", "code": "XLM" })),
+                "sellingAsset": selling_asset.as_ref().map(history_asset_json).unwrap_or_else(|| json!({ "kind": "native", "code": "XLM" })),
+                "amount": amt,
+                "price": { "n": 1, "d": 1 },
+                "cancellation": cancellation,
+            });
+            if let Some(oid) = offer_id {
+                val["offerId"] = json!(oid);
+            }
+            val
+        }
+        HistoryOperationKind::ManageData { name } => {
+            let mut val = json!({
+                "kind": "maintenance",
+                "successful": true,
+            });
+            if let Some(n) = name {
+                val["dataName"] = json!(n);
+            }
+            val
+        }
+        HistoryOperationKind::BumpSequence { bump_to } => {
+            let mut val = json!({
+                "kind": "maintenance",
+                "successful": true,
+            });
+            if let Some(b) = bump_to {
+                val["bumpTo"] = json!(b);
+            }
+            val
+        }
+        HistoryOperationKind::Other { operation_type }
+            if matches!(
+                operation_type.as_str(),
+                "begin_sponsoring_future_reserves"
+                    | "end_sponsoring_future_reserves"
+                    | "revoke_sponsorship"
+                    | "extend_footprint_ttl"
+                    | "restore_footprint"
+            ) =>
+        {
+            json!({
+                "kind": "maintenance",
+                "successful": true,
+            })
+        }
+        _ => json!({
+            "kind": "unsupported",
+            "reason": "operation-type",
+        }),
+    };
+
+    if let Some(map) = obj.as_object_mut() {
+        map.insert("id".to_owned(), json!(id));
+        map.insert("pagingToken".to_owned(), json!(paging_token));
+        map.insert("operationType".to_owned(), json!(op_type));
+        map.insert("occurredAt".to_owned(), json!(occurred_at));
+        map.insert("transactionHash".to_owned(), json!(tx_hash));
+        map.insert("sourceAccount".to_owned(), json!(source_account));
+    }
+    obj
+}
+
+fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json::Value {
     let summary = match &op.kind {
         HistoryOperationKind::Payment {
             from,
@@ -350,6 +553,7 @@ fn format_history_op(op: &HistoryOperation) -> serde_json::Value {
         ),
         _ => (op.source_account.clone(), None, None, None),
     };
+    let entry = history_entry_json(op, account_address);
     json!({
         "operationId": op.operation_id,
         "type": op.kind.operation_type(),
@@ -361,6 +565,7 @@ fn format_history_op(op: &HistoryOperation) -> serde_json::Value {
         "amount": amount,
         "asset": asset,
         "summary": summary,
+        "entry": entry,
     })
 }
 
@@ -1171,6 +1376,66 @@ impl FresnicaBridge {
                             })
                         })
                         .collect();
+                    let stellar_balances: Vec<serde_json::Value> = bal_snap
+                        .balances
+                        .iter()
+                        .map(|b| match &b.asset {
+                            fresnica_client::BalanceAsset::Native => json!({
+                                "kind": "native",
+                                "balance": b.balance,
+                                "buyingLiabilities": b.buying_liabilities,
+                                "sellingLiabilities": b.selling_liabilities,
+                            }),
+                            fresnica_client::BalanceAsset::Issued { code, issuer } => json!({
+                                "kind": "credit",
+                                "code": code,
+                                "issuer": issuer,
+                                "balance": b.balance,
+                                "buyingLiabilities": b.buying_liabilities,
+                                "sellingLiabilities": b.selling_liabilities,
+                                "isAuthorized": true,
+                                "isAuthorizedToMaintainLiabilities": false,
+                                "isClawbackEnabled": false,
+                            }),
+                            fresnica_client::BalanceAsset::LiquidityPoolShare { liquidity_pool_id } => json!({
+                                "kind": "liquidity-pool-share",
+                                "balance": b.balance,
+                                "liquidityPoolId": liquidity_pool_id,
+                            }),
+                        })
+                        .collect();
+                    let balance_lines: Vec<serde_json::Value> = bal_snap
+                        .balances
+                        .iter()
+                        .filter_map(|b| match &b.asset {
+                            fresnica_client::BalanceAsset::Native => Some(json!({
+                                "asset": { "kind": "native", "code": "XLM" },
+                                "balance": b.balance,
+                                "buyingLiabilities": b.buying_liabilities,
+                                "sellingLiabilities": b.selling_liabilities,
+                            })),
+                            fresnica_client::BalanceAsset::Issued { code, issuer } => Some(json!({
+                                "asset": { "kind": "credit", "code": code, "issuer": issuer },
+                                "balance": b.balance,
+                                "buyingLiabilities": b.buying_liabilities,
+                                "sellingLiabilities": b.selling_liabilities,
+                                "isAuthorized": true,
+                            })),
+                            fresnica_client::BalanceAsset::LiquidityPoolShare { .. } => None,
+                        })
+                        .collect();
+                    let account_state = json!({
+                        "address": acct_snap.account.account_id,
+                        "sequence": acct_snap.account.sequence.to_string(),
+                        "subentryCount": acct_snap.account.subentry_count,
+                        "numSponsoring": acct_snap.account.num_sponsoring,
+                        "numSponsored": acct_snap.account.num_sponsored,
+                        "flags": {
+                            "authRequired": false,
+                            "authClawbackEnabled": false,
+                        },
+                        "balances": stellar_balances,
+                    });
                     let xlm = bal_snap
                         .balances
                         .iter()
@@ -1205,6 +1470,8 @@ impl FresnicaBridge {
                         "signers": signers,
                         "xlmBalance": xlm,
                         "assets": assets,
+                        "accountState": account_state,
+                        "balanceLines": balance_lines,
                     })
                     .to_string();
                     let _ = inner.dapp_store.set_cache(&cache_key, &payload);
@@ -1239,8 +1506,15 @@ impl FresnicaBridge {
             let client = inner.build_client(&network)?;
             match client.history(Some(wallet_name.trim()), (limit as usize).clamp(1, 50)) {
                 Ok(hist) => {
-                    let ops: Vec<serde_json::Value> =
-                        hist.operations.iter().map(format_history_op).collect();
+                    let acct_addr = client
+                        .resolve_wallet(Some(wallet_name.trim()))
+                        .map(|w| w.address)
+                        .unwrap_or_default();
+                    let ops: Vec<serde_json::Value> = hist
+                        .operations
+                        .iter()
+                        .map(|op| format_history_op(op, &acct_addr))
+                        .collect();
                     let payload = json!({ "fromCache": false, "operations": ops }).to_string();
                     let _ = inner.dapp_store.set_cache(&cache_key, &payload);
                     Ok(payload)
@@ -2857,5 +3131,99 @@ mod tests {
         assert!(matches!(PaymentMemo::from_user_fields("return", &hex64).unwrap(), PaymentMemo::Return(_)));
         assert!(PaymentMemo::from_user_fields("hash", "1234").is_err());
         assert!(PaymentMemo::from_user_fields("return", "zz".repeat(32).as_str()).is_err());
+    }
+
+    #[test]
+    fn history_entry_matches_ref_mobile_schema() {
+        let me = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+        let other = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
+
+        let dust_op = HistoryOperation {
+            operation_id: Some("100".to_owned()),
+            paging_token: Some("100".to_owned()),
+            transaction_hash: Some("abc".to_owned()),
+            created_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            source_account: Some(other.to_owned()),
+            kind: HistoryOperationKind::Payment {
+                from: Some(other.to_owned()),
+                to: Some(me.to_owned()),
+                amount: Some("0.0000100".to_owned()),
+                asset: Some(fresnica_client::HistoryAsset::Native),
+            },
+        };
+        let dust_json = format_history_op(&dust_op, me);
+        assert_eq!(dust_json["entry"]["kind"], "payment");
+        assert_eq!(dust_json["entry"]["direction"], "incoming");
+        assert_eq!(dust_json["entry"]["asset"]["kind"], "native");
+        assert_eq!(dust_json["entry"]["amount"], "0.0000100");
+        assert_eq!(dust_json["entry"]["successful"], true);
+
+        let btc_op = HistoryOperation {
+            operation_id: Some("101".to_owned()),
+            paging_token: Some("101".to_owned()),
+            transaction_hash: Some("def".to_owned()),
+            created_at: Some("2026-01-01T00:01:00Z".to_owned()),
+            source_account: Some(other.to_owned()),
+            kind: HistoryOperationKind::Payment {
+                from: Some(other.to_owned()),
+                to: Some(me.to_owned()),
+                amount: Some("0.0005000".to_owned()),
+                asset: Some(fresnica_client::HistoryAsset::Issued {
+                    code: "BTC".to_owned(),
+                    issuer: other.to_owned(),
+                }),
+            },
+        };
+        let btc_json = format_history_op(&btc_op, me);
+        assert_eq!(btc_json["entry"]["kind"], "payment");
+        assert_eq!(btc_json["entry"]["asset"]["kind"], "credit");
+        assert_eq!(btc_json["entry"]["asset"]["code"], "BTC");
+        assert_eq!(btc_json["entry"]["direction"], "incoming");
+
+        let out_op = HistoryOperation {
+            operation_id: Some("102".to_owned()),
+            paging_token: Some("102".to_owned()),
+            transaction_hash: Some("ghi".to_owned()),
+            created_at: Some("2026-01-01T00:02:00Z".to_owned()),
+            source_account: Some(me.to_owned()),
+            kind: HistoryOperationKind::Payment {
+                from: Some(me.to_owned()),
+                to: Some(other.to_owned()),
+                amount: Some("0.0500000".to_owned()),
+                asset: Some(fresnica_client::HistoryAsset::Native),
+            },
+        };
+        let out_json = format_history_op(&out_op, me);
+        assert_eq!(out_json["entry"]["direction"], "outgoing");
+
+        let ca_op = HistoryOperation {
+            operation_id: Some("103".to_owned()),
+            paging_token: Some("103".to_owned()),
+            transaction_hash: Some("jkl".to_owned()),
+            created_at: Some("2026-01-01T00:03:00Z".to_owned()),
+            source_account: Some(other.to_owned()),
+            kind: HistoryOperationKind::CreateAccount {
+                funder: Some(other.to_owned()),
+                account: Some(me.to_owned()),
+                starting_balance: Some("10.0000000".to_owned()),
+            },
+        };
+        let ca_json = format_history_op(&ca_op, me);
+        assert_eq!(ca_json["entry"]["kind"], "create-account");
+        assert_eq!(ca_json["entry"]["startingBalance"], "10.0000000");
+
+        let md_op = HistoryOperation {
+            operation_id: Some("104".to_owned()),
+            paging_token: Some("104".to_owned()),
+            transaction_hash: Some("mno".to_owned()),
+            created_at: Some("2026-01-01T00:04:00Z".to_owned()),
+            source_account: Some(me.to_owned()),
+            kind: HistoryOperationKind::ManageData {
+                name: Some("cfg".to_owned()),
+            },
+        };
+        let md_json = format_history_op(&md_op, me);
+        assert_eq!(md_json["entry"]["kind"], "maintenance");
+        assert_eq!(md_json["entry"]["operationType"], "manage_data");
     }
 }
