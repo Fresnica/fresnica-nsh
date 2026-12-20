@@ -165,6 +165,8 @@ function DappIconTile(props: { name: string; color: string; iconUrl?: string }) 
   );
 }
 
+const autoLoadedNetworks = new Set<string>();
+
 export function DappDiscoverScreen() {
   const segment = signal<DappTab>("discover");
   const query = signal("");
@@ -187,6 +189,18 @@ export function DappDiscoverScreen() {
       dirBusy.set(false);
     }
   };
+
+  effect(() => {
+    const net = network();
+    if (dappCatalog().length === 0 && !autoLoadedNetworks.has(net)) {
+      autoLoadedNetworks.add(net);
+      void Promise.resolve()
+        .then(() => fetchDappCatalog())
+        .catch(() => {
+          // Offline fallback uses curated default list silently
+        });
+    }
+  });
 
   const discoverItems = computed(() => {
     const live = dappCatalog().map((d) => ({

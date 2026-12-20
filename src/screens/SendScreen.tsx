@@ -195,22 +195,10 @@ export function SendScreen() {
             )}
           </If>
 
-          <If when={txResult()}>
-            {(tr) => (
-              <TransactionResult
-                title={tr().title}
-                summary={tr().summary}
-                hash={tr().res.hash}
-                ledger={tr().res.ledger}
-                network={network()}
-                onDone={() => {
-                  txResult.set(null);
-                  homeStack.pop();
-                }}
-              />
-            )}
-          </If>
-
+          <If
+            when={txResult()}
+            else={
+              <View style={{ gap: 14 }}>
           <If when={reviewError()}>
             {(err) => (
               <View
@@ -393,6 +381,24 @@ export function SendScreen() {
                   </If>
                 </FresnicaCard>
               </View>
+            )}
+          </If>
+
+              </View>
+            }
+          >
+            {(tr) => (
+              <TransactionResult
+                title={tr().title}
+                summary={tr().summary}
+                hash={tr().res.hash}
+                ledger={tr().res.ledger}
+                network={network()}
+                onDone={() => {
+                  txResult.set(null);
+                  homeStack.pop();
+                }}
+              />
             )}
           </If>
 

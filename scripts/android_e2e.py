@@ -318,7 +318,9 @@ def main():
 
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("Discover", timeout=15)
-    time.sleep(0.6)
+    wait_for_text("Blend", timeout=15)
+    wait_for_text("Cross Mesh", timeout=15)
+    time.sleep(3.5)
     screenshot("09_dapps_light")
 
     tap_label("Open custom URL", exact=True, scroll=False)
@@ -359,6 +361,8 @@ def main():
 
         fill_input("Destination address", DEST_TESTNET)
         fill_input("Amount", "5")
+        time.sleep(0.6)
+        screenshot("10b_send_form_light")
         tap_label("Prepare Payment", exact=True, scroll=True)
         wait_for_text("Payment Review", timeout=30, scroll=True)
         fill_input("Signing passcode", "passe2e2027")
@@ -370,6 +374,21 @@ def main():
         tap_label("Done", exact=True, scroll=False)
     except Exception as exc:
         print(f"LIVE_TESTNET_FALLBACK: {exc}", flush=True)
+
+    print("=== 10b. Swap & Markets Phase C Screenshots ===", flush=True)
+    tap_label("Swap", exact=True, scroll=False)
+    wait_for_text("Get Swap Quote", timeout=15)
+    time.sleep(0.6)
+    screenshot("16_swap_light")
+    tap_label("Back", exact=True, scroll=False)
+
+    tap_label("Actions", exact=True, scroll=False)
+    wait_for_text("Quick actions", timeout=15)
+    tap_label("Markets", exact=True, scroll=False)
+    wait_for_text("SDEX", timeout=15)
+    time.sleep(0.6)
+    screenshot("17_markets_light")
+    tap_label("Back", exact=True, scroll=False)
 
     print("=== 11. Dark Mode Screenshots (Settings & Home) ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)

@@ -134,22 +134,10 @@ export function SwapScreen() {
       />
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
-          <If when={txResult()}>
-            {(tr) => (
-              <TransactionResult
-                title={tr().title}
-                summary={tr().summary}
-                hash={tr().res.hash}
-                ledger={tr().res.ledger}
-                network={network()}
-                onDone={() => {
-                  txResult.set(null);
-                  homeStack.pop();
-                }}
-              />
-            )}
-          </If>
-
+          <If
+            when={txResult()}
+            else={
+              <View style={{ gap: 14 }}>
           <If when={errMsg()}>
             {(err) => (
               <View
@@ -325,6 +313,23 @@ export function SwapScreen() {
                   </If>
                 </FresnicaCard>
               </View>
+            )}
+          </If>
+              </View>
+            }
+          >
+            {(tr) => (
+              <TransactionResult
+                title={tr().title}
+                summary={tr().summary}
+                hash={tr().res.hash}
+                ledger={tr().res.ledger}
+                network={network()}
+                onDone={() => {
+                  txResult.set(null);
+                  homeStack.pop();
+                }}
+              />
             )}
           </If>
         </View>
