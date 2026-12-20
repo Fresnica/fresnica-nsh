@@ -13,6 +13,7 @@ export interface SessionLogEntry {
 const MAX_LOGS = 100;
 let logSeq = 1;
 
+export const sessionId = `session-${Date.now().toString(36).slice(-6)}-1`;
 export const sessionLogs = signal<SessionLogEntry[]>([]);
 
 /** Redacts Stellar secret keys (`S...`) and 12+ lowercase word sequences resembling BIP-39 phrases. */

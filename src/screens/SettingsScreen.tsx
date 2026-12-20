@@ -2,14 +2,16 @@ import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { Button } from "nsh/base";
 import { Share } from "nsh-extra";
 import { locale, t, tAccountCount } from "../i18n";
-import { clearSessionLogs, exportSessionLogsText, sessionLogs } from "../state/logger";
+import { clearSessionLogs, exportSessionLogsText, sessionId, sessionLogs } from "../state/logger";
 import { settingsStack } from "../state/navigation";
 import {
   accentTheme,
   addContact,
   appLockEnabled,
   appTheme,
+  autoLockTimeoutSec,
   biometricTxSigningEnabled,
+  remoteDappIconsEnabled,
   biometricsAvailable,
   contacts,
   dappGrants,
@@ -53,6 +55,7 @@ import {
   AppIcon,
   AppSwitchRow,
   BottomSheet,
+  CopyAddressButton,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
@@ -60,11 +63,13 @@ import {
   IconButton,
   ListRow,
   PrimaryTabHeader,
+  SearchBar,
   SectionTitle,
   SelectPill,
   SelectableChip,
   SettingsIconTile,
   StateView,
+  StatusPill,
   SubpageHeader,
   hapticsEnabled,
   showReserveValue,
@@ -213,26 +218,49 @@ export function AccountsSettingsPage() {
         <GroupedCard>
           <Each of={wallets()} key={(w) => `${w.network}:${w.name}`}>
             {(w) => (
-              <ListRow
-                leading={<AccountAvatar address={w().address} size={40} />}
-                title={w().name}
-                subtitle={`${shortAddress(w().address)} · ${w().protected ? t("common.protected") : t("common.watchOnly")}`}
-                navigation={true}
-                onPress={() => {
-                  selectWallet(w().name);
-                  settingsStack.push("account-details");
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  gap: 12,
+                  borderBottomWidth: 1,
+                  borderBottomColor: appTheme().colors.separatorSubtle,
+                  backgroundColor: appTheme().colors.surface,
                 }}
-              />
+              >
+                <Button
+                  accessibilityLabel={w().name}
+                  onPress={() => {
+                    selectWallet(w().name);
+                    settingsStack.push("account-details");
+                  }}
+                  style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12 }}
+                >
+                  <AccountAvatar address={w().address} size={42} />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                        {w().name}
+                      </Text>
+                      <StatusPill
+                        label={w().protected ? t("common.protected") : t("common.readOnly")}
+                        tone={w().protected ? "primary" : "neutral"}
+                      />
+                    </View>
+                    <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+                      {shortAddress(w().address)}
+                    </Text>
+                  </View>
+                  <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
+                </Button>
+                <CopyAddressButton address={w().address} label={`Copy ${w().name}`} />
+              </View>
             )}
           </Each>
         </GroupedCard>
       </If>
-      <FresnicaButton
-        label={t("home.addWallet")}
-        variant="secondary"
-        icon="plus"
-        onPress={() => settingsStack.push("add-account")}
-      />
     </SettingsPageShell>
   );
 }
@@ -241,7 +269,19 @@ export function AddressBookPage() {
   const cName = signal("");
   const cAddr = signal("");
   const cMemo = signal("");
+  const search = signal("");
   const addOpen = signal(false);
+
+  const filteredContacts = computed(() => {
+    const q = search().trim().toLowerCase();
+    if (!q) return contacts();
+    return contacts().filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.address.toLowerCase().includes(q) ||
+        (c.memo ?? "").toLowerCase().includes(q)
+    );
+  });
 
   return (
     <SettingsPageShell
@@ -250,21 +290,51 @@ export function AddressBookPage() {
         <IconButton icon="plus" accessibilityLabel="Add contact" onPress={() => addOpen.set(true)} />
       }
     >
+      <SearchBar
+        value={search()}
+        placeholder={t("settings.searchContacts")}
+        onChange={(v) => search.set(v)}
+      />
+
       <If
-        when={contacts().length > 0}
+        when={filteredContacts().length > 0}
         else={
-          <StateView
-            icon="bookUser"
-            title="No saved contacts"
-            message="Tap + to save frequently used Stellar addresses."
-          />
+          <View style={{ paddingTop: 48, alignItems: "center", gap: 12, paddingHorizontal: 24 }}>
+            <View
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                backgroundColor: appTheme().colors.surface,
+                borderWidth: 1,
+                borderColor: appTheme().colors.separatorSubtle,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <AppIcon name="bookUser" size={20} color={appTheme().colors.textSecondary} />
+            </View>
+            <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+              {contacts().length === 0 ? t("settings.noContacts") : "No matching contacts"}
+            </Text>
+            <Text
+              style={{
+                fontSize: 14,
+                lineHeight: 20,
+                color: appTheme().colors.textSecondary,
+                textAlign: "center",
+              }}
+            >
+              {t("settings.noContactsDesc")}
+            </Text>
+          </View>
         }
       >
         <GroupedCard>
-          <Each of={contacts()} key={(c) => c.name}>
+          <Each of={filteredContacts()} key={(c) => c.name}>
             {(c) => (
               <ListRow
-                leading={<AccountAvatar address={c().address} size={36} />}
+                leading={<AccountAvatar address={c().address} size={38} />}
                 title={c().name}
                 subtitle={`${shortAddress(c().address)}${c().memo ? ` · Memo: ${c().memo}` : ""}`}
                 trailing={
@@ -475,6 +545,7 @@ export function GeneralSettingsPage() {
 export function AdvancedSettingsPage() {
   const horizonInput = signal(networkConfig()?.horizonUrl ?? "");
   const rpcInput = signal(networkConfig()?.rpcUrl ?? "");
+  const netOpen = signal(false);
   const logsOpen = signal(false);
   const devMsg = signal<string | null>(null);
 
@@ -483,52 +554,90 @@ export function AdvancedSettingsPage() {
       <GroupedCard>
         <ListRow
           appearance="settings"
-          title={t("network.testnetFull")}
-          selected={network() === "testnet"}
-          trailing={<If when={network() === "testnet"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
-          onPress={() => void setNetwork("testnet")}
-        />
-        <ListRow
-          appearance="settings"
-          title={t("network.mainnetFull")}
-          subtitle={t("network.mainnetHint")}
-          selected={network() === "mainnet"}
+          title={t("account.network")}
+          value={network() === "mainnet" ? t("network.mainnet") : t("network.testnet")}
+          subtitle={t("settings.networkSubtitle")}
+          navigation={true}
           last={true}
-          trailing={<If when={network() === "mainnet"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
-          onPress={() => void setNetwork("mainnet")}
+          onPress={() => netOpen.set(true)}
         />
       </GroupedCard>
 
+      <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+        {t("settings.releaseInfo")}
+      </Text>
+      <GroupedCard>
+        <ListRow
+          appearance="settings"
+          title={t("settings.appVersion")}
+          value="0.11.0"
+          last={true}
+        />
+      </GroupedCard>
+
+      <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+        {t("settings.debug")}
+      </Text>
       <GroupedCard>
         <AppSwitchRow
           title={t("settings.developerMode")}
-          subtitle="Show custom node endpoints, Mainnet write gate & logs"
           checked={developerMode()}
-          last={!developerMode()}
           onChange={(v) => void setDeveloperMode(v)}
         />
+        <ListRow
+          appearance="settings"
+          title={t("settings.currentSession")}
+          value={sessionId}
+        />
+        <ListRow
+          appearance="settings"
+          title={t("settings.sessionLogs")}
+          value={`${sessionLogs().length}`}
+          navigation={true}
+          last={!developerMode()}
+          onPress={() => logsOpen.set(true)}
+        />
         <If when={developerMode()}>
-          <View>
-            <AppSwitchRow
-              title="Enable Mainnet signing"
-              subtitle="Use extreme caution with real funds"
-              checked={mainnetWriteEnabled()}
-              onChange={(v) => {
-                setMainnetWriteAllowed(v);
-                devMsg.set(v ? "Mainnet signing enabled" : "Mainnet locked to read-only");
-              }}
-            />
-            <ListRow
-              appearance="settings"
-              title="Session logs"
-              value={`${sessionLogs().length} entries`}
-              navigation={true}
-              last={true}
-              onPress={() => logsOpen.set(true)}
-            />
-          </View>
+          <AppSwitchRow
+            title="Enable Mainnet signing"
+            subtitle="Use extreme caution with real funds"
+            checked={mainnetWriteEnabled()}
+            last={true}
+            onChange={(v) => {
+              setMainnetWriteAllowed(v);
+              devMsg.set(v ? "Mainnet signing enabled" : "Mainnet locked to read-only");
+            }}
+          />
         </If>
       </GroupedCard>
+
+      <BottomSheet open={netOpen()} title={t("network.switchTitle")} onClose={() => netOpen.set(false)}>
+        <GroupedCard>
+          <ListRow
+            appearance="settings"
+            title={t("network.testnetFull")}
+            subtitle={t("network.testnetHint")}
+            selected={network() === "testnet"}
+            trailing={<If when={network() === "testnet"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
+            onPress={() => {
+              void setNetwork("testnet");
+              netOpen.set(false);
+            }}
+          />
+          <ListRow
+            appearance="settings"
+            title={t("network.mainnetFull")}
+            subtitle={t("network.mainnetHint")}
+            selected={network() === "mainnet"}
+            last={true}
+            trailing={<If when={network() === "mainnet"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
+            onPress={() => {
+              void setNetwork("mainnet");
+              netOpen.set(false);
+            }}
+          />
+        </GroupedCard>
+      </BottomSheet>
 
       <If when={developerMode()}>
         <FresnicaCard gap={10}>
@@ -607,29 +716,113 @@ export function AdvancedSettingsPage() {
 }
 
 export function SecuritySettingsPage() {
+  const timeoutSheetOpen = signal(false);
+  const timeoutLabel = (sec: number) => {
+    if (sec === 0) return "Immediately";
+    if (sec === 60) return "1 minute";
+    if (sec === 300) return "5 minutes";
+    return "30 seconds";
+  };
+
   return (
     <SettingsPageShell title={t("settings.security")}>
+      <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
+        {t("settings.securityHint")}
+      </Text>
       <GroupedCard>
-        <AppSwitchRow
-          title={t("settings.appLock")}
-          subtitle="Require wallet passcode when launching or resuming"
-          checked={appLockEnabled()}
-          onChange={(checked) => void setAppLockEnabled(checked)}
-        />
-        <AppSwitchRow
-          title={t("settings.bioTxSigning")}
-          subtitle="Use biometrics for reviewed payments, swaps, offers & dApps"
-          checked={biometricTxSigningEnabled()}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: 14,
+            borderBottomWidth: 1,
+            borderBottomColor: appTheme().colors.separatorSubtle,
+            backgroundColor: appTheme().colors.surface,
+          }}
+        >
+          <SettingsIconTile name="fingerprint" />
+          <View style={{ flex: 1 }}>
+            <AppSwitchRow
+              title={t("settings.appLock")}
+              subtitle="Automatically prompt when launching or resuming."
+              checked={appLockEnabled()}
+              last={true}
+              onChange={(checked) => void setAppLockEnabled(checked)}
+            />
+          </View>
+        </View>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: 14,
+            borderBottomWidth: 1,
+            borderBottomColor: appTheme().colors.separatorSubtle,
+            backgroundColor: appTheme().colors.surface,
+          }}
+        >
+          <SettingsIconTile name="fingerprint" />
+          <View style={{ flex: 1 }}>
+            <AppSwitchRow
+              title={t("settings.bioTxSigning")}
+              subtitle="For supported transfers, swaps, orders and dApp transactions."
+              checked={biometricTxSigningEnabled()}
+              last={true}
+              onChange={(checked) => void setBiometricTxSigningEnabled(checked)}
+            />
+          </View>
+        </View>
+        <ListRow
+          appearance="settings"
+          leading={<SettingsIconTile name="clock" />}
+          title={t("settings.lockAfter")}
           last={true}
-          onChange={(checked) => void setBiometricTxSigningEnabled(checked)}
+          trailing={
+            <SelectPill
+              label={timeoutLabel(autoLockTimeoutSec())}
+              accessibilityLabel={`Auto lock ${timeoutLabel(autoLockTimeoutSec())}`}
+              onPress={() => timeoutSheetOpen.set(true)}
+            />
+          }
         />
       </GroupedCard>
-      <FresnicaButton
-        label={t("settings.lockNow")}
-        variant="secondary"
-        icon="lock"
-        onPress={lockAppNow}
-      />
+      <GroupedCard>
+        <ListRow
+          appearance="settings"
+          leading={<SettingsIconTile name="lock" />}
+          title={t("settings.lockNow")}
+          navigation={true}
+          last={true}
+          onPress={lockAppNow}
+        />
+      </GroupedCard>
+
+      <BottomSheet
+        open={timeoutSheetOpen()}
+        title={t("settings.lockAfter")}
+        onClose={() => timeoutSheetOpen.set(false)}
+      >
+        <GroupedCard>
+          <Each of={[0, 30, 60, 300]} key={(s) => String(s)}>
+            {(sec) => (
+              <ListRow
+                title={timeoutLabel(sec())}
+                selected={autoLockTimeoutSec() === sec()}
+                last={sec() === 300}
+                trailing={
+                  <If when={autoLockTimeoutSec() === sec()}>
+                    <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+                  </If>
+                }
+                onPress={() => {
+                  autoLockTimeoutSec.set(sec());
+                  timeoutSheetOpen.set(false);
+                }}
+              />
+            )}
+          </Each>
+        </GroupedCard>
+      </BottomSheet>
     </SettingsPageShell>
   );
 }
@@ -638,13 +831,46 @@ export function PrivacySettingsPage() {
   return (
     <SettingsPageShell title={t("settings.privacy")}>
       <GroupedCard>
-        <AppSwitchRow
-          title={t("settings.discreet")}
-          subtitle="Mask balances and fiat valuations across wallet surfaces"
-          checked={discreetMode()}
-          last={true}
-          onChange={(checked) => void setDiscreet(checked)}
-        />
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: 14,
+            borderBottomWidth: 1,
+            borderBottomColor: appTheme().colors.separatorSubtle,
+            backgroundColor: appTheme().colors.surface,
+          }}
+        >
+          <SettingsIconTile name="eyeOff" />
+          <View style={{ flex: 1 }}>
+            <AppSwitchRow
+              title={t("settings.discreet")}
+              subtitle="Mask balances and fiat valuations across wallet surfaces"
+              checked={discreetMode()}
+              last={true}
+              onChange={(checked) => void setDiscreet(checked)}
+            />
+          </View>
+        </View>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: 14,
+            backgroundColor: appTheme().colors.surface,
+          }}
+        >
+          <SettingsIconTile name="globe" />
+          <View style={{ flex: 1 }}>
+            <AppSwitchRow
+              title={t("settings.remoteDappIcons")}
+              subtitle={t("settings.remoteDappIconsDesc")}
+              checked={remoteDappIconsEnabled()}
+              last={true}
+              onChange={(checked) => remoteDappIconsEnabled.set(checked)}
+            />
+          </View>
+        </View>
       </GroupedCard>
     </SettingsPageShell>
   );
@@ -714,7 +940,7 @@ export function AboutPage() {
   return (
     <SettingsPageShell title={t("settings.about")}>
       <GroupedCard>
-        <ListRow appearance="settings" title="Version" value="0.10.0" />
+        <ListRow appearance="settings" title="Version" value="0.11.0" />
         <ListRow appearance="settings" title="Wallet SDK" value={`v${sdkVersion().sdkApiVersion}`} />
         <ListRow
           appearance="settings"

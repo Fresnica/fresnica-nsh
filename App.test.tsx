@@ -12,12 +12,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.10.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.11.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.10.0");
+  expect(aboutText).toContain("0.11.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -173,8 +173,11 @@ test("7. persists and deletes Address Book contacts via Settings -> Address book
   expect(withContact).toContain("Alice");
   expect(withContact).toContain("Memo: invoice-7");
 
+  await app.type("Search name, address or memo", "zzz-no-hit");
+  expect(app.texts().join("\n")).toContain("No matching contacts");
+  await app.press("Clear search");
   await app.press("Delete Alice");
-  expect(app.texts().join("\n")).toContain("No saved contacts");
+  expect(app.texts().join("\n")).toContain("No contacts");
 });
 
 test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async () => {
@@ -197,6 +200,7 @@ test("9. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", a
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("Advanced");
+  await app.press("Network");
   await app.press("Stellar Mainnet");
   await app.press("Back");
   await app.press("Home");
@@ -322,6 +326,7 @@ test("14. Developer Mode exposes Accent seeds, Mainnet unlock gate, and redacted
   await app.press("Back");
 
   await app.press("Advanced");
+  await app.press("Network");
   await app.press("Stellar Mainnet");
   await app.press("Developer Mode");
   await app.press("Enable Mainnet signing");

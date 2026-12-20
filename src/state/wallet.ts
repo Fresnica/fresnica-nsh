@@ -1,4 +1,4 @@
-import { Storage, computed, setTheme, signal } from "nsh";
+import { Storage, computed, setColorScheme, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
 import { LocalAuth } from "nsh-biometrics";
 import { SecureStorage } from "nsh-secure-storage";
@@ -135,6 +135,8 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
 });
 
 export const biometricTxSigningEnabled = signal<boolean>(true);
+export const remoteDappIconsEnabled = signal<boolean>(true);
+export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
 
@@ -167,6 +169,11 @@ export function shortAddress(address: string): string {
 }
 
 function syncNshTheme(): void {
+  try {
+    setColorScheme(themeMode());
+  } catch {
+    // Host may not support runtime setColorScheme
+  }
   try {
     setTheme(toNshTheme(themeMode(), accentTheme()));
   } catch {
@@ -977,7 +984,7 @@ export async function refreshHorizon(): Promise<void> {
     if (bal.fromCache && bal.warning) {
       statusBanner.set(`Offline cache loaded (${bal.warning})`);
     } else {
-      statusBanner.set(`Synced ${bal.xlmBalance} XLM · Seq ${bal.sequence}`);
+      statusBanner.set(`Synced ${bal.xlmBalance} XLM`);
     }
     logEvent("horizon", `Synced ${w.name}: ${bal.xlmBalance} XLM`);
     if (storagePersistent() || hasCustomXlmQuoteFetcher()) {

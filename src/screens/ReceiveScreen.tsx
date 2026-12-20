@@ -1,6 +1,7 @@
 import { Scroll, Clipboard, Image, Text, View, computed, signal } from "nsh";
 import { FresnicaQr } from "fresnica/native";
 import { Share } from "nsh-extra";
+import { t } from "../i18n";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
@@ -11,6 +12,7 @@ import {
   statusBanner,
 } from "../state/wallet";
 import {
+  CopyAddressButton,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
@@ -49,85 +51,116 @@ export function ReceiveScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
-        title="Receive"
-        subtitle={
-          selectedWallet()
-            ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
-            : undefined
-        }
+        title={t("home.receive")}
         onBack={() => homeStack.pop()}
       />
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
-
-      <If when={selectedWallet()}>
-        {(w) => (
-          <FresnicaCard gap={12}>
-            <If when={qrSvgUri()}>
-              {(uri) => (
-                <View style={{ alignItems: "center", paddingVertical: 8 }}>
-                  <Image
-                    src={uri()}
-                    style={{ width: 220, height: 220, borderRadius: appTheme().radii.md }}
-                  />
+          <If when={selectedWallet()}>
+            {(w) => (
+              <FresnicaCard gap={14}>
+                <View style={{ alignItems: "center", gap: 2 }}>
+                  <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                    {w().name}
+                  </Text>
+                  <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+                    {network() === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull")}
+                  </Text>
                 </View>
-              )}
-            </If>
 
-            <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
-              {payUri()}
-            </Text>
+                <If when={qrSvgUri()}>
+                  {(uri) => (
+                    <View style={{ alignItems: "center", paddingVertical: 4 }}>
+                      <View
+                        style={{
+                          padding: 14,
+                          borderRadius: 16,
+                          backgroundColor: "#FFFFFF",
+                          borderWidth: 1,
+                          borderColor: appTheme().colors.separatorSubtle,
+                        }}
+                      >
+                        <Image
+                          src={uri()}
+                          style={{ width: 210, height: 210 }}
+                        />
+                      </View>
+                    </View>
+                  )}
+                </If>
 
-            <FieldInput
-              label="Requested amount (optional)"
-              placeholder="e.g. 25"
-              value={amount()}
-              onChange={(v) => amount.set(v)}
-            />
-            <FieldInput
-              label="Requested memo (optional)"
-              placeholder="Order ID or note"
-              value={memo()}
-              onChange={(v) => memo.set(v)}
-            />
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    backgroundColor: appTheme().colors.surfaceMuted,
+                  }}
+                >
+                  <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: appTheme().colors.textPrimary }}>
+                    {w().address}
+                  </Text>
+                  <CopyAddressButton address={w().address} />
+                </View>
 
-            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <FresnicaButton
-                label="Copy address"
-                icon="copy"
-                variant="secondary"
-                compact={true}
-                onPress={() => {
-                  void Clipboard.writeText(w().address);
-                  statusBanner.set(`Copied ${shortAddress(w().address)}`);
-                }}
-              />
-              <FresnicaButton
-                label="Copy payment link"
-                icon="copy"
-                variant="primary"
-                compact={true}
-                onPress={() => {
-                  void Clipboard.writeText(payUri());
-                  statusBanner.set("Copied SEP-0007 payment link");
-                }}
-              />
-              <FresnicaButton
-                label="Share link"
-                icon="share2"
-                variant="secondary"
-                compact={true}
-                onPress={() => {
-                  void Share.show({ title: "Fresnica Payment Request", text: payUri() }).catch(() => {
+                <Text style={{ fontSize: 11, lineHeight: 16, color: appTheme().colors.textTertiary }}>
+                  {payUri()}
+                </Text>
+
+                <FieldInput
+                  label="Requested amount (optional)"
+                  placeholder="e.g. 25"
+                  value={amount()}
+                  onChange={(v) => amount.set(v)}
+                />
+                <FieldInput
+                  label="Requested memo (optional)"
+                  placeholder="Order ID or note"
+                  value={memo()}
+                  onChange={(v) => memo.set(v)}
+                />
+
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label="Copy address"
+                      icon="copy"
+                      variant="secondary"
+                      onPress={() => {
+                        void Clipboard.writeText(w().address);
+                        statusBanner.set(`Copied ${shortAddress(w().address)}`);
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label="Share link"
+                      icon="share2"
+                      variant="secondary"
+                      onPress={() => {
+                        void Share.show({ title: "Fresnica Payment Request", text: payUri() }).catch(() => {
+                          void Clipboard.writeText(payUri());
+                          statusBanner.set("Copied payment link (share sheet unavailable)");
+                        });
+                      }}
+                    />
+                  </View>
+                </View>
+                <FresnicaButton
+                  label="Copy payment link"
+                  icon="copy"
+                  variant="primary"
+                  onPress={() => {
                     void Clipboard.writeText(payUri());
-                    statusBanner.set("Copied payment link (share sheet unavailable)");
-                  });
-                }}
-              />
-            </View>
-          </FresnicaCard>
-        )}
-      </If>
+                    statusBanner.set("Copied SEP-0007 payment link");
+                  }}
+                />
+              </FresnicaCard>
+            )}
+          </If>
         </View>
       </Scroll>
     </View>

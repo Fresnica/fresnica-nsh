@@ -17,6 +17,7 @@ import {
   grantDapp,
   inspectExternalXdr,
   network,
+  remoteDappIconsEnabled,
   revokeDapp,
   selectedWallet,
   shortAddress,
@@ -119,10 +120,11 @@ interface PendingRequest {
 type DappTab = "discover" | "myApps" | "recent";
 
 function DappIconTile(props: { name: string; color: string; iconUrl?: string }) {
-  const cachedUri = () => (props.iconUrl ? dappIconCache()[props.iconUrl] : undefined);
+  const cachedUri = () =>
+    remoteDappIconsEnabled() && props.iconUrl ? dappIconCache()[props.iconUrl] : undefined;
   effect(() => {
     const url = props.iconUrl;
-    if (url && !dappIconCache()[url]) {
+    if (remoteDappIconsEnabled() && url && !dappIconCache()[url]) {
       void Promise.resolve().then(() => ensureDappIcon(url));
     }
   });
@@ -151,15 +153,16 @@ function DappIconTile(props: { name: string; color: string; iconUrl?: string }) 
           width: 44,
           height: 44,
           borderRadius: 12,
-          backgroundColor: appTheme().colors.surfaceMuted,
+          backgroundColor: "#FFFFFF",
           borderWidth: 1,
-          borderColor: appTheme().colors.border,
+          borderColor: appTheme().colors.separatorSubtle,
+          padding: 3,
           alignItems: "center",
           justifyContent: "center",
           overflow: "hidden",
         }}
       >
-        <Image src={cachedUri() ?? ""} style={{ width: 44, height: 44, borderRadius: 12 }} />
+        <Image src={cachedUri() ?? ""} style={{ width: 38, height: 38, borderRadius: 9 }} />
       </View>
     </If>
   );
