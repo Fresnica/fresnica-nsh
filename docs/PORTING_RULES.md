@@ -143,3 +143,6 @@
 - **剪贴板敏感标记**（Android 13+ `EXTRA_IS_SENSITIVE`）：NSH `0.10.1` 暂未暴露原生 API。
 - **正式发布签名与多端验收**：当前 APK 为 debug keystore 签名，且仅在 Android 35 模拟器验证；正式替换原 React Native 版前仍需真机手测、Release keystore 签名与 iOS 构建验收。
 - **未在线实测的外部协议路径**：已在线实测 Testnet Friendbot、真实转账、Blend dApp Freighter 连通及原生 XLM SAC 合约代币追踪；FeeBump / Soroban `SUBMIT_AUTH_ENTRY` 真实 dApp 签名与带时间锁 Claimable 领取目前由 Rust/TS 单测覆盖，待有对应测试网场景时补在线实测。
+
+- **自动化单测迁移**：已通过 `src/core/ref/__tests__/jestShim.ts` 将 19 个可复用的原版 `ref-mobile` 纯 TS 单测文件（含官方 `path-payment-v1.json` 向量）原样迁入 `nsh test .` 运行。
+- **手工验收与发布清单**：见 [`docs/MANUAL_TEST_CHECKLIST.md`](./MANUAL_TEST_CHECKLIST.md)。
