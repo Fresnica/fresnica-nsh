@@ -104,7 +104,7 @@ const CURATED_LIST: CuratedDappMeta[] = [
     category: "defi",
     origin: "https://mainnet.blend.capital",
     url: "https://mainnet.blend.capital",
-    description: "A universal liquidity protocol primitive",
+    description: "dapps.descBlend",
     color: "#1B8A5A",
   },
   {
@@ -113,7 +113,7 @@ const CURATED_LIST: CuratedDappMeta[] = [
     category: "bridge",
     origin: "https://app.stellar.org",
     url: "https://app.stellar.org",
-    description: "Bridge native USDC across supported blockchains",
+    description: "dapps.descCrossMesh",
     color: "#2563EB",
   },
   {
@@ -122,7 +122,7 @@ const CURATED_LIST: CuratedDappMeta[] = [
     category: "defi",
     origin: "https://app.soroswap.finance",
     url: "https://app.soroswap.finance",
-    description: "Decentralized token swap protocol on Soroban",
+    description: "dapps.descSoroswap",
     color: "#6956C8",
   },
 ];
@@ -161,7 +161,7 @@ function isReadOnlyWallet(w: { walletType: string } | null | undefined): boolean
 }
 
 function networkDisplayLabel(net: "mainnet" | "testnet"): string {
-  return net === "mainnet" ? "Mainnet" : "Testnet";
+  return net === "mainnet" ? t("network.mainnet") : t("network.testnet");
 }
 
 function buildDappSelection(revision: number): DappPublicSelection | undefined {
@@ -180,7 +180,7 @@ function buildDappSelection(revision: number): DappPublicSelection | undefined {
 
 async function shareTextOrCopy(text: string, copiedLabel: string): Promise<void> {
   try {
-    await Share.show({ title: "Fresnica dApp", text });
+    await Share.show({ title: t("dapps.shareTitle"), text });
   } catch {
     await Clipboard.writeText(text);
     statusBanner.set(copiedLabel);
@@ -279,9 +279,9 @@ export function DappDiscoverScreen() {
     dirBusy.set(true);
     try {
       const list = await fetchDappCatalog();
-      statusBanner.set(`Loaded ${list.length} dApps`);
+      statusBanner.set(t("dapps.loadedCount", { count: list.length }));
     } catch {
-      statusBanner.set("Directory unavailable; showing default apps");
+      statusBanner.set(t("dapps.directoryFallback"));
     } finally {
       dirBusy.set(false);
     }
@@ -306,7 +306,7 @@ export function DappDiscoverScreen() {
       category: d.category || "defi",
       origin: extractStrictHttpsOrigin(d.origin) ?? d.origin,
       url: d.url || d.origin,
-      description: d.description || originHost(d.origin),
+      description: d.description.startsWith("dapps.desc") ? t(d.description) : (d.description || originHost(d.origin)),
       color: "#0F7954",
       iconUrl: d.iconUrl ?? undefined,
     }));
@@ -348,7 +348,7 @@ export function DappDiscoverScreen() {
   const openApp = (rawUrl: string) => {
     const normalized = normalizeDappLaunchUrl(rawUrl);
     if (!normalized) {
-      originError.set("Enter a valid https:// URL");
+      originError.set(t("dapps.invalidHttpsUrl"));
       return;
     }
     originError.set(null);
@@ -482,13 +482,13 @@ export function DappDiscoverScreen() {
                         />
                       }
                       title={item().name}
-                      subtitle={item().description}
+                      subtitle={item().description.startsWith("dapps.desc") ? t(item().description) : item().description}
                       trailing={
                         <IconButton
                           icon="ellipsis"
                           size={19}
                           color={appTheme().colors.textSecondary}
-                          accessibilityLabel={`More for ${item().name}`}
+                          accessibilityLabel={t("dapps.moreFor", { name: item().name })}
                           onPress={() => openDetailFor(item().url, item().name, item().description)}
                         />
                       }
@@ -507,7 +507,7 @@ export function DappDiscoverScreen() {
                 <StateView
                   icon="link2"
                   title={t("dapps.emptyMyApps")}
-                  message="Connect inside a dApp browser session to see it here."
+                  message={t("dapps.connectHint")}
                 />
               }
             >
@@ -529,7 +529,7 @@ export function DappDiscoverScreen() {
                           icon="ellipsis"
                           size={19}
                           color={appTheme().colors.textSecondary}
-                          accessibilityLabel={`More for ${grant().name}`}
+                          accessibilityLabel={t("dapps.moreFor", { name: grant().name })}
                           onPress={() => openDetailFor(grant().origin, grant().name, grant().description)}
                         />
                       }
@@ -548,7 +548,7 @@ export function DappDiscoverScreen() {
                 <StateView
                   icon="clock"
                   title={t("dapps.emptyRecent")}
-                  message="Apps you open will appear here for quick access."
+                  message={t("dapps.recentHint")}
                 />
               }
             >
@@ -570,7 +570,7 @@ export function DappDiscoverScreen() {
                           icon="ellipsis"
                           size={19}
                           color={appTheme().colors.textSecondary}
-                          accessibilityLabel={`More for ${item().name}`}
+                          accessibilityLabel={t("dapps.moreFor", { name: item().name })}
                           onPress={() => openDetailFor(item().url, item().name, item().description)}
                         />
                       }
@@ -591,7 +591,7 @@ export function DappDiscoverScreen() {
         onClose={() => addOpen.set(false)}
       >
         <FieldInput
-          label="HTTPS URL"
+          label={t("dapps.httpsUrl")}
           placeholder="https://app.stellar.org"
           value={originInput()}
           onChange={(v) => {
@@ -611,7 +611,7 @@ export function DappDiscoverScreen() {
               onPress={() => {
                 const normalized = normalizeDappLaunchUrl(originInput());
                 if (!normalized) {
-                  originError.set("Enter a valid https:// URL");
+                  originError.set(t("dapps.invalidHttpsUrl"));
                   return;
                 }
                 addOpen.set(false);
@@ -666,7 +666,7 @@ export function DappDiscoverScreen() {
                 </View>
               </View>
               <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
-                {target().description}
+                {target().description.startsWith("dapps.desc") ? t(target().description) : target().description}
               </Text>
               <FresnicaButton
                 label={t("dapps.openInBrowser")}
@@ -684,7 +684,7 @@ export function DappDiscoverScreen() {
                     icon="copy"
                     onPress={() => {
                       void Clipboard.writeText(target().url);
-                      statusBanner.set("Copied dApp URL");
+                      statusBanner.set(t("dapps.copiedDappUrl"));
                       menuTarget.set(null);
                     }}
                   />
@@ -697,7 +697,7 @@ export function DappDiscoverScreen() {
                     onPress={() => {
                       const url = target().url;
                       menuTarget.set(null);
-                      void shareTextOrCopy(url, "Copied dApp URL");
+                      void shareTextOrCopy(url, t("dapps.copiedDappUrl"));
                     }}
                   />
                 </View>
@@ -719,7 +719,7 @@ export function DappDiscoverScreen() {
 
       <QrScannerSheet
         open={scannerOpen()}
-        title="Scan dApp QR"
+        title={t("dapps.scanQrTitle")}
         onClose={() => scannerOpen.set(false)}
         onDecoded={(raw: string) => {
           originInput.set(raw);
@@ -860,9 +860,9 @@ export function DappBrowserScreen() {
         if (!pf) return;
         txPreflightWarnings.set(pf.warnings ?? []);
         if (pf.cancelOfferCount > 0) {
-          txPreflightNote.set(`Cancel preflight: ${pf.verifiedCancelOfferIds.length}/${pf.cancelOfferCount} live`);
+          txPreflightNote.set(t("dapps.preflightCancel", { verified: pf.verifiedCancelOfferIds.length, total: pf.cancelOfferCount }));
         } else if (pf.memoType && pf.memoType !== "none") {
-          txPreflightNote.set(`Memo type: ${pf.memoType}`);
+          txPreflightNote.set(t("dapps.preflightMemo", { memoType: pf.memoType }));
         }
       });
       try {
@@ -884,7 +884,7 @@ export function DappBrowserScreen() {
       } catch (err) {
         const reply = session?.finishSign({ status: "failed", error: "invalid-transaction" });
         if (reply) sendReply(reply);
-        bridgeStatus.set(`Invalid transaction: ${err instanceof Error ? err.message : String(err)}`);
+        bridgeStatus.set(t("dapps.invalidTx", { message: err instanceof Error ? err.message : String(err) }));
       }
       return;
     }
@@ -919,7 +919,7 @@ export function DappBrowserScreen() {
       } catch (err) {
         const reply = session?.finishSign({ status: "failed", error: "invalid-authorization" });
         if (reply) sendReply(reply);
-        bridgeStatus.set(`Invalid authorization: ${err instanceof Error ? err.message : String(err)}`);
+        bridgeStatus.set(t("dapps.invalidAuth", { message: err instanceof Error ? err.message : String(err) }));
       }
       return;
     }
@@ -1040,7 +1040,7 @@ export function DappBrowserScreen() {
     }
     const pass = dappPasscode();
     if (!pass.trim()) {
-      signError.set("Enter your wallet passcode");
+      signError.set(t("common.enterWalletPasscode"));
       return;
     }
     signBusy.set(true);
@@ -1132,7 +1132,7 @@ export function DappBrowserScreen() {
     if (strictOrigin) revokeDapp(strictOrigin);
     connectedFlag.set(false);
     menuOpen.set(false);
-    bridgeStatus.set("Disconnected");
+    bridgeStatus.set(t("dapps.disconnected"));
   };
 
   const netDotColor = () =>
@@ -1181,7 +1181,7 @@ export function DappBrowserScreen() {
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <View
-            accessibilityLabel="Browser menu"
+            accessibilityLabel={t("dapps.browserMenu")}
             onPress={() => menuOpen.set(true)}
             style={{
               minWidth: 40,
@@ -1207,7 +1207,7 @@ export function DappBrowserScreen() {
           <IconButton
             icon="x"
             size={20}
-            accessibilityLabel="Close browser"
+            accessibilityLabel={t("dapps.closeBrowser")}
             onPress={closeBrowser}
           />
         </View>
@@ -1239,8 +1239,8 @@ export function DappBrowserScreen() {
           <View style={{ flex: 1, padding: 24, justifyContent: "center" }}>
             <StateView
               icon="circleAlert"
-              title="Invalid dApp URL"
-              message="Only strict HTTPS URLs without credentials can open in the dApp browser."
+              title={t("dapps.invalidUrlTitle")}
+              message={t("dapps.invalidUrlMsg")}
             />
           </View>
         }
@@ -1273,7 +1273,7 @@ export function DappBrowserScreen() {
           onMessage={(e) => handleWebViewMessage(e.data)}
           onError={(e) => {
             navLoading.set(false);
-            bridgeStatus.set(`WebView error (${e.code ?? "err"}): ${e.message}`);
+            bridgeStatus.set(t("dapps.webviewError", { code: e.code ?? "err", message: e.message }));
           }}
           style={{ flex: 1 }}
         />
@@ -1433,7 +1433,7 @@ export function DappBrowserScreen() {
               title={t("dapps.copyUrl")}
               onPress={() => {
                 void Clipboard.writeText(currentUrl() || launchUrl);
-                statusBanner.set("Copied URL");
+                statusBanner.set(t("dapps.copiedUrl"));
                 menuOpen.set(false);
               }}
             />
@@ -1443,7 +1443,7 @@ export function DappBrowserScreen() {
               onPress={() => {
                 const url = currentUrl() || launchUrl;
                 menuOpen.set(false);
-                void shareTextOrCopy(url, "Copied URL");
+                void shareTextOrCopy(url, t("dapps.copiedUrl"));
               }}
             />
           </GroupedCard>
@@ -1605,7 +1605,7 @@ export function DappBrowserScreen() {
           pendingSign()?.kind === "transaction"
             ? t("dapps.sign.txTitle")
             : pendingSign()?.kind === "authorization"
-              ? "Authorize Soroban Action"
+              ? t("dapps.sign.authTitle")
               : t("dapps.sign.msgTitle")
         }
         onClose={handleRejectSign}
@@ -1617,11 +1617,11 @@ export function DappBrowserScreen() {
                 title={
                   req().kind === "transaction"
                     ? req().decoded?.isFeeBump
-                      ? "Fee-Bump Transaction Details"
-                      : "Transaction Details"
+                      ? t("dapps.sign.feeBumpDetails")
+                      : t("dapps.sign.txDetails")
                     : req().kind === "authorization"
-                      ? "Soroban Authorization Details"
-                      : "Message Details"
+                      ? t("dapps.sign.authDetails")
+                      : t("dapps.sign.msgDetails")
                 }
                 rows={
                   req().kind === "transaction"
@@ -1633,7 +1633,7 @@ export function DappBrowserScreen() {
                           value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
                         },
                         ...(req().decoded?.isFeeBump && req().decoded?.feeSource
-                          ? [{ label: "Fee Payer", value: shortAddress(req().decoded!.feeSource!) }]
+                          ? [{ label: t("dapps.sign.feePayer"), value: shortAddress(req().decoded!.feeSource!) }]
                           : []),
                         {
                           label: t("dapps.sign.operations"),
@@ -1643,14 +1643,14 @@ export function DappBrowserScreen() {
                               : (req().decoded?.operations ?? []).join(", ")) || "1",
                         },
                         {
-                          label: req().decoded?.isFeeBump ? "Outer max fee (stroops)" : t("dapps.sign.fee"),
+                          label: req().decoded?.isFeeBump ? t("dapps.sign.outerFee") : t("dapps.sign.fee"),
                           value: String(req().decoded?.feeStroops ?? 0),
                         },
                         ...(req().decoded?.isFeeBump && req().decoded?.innerFeeStroops !== undefined
-                          ? [{ label: "Inner fee (stroops)", value: String(req().decoded!.innerFeeStroops) }]
+                          ? [{ label: t("dapps.sign.innerFee"), value: String(req().decoded!.innerFeeStroops) }]
                           : []),
                         ...(txPreflightNote()
-                          ? [{ label: "Preflight", value: txPreflightNote() }]
+                          ? [{ label: t("dapps.sign.preflight"), value: txPreflightNote() }]
                           : []),
                         {
                           label: t("dapps.sign.sequence"),
@@ -1661,15 +1661,15 @@ export function DappBrowserScreen() {
                       ? [
                           { label: t("dapps.sign.origin"), value: req().origin },
                           { label: t("dapps.network"), value: networkDisplayLabel(network()) },
-                          { label: "Kind", value: req().authDecoded?.kind ?? "soroban-auth" },
+                          { label: t("dapps.sign.kind"), value: req().authDecoded?.kind ?? "soroban-auth" },
                           ...(req().authDecoded?.contractId
-                            ? [{ label: "Contract", value: shortAddress(req().authDecoded!.contractId!) }]
+                            ? [{ label: t("dapps.sign.contract"), value: shortAddress(req().authDecoded!.contractId!) }]
                             : []),
                           ...(req().authDecoded?.functionName
-                            ? [{ label: "Function", value: req().authDecoded!.functionName! }]
+                            ? [{ label: t("dapps.sign.function"), value: req().authDecoded!.functionName! }]
                             : []),
                           ...(req().authDecoded?.signatureExpirationLedger !== undefined
-                            ? [{ label: "Expires Ledger", value: String(req().authDecoded!.signatureExpirationLedger) }]
+                            ? [{ label: t("dapps.sign.expiresLedger"), value: String(req().authDecoded!.signatureExpirationLedger) }]
                             : []),
                         ]
                       : [
@@ -1693,7 +1693,7 @@ export function DappBrowserScreen() {
               <If when={!isReadOnlyWallet(selectedWallet())}>
                 <FieldInput
                   label={t("dapps.sign.passcode")}
-                  placeholder="Enter wallet passcode"
+                  placeholder={t("common.enterWalletPasscode")}
                   value={dappPasscode()}
                   masked={true}
                   onChange={(v) => dappPasscode.set(v)}

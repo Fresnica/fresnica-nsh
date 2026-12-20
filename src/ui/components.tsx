@@ -599,7 +599,7 @@ export function SearchBar(props: {
       />
       <If when={props.value.length > 0}>
         <Button
-          accessibilityLabel="Clear search"
+          accessibilityLabel={t("common.clearSearch")}
           onPress={() => props.onChange("")}
           style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
         >
@@ -948,7 +948,7 @@ export function BottomSheet(props: {
             </Text>
             <IconButton
               icon="x"
-              accessibilityLabel="Dismiss"
+              accessibilityLabel={t("common.dismiss")}
               onPress={props.onClose}
               size={18}
               color={appTheme().colors.textSecondary}
@@ -991,7 +991,7 @@ export function StatusToast(props: { message: string; onDismiss: () => void }) {
         {props.message}
       </Text>
       <Button
-        accessibilityLabel="Dismiss notification"
+        accessibilityLabel={t("common.dismissNotification")}
         onPress={props.onDismiss}
         style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
       >
@@ -1004,11 +1004,11 @@ export function StatusToast(props: { message: string; onDismiss: () => void }) {
 export function CopyAddressButton(props: { address: string; label?: string }) {
   return (
     <Button
-      accessibilityLabel={props.label ?? "Copy address"}
+      accessibilityLabel={props.label ?? t("common.copyAddress")}
       onPress={() => {
         hapticLight();
         void Clipboard.writeText(props.address);
-        statusBanner.set("Copied address");
+        statusBanner.set(t("common.copiedAddress"));
       }}
       style={{
         width: 40,
@@ -1126,7 +1126,7 @@ export function TransactionResult(props: {
             }}
           >
             <Text style={{ fontSize: 11, fontWeight: "600", color: appTheme().colors.textTertiary }}>
-              Transaction hash
+              {t("common.txHash")}
             </Text>
             <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>{h()}</Text>
           </View>
@@ -1137,12 +1137,12 @@ export function TransactionResult(props: {
           {(h) => (
             <View style={{ flex: 1 }}>
               <FresnicaButton
-                label="Copy hash"
+                label={t("common.copyHash")}
                 variant="secondary"
                 icon="copy"
                 onPress={() => {
                   void Clipboard.writeText(h());
-                  statusBanner.set("Copied transaction hash");
+                  statusBanner.set(t("common.copiedHash"));
                 }}
               />
             </View>
@@ -1200,7 +1200,7 @@ export function FieldInput(props: {
         </Text>
         <If when={Boolean(props.masked)}>
           <Button
-            accessibilityLabel={`Toggle ${props.label} visibility`}
+            accessibilityLabel={t("common.toggleVisibility", { label: props.label })}
             onPress={() => revealed.set(!revealed())}
             style={{
               flexDirection: "row",

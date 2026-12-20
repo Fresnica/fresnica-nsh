@@ -235,7 +235,7 @@ export function AccountsSettingsPage() {
     >
       <If
         when={wallets().length > 0}
-        else={<StateView icon="wallet" title="No accounts" message="Tap + to create or import a wallet." />}
+        else={<StateView icon="wallet" title={t("settings.noAccountsTitle")} message={t("settings.noAccountsMsg")} />}
       >
         <View style={{ gap: 14 }}>
           <If when={visibleWallets().length > 0}>
@@ -381,7 +381,7 @@ export function AddressBookPage() {
               <AppIcon name="bookUser" size={20} color={appTheme().colors.textSecondary} />
             </View>
             <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-              {contacts().length === 0 ? t("settings.noContacts") : "No matching contacts"}
+              {contacts().length === 0 ? t("settings.noContacts") : t("settings.noMatchingContacts")}
             </Text>
             <Text
               style={{
@@ -437,11 +437,11 @@ export function AddressBookPage() {
         title={editingName() ? t("contact.edit") : t("contact.add")}
         onClose={() => addOpen.set(false)}
       >
-        <FieldInput label="Contact name" placeholder="Alice" value={cName()} onChange={(v) => cName.set(v)} />
-        <FieldInput label="Public address (G...)" placeholder="G..." value={cAddr()} onChange={(v) => cAddr.set(v)} />
-        <FieldInput label="Default memo (optional)" placeholder="Memo" value={cMemo()} onChange={(v) => cMemo.set(v)} />
+        <FieldInput label={t("settings.contactName")} placeholder="Alice" value={cName()} onChange={(v) => cName.set(v)} />
+        <FieldInput label={t("settings.contactAddress")} placeholder="G..." value={cAddr()} onChange={(v) => cAddr.set(v)} />
+        <FieldInput label={t("settings.contactMemo")} placeholder="Memo" value={cMemo()} onChange={(v) => cMemo.set(v)} />
         <FresnicaButton
-          label="Save contact"
+          label={t("settings.saveContact")}
           onPress={() => {
             const old = editingName();
             const ok = old
@@ -468,22 +468,22 @@ export function GeneralSettingsPage() {
 
   const quoteRateLabel = computed(() => {
     const q = freshXlmQuote();
-    if (!q) return xlmQuoteBusy() ? "Updating..." : "Unavailable";
+    if (!q) return xlmQuoteBusy() ? t("settings.quoteUpdating") : t("common.unavailable");
     return `1 XLM ≈ ${formatUnitRate(q.rate, fiatCurrency())}`;
   });
 
   const quoteSubtext = computed(() => {
     const q = freshXlmQuote();
-    if (q) return `${q.source} · Live quote`;
+    if (q) return t("settings.quoteLive", { source: q.source });
     if (xlmQuoteError()) return xlmQuoteError()!;
-    return "Tap to refresh from CoinGecko";
+    return t("settings.quoteTapRefresh");
   });
 
-  const accentOptions: { id: ThemeAccentId; label: string }[] = [
-    { id: "emerald", label: "Emerald" },
-    { id: "ocean", label: "Ocean" },
-    { id: "violet", label: "Violet" },
-    { id: "amber", label: "Amber" },
+  const accentOptions: { id: ThemeAccentId; labelKey: string }[] = [
+    { id: "emerald", labelKey: "accent.emerald" },
+    { id: "ocean", labelKey: "accent.ocean" },
+    { id: "violet", labelKey: "accent.violet" },
+    { id: "amber", labelKey: "accent.amber" },
   ];
 
   return (
@@ -523,7 +523,7 @@ export function GeneralSettingsPage() {
           }
         />
         <Button
-          accessibilityLabel="Refresh quote"
+          accessibilityLabel={t("settings.refreshQuote")}
           onPress={() => void refreshXlmQuote(true)}
           style={{ paddingHorizontal: 14, paddingVertical: 13, gap: 4 }}
         >
@@ -588,7 +588,7 @@ export function GeneralSettingsPage() {
           <Each of={accentOptions} key={(a) => a.id}>
             {(a) => (
               <SelectableChip
-                label={a().label}
+                label={t(a().labelKey)}
                 selected={accentTheme() === a().id}
                 onPress={() => void setAccentTheme(a().id)}
               />
@@ -886,7 +886,7 @@ export function NetworkSettingsPage() {
                 {addNet() === "testnet" ? t("network.testnetFull") : t("network.mainnetFull")}
               </Text>
               <FieldInput
-                label="Horizon HTTPS URL"
+                label={t("settings.horizonUrlLabel")}
                 placeholder="https://horizon.example.org"
                 value={endpointInput()}
                 onChange={(v) => endpointInput.set(v)}
@@ -895,7 +895,7 @@ export function NetworkSettingsPage() {
                 {(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}
               </If>
               <FresnicaButton
-                label={busy() ? "Verifying..." : t("network.verifyAndAdd")}
+                label={busy() ? t("settings.verifying") : t("network.verifyAndAdd")}
                 disabled={busy() || !endpointInput().trim()}
                 onPress={() => void handleAdd()}
               />
@@ -905,7 +905,7 @@ export function NetworkSettingsPage() {
           {(ready) => (
             <View style={{ gap: 12 }}>
               <Text style={{ fontSize: 14, color: appTheme().colors.textPrimary }}>
-                {`Verified and added ${ready().endpoint}`}
+                {t("settings.verifiedAdded", { endpoint: ready().endpoint })}
               </Text>
               <FresnicaButton
                 label={t("network.switchNow")}
@@ -1001,7 +1001,7 @@ export function AdvancedSettingsPage() {
         <ListRow
           appearance="settings"
           title={t("settings.appVersion")}
-          value="0.18.0"
+          value="0.19.0"
           last={true}
         />
       </GroupedCard>
@@ -1032,20 +1032,20 @@ export function AdvancedSettingsPage() {
 
       <If when={developerMode()}>
         <FresnicaCard gap={10}>
-          <SectionTitle title="Custom Soroban RPC" />
+          <SectionTitle title={t("settings.customRpcTitle")} />
           <FieldInput
-            label="Soroban RPC URL"
+            label={t("settings.customRpcUrl")}
             placeholder="https://soroban-testnet.stellar.org"
             value={rpcInput()}
             onChange={(v) => rpcInput.set(v)}
           />
           <FresnicaButton
-            label="Save RPC override"
+            label={t("settings.saveRpc")}
             variant="secondary"
             onPress={() => {
               try {
                 const cfg = setCustomEndpoints(networkConfig()?.customHorizonUrl ?? "", rpcInput());
-                devMsg.set(`Saved RPC override for ${cfg.network}`);
+                devMsg.set(t("settings.savedRpc", { net: cfg.network }));
               } catch (err) {
                 devMsg.set(String(err));
               }
@@ -1057,35 +1057,35 @@ export function AdvancedSettingsPage() {
         </FresnicaCard>
       </If>
 
-      <BottomSheet open={logsOpen()} title="Session Logs" onClose={() => logsOpen.set(false)}>
+      <BottomSheet open={logsOpen()} title={t("settings.sessionLogs")} onClose={() => logsOpen.set(false)}>
         <View style={{ flexDirection: "row", gap: 8 }}>
           <FresnicaButton
-            label="Copy"
+            label={t("common.copy")}
             variant="secondary"
             compact={true}
             icon="copy"
             onPress={() => {
               void Clipboard.writeText(exportSessionLogsText());
-              statusBanner.set("Copied session logs");
+              statusBanner.set(t("settings.copiedLogs"));
             }}
           />
           <FresnicaButton
-            label="Share"
+            label={t("common.share")}
             variant="secondary"
             compact={true}
             icon="share2"
             onPress={() => {
-              void Share.show({ title: "Fresnica Session Logs", text: exportSessionLogsText() }).catch(() => {
+              void Share.show({ title: t("settings.logsShareTitle"), text: exportSessionLogsText() }).catch(() => {
                 void Clipboard.writeText(exportSessionLogsText());
-                statusBanner.set("Copied logs (share sheet unavailable)");
+                statusBanner.set(t("settings.copiedLogsFallback"));
               });
             }}
           />
-          <FresnicaButton label="Clear" variant="danger" compact={true} onPress={clearSessionLogs} />
+          <FresnicaButton label={t("common.clear")} variant="danger" compact={true} onPress={clearSessionLogs} />
         </View>
         <If
           when={sessionLogs().length > 0}
-          else={<Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>No session logs recorded.</Text>}
+          else={<Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>{t("settings.noLogs")}</Text>}
         >
           <Each of={sessionLogs().slice(0, 15)} key={(l) => String(l.id)}>
             {(entry) => (
@@ -1103,10 +1103,10 @@ export function AdvancedSettingsPage() {
 export function SecuritySettingsPage() {
   const timeoutSheetOpen = signal(false);
   const timeoutLabel = (sec: number) => {
-    if (sec === 0) return "Immediately";
-    if (sec === 60) return "1 minute";
-    if (sec === 300) return "5 minutes";
-    return "30 seconds";
+    if (sec === 0) return t("security.settings.timeout0");
+    if (sec === 60) return t("security.settings.timeout60000");
+    if (sec === 300) return t("security.settings.timeout300000");
+    return t("security.settings.timeout30000");
   };
 
   return (
@@ -1129,7 +1129,7 @@ export function SecuritySettingsPage() {
           <View style={{ flex: 1 }}>
             <AppSwitchRow
               title={t("settings.appLock")}
-              subtitle="Automatically prompt when launching or resuming."
+              subtitle={t("settings.autoPromptLock")}
               checked={appLockEnabled()}
               last={true}
               onChange={(checked) => void setAppLockEnabled(checked)}
@@ -1150,7 +1150,7 @@ export function SecuritySettingsPage() {
           <View style={{ flex: 1 }}>
             <AppSwitchRow
               title={t("settings.bioTxSigning")}
-              subtitle="For supported transfers, swaps, orders and dApp transactions."
+              subtitle={t("settings.bioTxSubtitle")}
               checked={biometricTxSigningEnabled()}
               last={true}
               onChange={(checked) => void setBiometricTxSigningEnabled(checked)}
@@ -1165,7 +1165,7 @@ export function SecuritySettingsPage() {
           trailing={
             <SelectPill
               label={timeoutLabel(autoLockTimeoutSec())}
-              accessibilityLabel={`Auto lock ${timeoutLabel(autoLockTimeoutSec())}`}
+              accessibilityLabel={t("settings.autoLockA11y", { value: timeoutLabel(autoLockTimeoutSec()) })}
               onPress={() => timeoutSheetOpen.set(true)}
             />
           }
@@ -1230,7 +1230,7 @@ export function PrivacySettingsPage() {
           <View style={{ flex: 1 }}>
             <AppSwitchRow
               title={t("settings.discreet")}
-              subtitle="Mask balances and fiat valuations across wallet surfaces"
+              subtitle={t("settings.discreetSubtitle")}
               checked={discreetMode()}
               last={true}
               onChange={(checked) => void setDiscreet(checked)}
@@ -1266,7 +1266,7 @@ export function PrivacySettingsPage() {
               leading={<SettingsIconTile name="shieldCheck" />}
               title={t("privacy.screenCapture")}
               subtitle={t("privacy.screenCaptureUnsupported", { platform: privacyShieldCaps().platform })}
-              value="Partial"
+              value={t("common.partial")}
             />
           }
         >
@@ -1291,7 +1291,7 @@ export function PrivacySettingsPage() {
               ? t("privacy.sensitiveClipboardOn")
               : t("privacy.sensitiveClipboardUnsupported", { platform: privacyShieldCaps().platform })
           }
-          value={privacyShieldCaps().sensitiveClipboardSupported ? "Active" : "N/A"}
+          value={privacyShieldCaps().sensitiveClipboardSupported ? t("common.active") : t("common.inactive")}
           last={true}
         />
       </GroupedCard>
@@ -1304,7 +1304,7 @@ export function ConnectedDappsPage() {
     <SettingsPageShell title={t("settings.connectedDapps")}>
       <If
         when={dappGrants().length > 0}
-        else={<StateView icon="link2" title={t("dapps.emptyMyApps")} message="Approved dApp sites will appear here." />}
+        else={<StateView icon="link2" title={t("dapps.emptyMyApps")} message={t("settings.approvedSitesHint")} />}
       >
         <GroupedCard>
           <Each of={dappGrants()} key={(g) => `${g.walletName}:${g.origin}`}>
@@ -1314,7 +1314,7 @@ export function ConnectedDappsPage() {
                 subtitle={grant().scopes.join(", ")}
                 trailing={
                   <FresnicaButton
-                    label="Revoke"
+                    label={t("settings.revoke")}
                     variant="danger"
                     compact={true}
                     onPress={() => revokeDapp(grant().origin)}
@@ -1335,8 +1335,8 @@ export function SupportPage() {
       <GroupedCard>
         <ListRow
           appearance="settings"
-          title="Report an issue"
-          subtitle="Export redacted session logs under Advanced settings"
+          title={t("settings.reportIssue")}
+          subtitle={t("settings.reportIssueSub")}
           last={true}
           onPress={() => settingsStack.push("advanced-settings")}
           navigation={true}
@@ -1350,9 +1350,9 @@ export function TermsPage() {
   return (
     <SettingsPageShell title={t("settings.terms")}>
       <FresnicaCard gap={8}>
-        <SectionTitle title="Self-custody notice" />
+        <SectionTitle title={t("settings.selfCustodyTitle")} />
         <Text style={{ fontSize: 14, lineHeight: 20, color: appTheme().colors.textSecondary }}>
-          Fresnica is a non-custodial Stellar wallet. Your recovery phrase and secret keys stay encrypted on this device and cannot be recovered if lost.
+          {t("settings.selfCustodyBody")}
         </Text>
       </FresnicaCard>
     </SettingsPageShell>
@@ -1363,18 +1363,18 @@ export function AboutPage() {
   return (
     <SettingsPageShell title={t("settings.about")}>
       <GroupedCard>
-        <ListRow appearance="settings" title="Version" value="0.18.0" />
-        <ListRow appearance="settings" title="Wallet SDK" value={`v${sdkVersion().sdkApiVersion}`} />
+        <ListRow appearance="settings" title={t("settings.version")} value="0.19.0" />
+        <ListRow appearance="settings" title={t("settings.walletSdk")} value={`v${sdkVersion().sdkApiVersion}`} />
         <ListRow
           appearance="settings"
-          title="Appearance"
-          value={`${themeMode() === "dark" ? "Dark" : "Light"} · ${accentTheme()}`}
+          title={t("settings.appearance")}
+          value={`${themeMode() === "dark" ? t("settings.dark") : t("settings.light")} · ${t(`accent.${accentTheme()}`)}`}
         />
-        <ListRow appearance="settings" title="Biometrics" value={biometricsAvailable() ? "Available" : "Unavailable"} />
+        <ListRow appearance="settings" title={t("settings.biometrics")} value={biometricsAvailable() ? t("common.available") : t("common.unavailable")} />
         <ListRow
           appearance="settings"
-          title="Storage"
-          value={storagePersistent() ? "Device persistent" : "Isolated"}
+          title={t("settings.storage")}
+          value={storagePersistent() ? t("settings.storagePersistent") : t("settings.storageIsolated")}
           last={true}
         />
       </GroupedCard>

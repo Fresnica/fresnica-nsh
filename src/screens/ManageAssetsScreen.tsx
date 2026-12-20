@@ -91,7 +91,7 @@ export function ManageAssetsScreen() {
     txResult.set(null);
     trustPrep.set(null);
     if (isMainnetLocked()) {
-      errMsg.set("Mainnet submission is locked in preview builds");
+      errMsg.set(t("common.mainnetLocked"));
       return;
     }
     busy.set(true);
@@ -114,7 +114,7 @@ export function ManageAssetsScreen() {
       const res = await submitTrustlineOp(prep.prepId, passcode(), summary);
       passcode.set("");
       trustPrep.set(null);
-      txResult.set({ title: "Trustline submitted", summary, res });
+      txResult.set({ title: t("assets.trustlineSubmitted"), summary, res });
     } catch (err) {
       passcode.set("");
       errMsg.set(err instanceof Error ? err.message : String(err));
@@ -132,7 +132,7 @@ export function ManageAssetsScreen() {
       const summary = `${prep.review.operation} ${prep.review.asset}`;
       const res = await submitTrustlineWithBiometrics(prep.prepId, summary);
       trustPrep.set(null);
-      txResult.set({ title: "Trustline submitted", summary, res });
+      txResult.set({ title: t("assets.trustlineSubmitted"), summary, res });
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -156,7 +156,7 @@ export function ManageAssetsScreen() {
     errMsg.set(null);
     const cid = contractInput().trim().toUpperCase();
     if (!/^C[A-Z2-7]{55}$/.test(cid)) {
-      errMsg.set("Invalid Soroban contract ID (expected C... 56 chars)");
+      errMsg.set(t("wallet.errInvalidContractId"));
       return;
     }
     busy.set(true);
@@ -193,7 +193,7 @@ export function ManageAssetsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
-      <SubpageHeader title="Manage Assets" subtitle="Trustlines, Catalog & Soroban" onBack={() => homeStack.pop()} />
+      <SubpageHeader title={t("assets.manageTitle")} subtitle={t("assets.manageSubtitle")} onBack={() => homeStack.pop()} />
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
           <View style={{ flexDirection: "row", gap: 8 }}>
@@ -226,17 +226,17 @@ export function ManageAssetsScreen() {
           <If when={tab() === "catalog"}>
             <FresnicaCard gap={10}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <SectionTitle title="Verified Asset Catalog" subtitle="Public Stellar asset directory" />
-                <FresnicaButton label="Load catalog" variant="secondary" compact={true} disabled={busy()} onPress={() => void handleLoadCatalog()} />
+                <SectionTitle title={t("assets.catalogTitle")} subtitle={t("assets.catalogSubtitle")} />
+                <FresnicaButton label={t("assets.loadCatalog")} variant="secondary" compact={true} disabled={busy()} onPress={() => void handleLoadCatalog()} />
               </View>
-              <FieldInput label="Search catalog" placeholder="USDC, domain, or issuer" value={catalogQuery()} onChange={(v) => catalogQuery.set(v)} />
+              <FieldInput label={t("assets.searchCatalog")} placeholder={t("assets.searchCatalogPlaceholder")} value={catalogQuery()} onChange={(v) => catalogQuery.set(v)} />
               <If
                 when={filteredCatalog().length > 0}
                 else={
                   <StateView
                     icon="layers"
-                    title="No catalog items"
-                    message="Tap Load catalog to fetch verified Stellar assets."
+                    title={t("assets.noCatalogTitle")}
+                    message={t("assets.noCatalogMsg")}
                   />
                 }
               >
@@ -249,7 +249,7 @@ export function ManageAssetsScreen() {
                         subtitle={`${entry().domain || entry().source}${entry().name ? ` · ${entry().name}` : ""}`}
                         trailing={
                           <FresnicaButton
-                            label="Select"
+                            label={t("common.select")}
                             variant="secondary"
                             compact={true}
                             onPress={() => {
@@ -269,38 +269,38 @@ export function ManageAssetsScreen() {
           <If when={tab() === "classic"}>
             <View style={{ gap: 14 }}>
               <FresnicaCard gap={10}>
-                <SectionTitle title="Trustline" subtitle="Add, adjust limit, or remove an issued Stellar asset" />
-                <FieldInput label="Asset (CODE:ISSUER)" placeholder="USDC:G..." value={trustAsset()} onChange={(v) => trustAsset.set(v)} />
+                <SectionTitle title={t("assets.trustlineTitle")} subtitle={t("assets.trustlineSubtitle")} />
+                <FieldInput label={t("assets.assetPairLabel")} placeholder="USDC:G..." value={trustAsset()} onChange={(v) => trustAsset.set(v)} />
                 <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-                  <SelectableChip label="Add" selected={trustAction() === "add"} onPress={() => trustAction.set("add")} />
-                  <SelectableChip label="Limit" selected={trustAction() === "limit"} onPress={() => trustAction.set("limit")} />
-                  <SelectableChip label="Remove" selected={trustAction() === "remove"} onPress={() => trustAction.set("remove")} />
+                  <SelectableChip label={t("assets.actionAdd")} selected={trustAction() === "add"} onPress={() => trustAction.set("add")} />
+                  <SelectableChip label={t("assets.actionLimit")} selected={trustAction() === "limit"} onPress={() => trustAction.set("limit")} />
+                  <SelectableChip label={t("assets.actionRemove")} selected={trustAction() === "remove"} onPress={() => trustAction.set("remove")} />
                 </View>
-                <FieldInput label="Limit (optional)" placeholder="1000" value={trustLimit()} onChange={(v) => trustLimit.set(v)} />
-                <FresnicaButton label={busy() ? "Preparing..." : "Prepare Trustline"} disabled={busy()} onPress={() => void handlePrepareTrustline()} />
+                <FieldInput label={t("assets.limitOptional")} placeholder="1000" value={trustLimit()} onChange={(v) => trustLimit.set(v)} />
+                <FresnicaButton label={busy() ? t("send.preparing") : t("assets.prepareTrustline")} disabled={busy()} onPress={() => void handlePrepareTrustline()} />
               </FresnicaCard>
 
               <If when={trustPrep()}>
                 {(prep) => (
                   <FresnicaCard gap={10}>
-                    <SectionTitle title="Trustline Review" subtitle={`${prep().review.operation} · ${prep().review.asset} · fee ${prep().review.feeXlm} XLM`} />
-                    <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
-                    <FresnicaButton label="Sign & Submit Trustline" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustline()} />
+                    <SectionTitle title={t("assets.trustlineReview")} subtitle={t("assets.trustlineReviewSub", { op: prep().review.operation, asset: prep().review.asset, fee: prep().review.feeXlm })} />
+                    <FieldInput label={t("common.signingPasscode")} placeholder={t("common.enterWalletPasscode")} value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
+                    <FresnicaButton label={t("assets.signSubmitTrustline")} disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustline()} />
                     <If when={canUseBiometricTxSigning()}>
-                      <FresnicaButton label="Sign Trustline with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustlineBio()} />
+                      <FresnicaButton label={t("assets.signTrustlineBio")} variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitTrustlineBio()} />
                     </If>
                   </FresnicaCard>
                 )}
               </If>
 
               <FresnicaCard gap={8}>
-                <SectionTitle title="Anchor Discovery" subtitle="SEP-6 / SEP-10 / SEP-24 stellar.toml" />
-                <FieldInput label="Issued Asset (CODE:ISSUER)" placeholder="USDC:G..." value={anchorAsset()} onChange={(v) => anchorAsset.set(v)} />
-                <FresnicaButton label="Discover anchor" variant="secondary" onPress={() => void handleDiscoverAnchor()} />
+                <SectionTitle title={t("assets.anchorTitle")} subtitle={t("assets.anchorSubtitle")} />
+                <FieldInput label={t("assets.issuedAssetLabel")} placeholder="USDC:G..." value={anchorAsset()} onChange={(v) => anchorAsset.set(v)} />
+                <FresnicaButton label={t("assets.discoverAnchor")} variant="secondary" onPress={() => void handleDiscoverAnchor()} />
                 <If when={anchorInfo()}>
                   {(info) => (
                     <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                      {`Domain: ${info().home_domain} · SEP-10: ${info().capabilities.web_auth_url || "none"} · SEP-24: ${info().capabilities.sep24_url || "none"}`}
+                      {t("assets.anchorInfo", { domain: info().home_domain, sep10: info().capabilities.web_auth_url || t("common.none"), sep24: info().capabilities.sep24_url || t("common.none") })}
                     </Text>
                   )}
                 </If>
@@ -312,17 +312,17 @@ export function ManageAssetsScreen() {
             <View style={{ gap: 14 }}>
               <FresnicaCard gap={10}>
                 <SectionTitle
-                  title="Soroban Contract Token"
-                  subtitle="Track SAC tokens via read-only RPC simulation (no signing or submission)"
+                  title={t("assets.sorobanCardTitle")}
+                  subtitle={t("assets.sorobanCardSubtitle")}
                 />
                 <FieldInput
-                  label="Contract ID (C...)"
+                  label={t("assets.contractIdLabel")}
                   placeholder="C..."
                   value={contractInput()}
                   onChange={(v) => contractInput.set(v)}
                 />
                 <FresnicaButton
-                  label={busy() ? "Reading..." : "Track Soroban Token"}
+                  label={busy() ? t("assets.reading") : t("assets.trackSoroban")}
                   disabled={busy() || !selectedWallet()}
                   onPress={() => void handleTrackContract()}
                 />
@@ -331,15 +331,15 @@ export function ManageAssetsScreen() {
               <FresnicaCard gap={8}>
                 <SectionTitle
                   title={t("assets.contractTokens")}
-                  subtitle={`${network().toUpperCase()} · ${contractTokens().length} tracked`}
+                  subtitle={t("assets.trackedSummary", { net: network().toUpperCase(), count: contractTokens().length })}
                 />
                 <If
                   when={contractTokens().length > 0}
                   else={
                     <StateView
                       icon="layers"
-                      title="No contract tokens"
-                      message="Enter a valid Soroban C... token contract ID above to read metadata and balance."
+                      title={t("assets.noContractTitle")}
+                      message={t("assets.noContractMsg")}
                     />
                   }
                 >
@@ -361,14 +361,14 @@ export function ManageAssetsScreen() {
                             />
                             <View style={{ flexDirection: "row", gap: 8 }}>
                               <FresnicaButton
-                                label="Refresh"
+                                label={t("common.refresh")}
                                 variant="secondary"
                                 compact={true}
                                 disabled={busy()}
                                 onPress={() => void handleRefreshContract(tok().contractId)}
                               />
                               <FresnicaButton
-                                label="Remove"
+                                label={t("assets.actionRemove")}
                                 variant="secondary"
                                 compact={true}
                                 onPress={() => handleRemoveContract(tok().contractId)}

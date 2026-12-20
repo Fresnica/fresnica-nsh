@@ -1,4 +1,5 @@
 import { Picker, Text, View, signal } from "nsh";
+import { t } from "../i18n";
 import { ScannerView } from "nsh-scanner";
 import { appTheme, decodeQrFromPickedFile } from "../state/wallet";
 import { BottomSheet, FresnicaButton, hapticSuccess } from "./components";
@@ -35,7 +36,7 @@ export function QrScannerSheet(props: {
   };
 
   return (
-    <BottomSheet open={props.open} title={props.title ?? "Scan QR"} onClose={handleClose}>
+    <BottomSheet open={props.open} title={props.title ?? t("common.scanQr")} onClose={handleClose}>
       <View style={{ gap: 10 }}>
         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
           Point camera at a Stellar G... address, web+stellar:pay? QR, or HTTPS dApp URL.
@@ -51,7 +52,7 @@ export function QrScannerSheet(props: {
             handleClose();
           }}
           onError={(e) => {
-            errMsg.set(`Scanner unavailable (${e.code}): ${e.message}`);
+            errMsg.set(t("common.scannerUnavailable", { code: e.code, message: e.message }));
           }}
           style={{ height: 240, borderRadius: 12 }}
         />
@@ -59,7 +60,7 @@ export function QrScannerSheet(props: {
           {(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}
         </If>
         <FresnicaButton
-          label={busy() ? "Decoding..." : "Choose from Album"}
+          label={busy() ? t("common.decoding") : t("common.chooseAlbum")}
           variant="secondary"
           disabled={busy()}
           onPress={() => void handlePickFromAlbum()}

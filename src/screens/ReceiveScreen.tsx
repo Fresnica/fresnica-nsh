@@ -112,14 +112,14 @@ export function ReceiveScreen() {
                 </Text>
 
                 <FieldInput
-                  label="Requested amount (optional)"
+                  label={t("receive.amountOptional")}
                   placeholder="e.g. 25"
                   value={amount()}
                   onChange={(v) => amount.set(v)}
                 />
                 <FieldInput
-                  label="Requested memo (optional)"
-                  placeholder="Order ID or note"
+                  label={t("receive.memoOptional")}
+                  placeholder={t("receive.memoPlaceholder")}
                   value={memo()}
                   onChange={(v) => memo.set(v)}
                 />
@@ -127,7 +127,7 @@ export function ReceiveScreen() {
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <View style={{ flex: 1 }}>
                     <FresnicaButton
-                      label="Copy address"
+                      label={t("common.copyAddress")}
                       icon="copy"
                       variant="secondary"
                       onPress={() => {
@@ -138,25 +138,25 @@ export function ReceiveScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <FresnicaButton
-                      label="Share link"
+                      label={t("receive.shareLink")}
                       icon="share2"
                       variant="secondary"
                       onPress={() => {
-                        void Share.show({ title: "Fresnica Payment Request", text: payUri() }).catch(() => {
+                        void Share.show({ title: t("receive.shareTitle"), text: payUri() }).catch(() => {
                           void Clipboard.writeText(payUri());
-                          statusBanner.set("Copied payment link (share sheet unavailable)");
+                          statusBanner.set(t("receive.copiedShareFallback"));
                         });
                       }}
                     />
                   </View>
                 </View>
                 <FresnicaButton
-                  label="Copy payment link"
+                  label={t("receive.copyPayLink")}
                   icon="copy"
                   variant="primary"
                   onPress={() => {
                     void Clipboard.writeText(payUri());
-                    statusBanner.set("Copied SEP-0007 payment link");
+                    statusBanner.set(t("receive.copiedSep7"));
                   }}
                 />
               </FresnicaCard>

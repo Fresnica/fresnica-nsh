@@ -209,7 +209,7 @@ function FresnicaApp() {
       unlockError.set(null);
     } else {
       unlockInput.set("");
-      unlockError.set("Incorrect unlock passcode");
+      unlockError.set(t("app.incorrectPasscode"));
     }
   };
 
@@ -226,10 +226,10 @@ function FresnicaApp() {
           }}
         >
           <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.negative }}>
-            Fresnica encountered an unexpected error
+            {t("app.unexpectedError")}
           </Text>
           <Text style={{ color: appTheme().colors.textSecondary }}>{String(error)}</Text>
-          <FresnicaButton label="Reload" onPress={reset} />
+          <FresnicaButton label={t("app.reload")} onPress={reset} />
         </View>
       )}
     >
@@ -278,7 +278,7 @@ function FresnicaApp() {
                         icon="x"
                         size={16}
                         color={appTheme().colors.negative}
-                        accessibilityLabel="Dismiss error"
+                        accessibilityLabel={t("app.dismissError")}
                         onPress={() => errorBanner.set(null)}
                       />
                     </View>
@@ -776,14 +776,14 @@ function FresnicaApp() {
             >
               <FresnicaCard gap={14}>
                 <View style={{ alignItems: "center", gap: 8 }}>
-                  <AppBrandMark label="Fresnica Locked" />
+                  <AppBrandMark label={t("app.lockedMark")} />
                   <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                    Enter your wallet passcode to unlock Fresnica
+                    {t("app.unlockPrompt")}
                   </Text>
                 </View>
                 <FieldInput
-                  label="Unlock passcode"
-                  placeholder="Enter wallet passcode"
+                  label={t("app.unlockPasscodeLabel")}
+                  placeholder={t("app.unlockPasscodePlaceholder")}
                   value={unlockInput()}
                   masked={true}
                   onChange={(v) => unlockInput.set(v)}
@@ -793,15 +793,15 @@ function FresnicaApp() {
                     <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
                   )}
                 </If>
-                <FresnicaButton label="Unlock" onPress={handleUnlock} />
+                <FresnicaButton label={t("app.unlock")} onPress={handleUnlock} />
                 <If when={biometricsAvailable()}>
                   <FresnicaButton
-                    label="Unlock with Biometrics"
+                    label={t("app.unlockBiometric")}
                     variant="secondary"
                     icon="fingerprint"
                     onPress={() => {
                       void unlockAppWithBiometrics().then((ok) => {
-                        if (!ok) unlockError.set("Biometric unlock failed or cancelled");
+                        if (!ok) unlockError.set(t("app.biometricFailed"));
                       });
                     }}
                   />
@@ -823,7 +823,7 @@ function FresnicaApp() {
         >
           <AppBrandMark label="Fresnica" />
           <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-            Content hidden while app is inactive
+            {t("app.privacyHidden")}
           </Text>
         </View>
       </If>

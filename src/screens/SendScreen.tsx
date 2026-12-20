@@ -68,10 +68,10 @@ export function SendScreen() {
   };
 
   const memoHint = (kind: PaymentMemoType): string => {
-    if (kind === "text") return "Up to 28 UTF-8 bytes";
-    if (kind === "id") return "Unsigned 64-bit integer (e.g. 12345)";
-    if (kind === "hash") return "64-character hexadecimal SHA-256 hash";
-    if (kind === "return") return "64-character hexadecimal refund hash";
+    if (kind === "text") return t("send.memoHintText");
+    if (kind === "id") return t("send.memoHintId");
+    if (kind === "hash") return t("send.memoHintHash");
+    if (kind === "return") return t("send.memoHintReturn");
     return "";
   };
 
@@ -79,17 +79,17 @@ export function SendScreen() {
     const kind = memoType();
     const val = memo().trim();
     if (kind === "none" || !val) {
-      if (kind !== "none" && kind !== "text" && !val) return `Enter a valid ${kind} memo`;
+      if (kind !== "none" && kind !== "text" && !val) return t("send.memoErrEmpty", { kind });
       return null;
     }
     if (kind === "text" && new TextEncoder().encode(val).length > 28) {
-      return "Text memo must be at most 28 bytes";
+      return t("send.memoErrTextLen");
     }
     if (kind === "id" && !/^\d+$/.test(val)) {
-      return "ID memo must contain digits only";
+      return t("send.memoErrIdDigits");
     }
     if ((kind === "hash" || kind === "return") && !/^[0-9a-fA-F]{64}$/.test(val)) {
-      return `${kind === "hash" ? "Hash" : "Return"} memo must be a 64-character hex string`;
+      return t("send.memoErrHex", { kind: kind === "hash" ? t("send.memoHash") : t("send.memoReturn") });
     }
     return null;
   };
@@ -168,7 +168,7 @@ export function SendScreen() {
       const res = await submitPaymentOp(prep.prepId, passcode(), summary);
       passcode.set("");
       paymentPrep.set(null);
-      txResult.set({ title: "Transaction submitted", summary, res });
+      txResult.set({ title: t("common.txSubmitted"), summary, res });
     } catch (err) {
       passcode.set("");
       reviewError.set(err instanceof Error ? err.message : String(err));
@@ -186,7 +186,7 @@ export function SendScreen() {
       const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
       const res = await submitPaymentWithBiometrics(prep.prepId, summary);
       paymentPrep.set(null);
-      txResult.set({ title: "Transaction submitted", summary, res });
+      txResult.set({ title: t("common.txSubmitted"), summary, res });
     } catch (err) {
       reviewError.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -197,7 +197,7 @@ export function SendScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
-        title="Send"
+        title={t("send.title")}
         subtitle={
           selectedWallet()
             ? `${walletDisplayName(selectedWallet()!)} · ${shortAddress(selectedWallet()!.address)}`
@@ -206,7 +206,7 @@ export function SendScreen() {
         onBack={() => homeStack.pop()}
         trailing={
           <FresnicaButton
-            label="Scan QR"
+            label={t("common.scanQr")}
             icon="scanLine"
             variant="secondary"
             compact={true}
@@ -288,7 +288,7 @@ export function SendScreen() {
                   <If when={selectedAssetBalance()}>
                     {(bal) => (
                       <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                        {discreetMode() ? "Available: ••••" : `Available: ${bal()}`}
+                        {discreetMode() ? t("send.availableMasked") : t("send.availableValue", { amount: bal() })}
                       </Text>
                     )}
                   </If>
@@ -312,7 +312,7 @@ export function SendScreen() {
             </If>
 
             <FieldInput
-              label="Asset (XLM or CODE:ISSUER)"
+              label={t("send.assetInput")}
               placeholder="XLM"
               value={paymentAsset()}
               onChange={(v) => paymentAsset.set(v)}
@@ -320,7 +320,7 @@ export function SendScreen() {
           </FresnicaCard>
 
           <FresnicaCard gap={12}>
-            <SectionTitle title="Recipient & Amount" subtitle="Paste a G... address, SEP-0007 URI, or pick a contact" />
+            <SectionTitle title={t("send.recipientSection")} subtitle={t("send.recipientSubtitle")} />
 
             <If when={contacts().length > 0}>
               <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
@@ -343,7 +343,7 @@ export function SendScreen() {
             </If>
 
             <FieldInput
-              label="Destination address"
+              label={t("send.destLabel")}
               placeholder="G... or web+stellar:pay?..."
               value={destination()}
               onChange={(v) => {
@@ -363,7 +363,7 @@ export function SendScreen() {
 
             <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <FieldInput label="Amount" placeholder="10" value={amount()} onChange={(v) => amount.set(v)} />
+                <FieldInput label={t("send.amountLabel")} placeholder="10" value={amount()} onChange={(v) => amount.set(v)} />
               </View>
               <FresnicaButton
                 label={t("send.max")}
@@ -427,7 +427,7 @@ export function SendScreen() {
             </View>
 
             <FresnicaButton
-              label={busy() ? "Preparing..." : "Prepare Payment"}
+              label={busy() ? t("send.preparing") : t("send.preparePayment")}
               icon="send"
               disabled={busy()}
               onPress={() => void handlePreparePayment()}
@@ -438,13 +438,13 @@ export function SendScreen() {
             {(prep) => (
               <View style={{ gap: 12 }}>
                 <ReviewDetails
-                  title="Payment Review"
+                  title={t("send.reviewTitle")}
                   rows={[
-                    { label: "Operation", value: prep().review.operation },
-                    { label: "Amount", value: `${prep().review.amount} ${prep().review.asset}` },
-                    { label: "Destination", value: shortAddress(prep().review.destination) },
-                    { label: "Network fee", value: `${prep().review.feeXlm} XLM` },
-                    { label: "Network", value: prep().review.network },
+                    { label: t("common.operation"), value: prep().review.operation },
+                    { label: t("common.amount"), value: `${prep().review.amount} ${prep().review.asset}` },
+                    { label: t("send.destination"), value: shortAddress(prep().review.destination) },
+                    { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
+                    { label: t("account.network"), value: prep().review.network },
                     ...(prep().review.memo ? [{ label: "Memo", value: prep().review.memo! }] : []),
                   ]}
                 />
@@ -457,8 +457,8 @@ export function SendScreen() {
                     )}
                   </If>
                   <FieldInput
-                    label="Signing passcode"
-                    placeholder="Enter wallet passcode"
+                    label={t("common.signingPasscode")}
+                    placeholder={t("common.enterWalletPasscode")}
                     value={passcode()}
                     masked={true}
                     onChange={(v) => passcode.set(v)}
@@ -469,14 +469,14 @@ export function SendScreen() {
                     </Text>
                   </If>
                   <FresnicaButton
-                    label={network() === "mainnet" ? "Sign & Submit (Mainnet)" : "Sign & Submit (Testnet)"}
+                    label={network() === "mainnet" ? t("send.signSubmitMainnet") : t("send.signSubmitTestnet")}
                     icon="shieldCheck"
                     disabled={busy() || !selectedWallet()?.protected}
                     onPress={() => void handleSubmitPayment()}
                   />
                   <If when={canUseBiometricTxSigning()}>
                     <FresnicaButton
-                      label="Sign with Biometrics"
+                      label={t("common.signBiometrics")}
                       icon="fingerprint"
                       variant="secondary"
                       disabled={busy()}
@@ -508,7 +508,7 @@ export function SendScreen() {
 
           <QrScannerSheet
             open={scannerOpen()}
-            title="Scan Payment QR"
+            title={t("send.scanQrTitle")}
             onClose={() => scannerOpen.set(false)}
             onDecoded={(raw) => {
               try {

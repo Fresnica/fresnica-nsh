@@ -229,7 +229,7 @@ export function ActivityScreen() {
             </If>
             <If when={activeAdvancedFilterCount() > 0}>
               <SelectableChip
-                label="Reset"
+                label={t("common.reset")}
                 selected={false}
                 onPress={resetAllFilters}
               />
@@ -258,7 +258,7 @@ export function ActivityScreen() {
                     lineHeight: 20,
                   }}
                 >
-                  {"Payments, swaps, trustlines, and claimables will appear here."}
+                  {t("activity.emptyHint")}
                 </Text>
               </View>
             }
@@ -369,13 +369,13 @@ export function ActivityScreen() {
       >
         <View style={{ gap: 12 }}>
           <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-            Operation Type
+            {t("activity.opType")}
           </Text>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <SelectableChip label={t("common.all")} selected={filter() === "all"} onPress={() => filter.set("all")} />
-            <SelectableChip label="Payments" selected={filter() === "payment"} onPress={() => filter.set("payment")} />
+            <SelectableChip label={t("activity.payments")} selected={filter() === "payment"} onPress={() => filter.set("payment")} />
             <SelectableChip label={t("home.claimable")} selected={filter() === "claimable"} onPress={() => filter.set("claimable")} />
-            <SelectableChip label="Trustlines" selected={filter() === "trustline"} onPress={() => filter.set("trustline")} />
+            <SelectableChip label={t("activity.trustlines")} selected={filter() === "trustline"} onPress={() => filter.set("trustline")} />
             <SelectableChip label={t("home.offers")} selected={filter() === "offer"} onPress={() => filter.set("offer")} />
           </View>
 
@@ -384,8 +384,8 @@ export function ActivityScreen() {
           </Text>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <SelectableChip label={t("common.all")} selected={directionFilter() === "all"} onPress={() => directionFilter.set("all")} />
-            <SelectableChip label="Incoming" selected={directionFilter() === "incoming"} onPress={() => directionFilter.set("incoming")} />
-            <SelectableChip label="Outgoing" selected={directionFilter() === "outgoing"} onPress={() => directionFilter.set("outgoing")} />
+            <SelectableChip label={t("activity.incoming")} selected={directionFilter() === "incoming"} onPress={() => directionFilter.set("incoming")} />
+            <SelectableChip label={t("activity.outgoing")} selected={directionFilter() === "outgoing"} onPress={() => directionFilter.set("outgoing")} />
           </View>
 
           <If when={availableAssets().length > 1}>
@@ -408,16 +408,16 @@ export function ActivityScreen() {
           </If>
 
           <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-            Amount Filter
+            {t("activity.amountFilter")}
           </Text>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            <SelectableChip label="Any" selected={comparison() === "none"} onPress={() => comparison.set("none")} />
-            <SelectableChip label="At least" selected={comparison() === "at-least"} onPress={() => comparison.set("at-least")} />
-            <SelectableChip label="At most" selected={comparison() === "at-most"} onPress={() => comparison.set("at-most")} />
+            <SelectableChip label={t("activity.any")} selected={comparison() === "none"} onPress={() => comparison.set("none")} />
+            <SelectableChip label={t("activity.atLeast")} selected={comparison() === "at-least"} onPress={() => comparison.set("at-least")} />
+            <SelectableChip label={t("activity.atMost")} selected={comparison() === "at-most"} onPress={() => comparison.set("at-most")} />
           </View>
           <If when={comparison() !== "none"}>
             <FieldInput
-              label="Threshold amount"
+              label={t("activity.thresholdAmount")}
               placeholder="e.g. 10"
               value={amountText()}
               onChange={(v) => amountText.set(v)}
@@ -425,7 +425,7 @@ export function ActivityScreen() {
           </If>
 
           <FresnicaButton
-            label={dustFiltered() ? "Show dust transactions" : "Hide dust transactions"}
+            label={dustFiltered() ? t("activity.showDust") : t("activity.hideDust")}
             variant="secondary"
             onPress={() => void setDustFiltered(!dustFiltered())}
           />
@@ -436,7 +436,7 @@ export function ActivityScreen() {
           />
           <View style={{ flexDirection: "row", gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <FresnicaButton label="Reset filters" variant="secondary" onPress={resetAllFilters} />
+              <FresnicaButton label={t("activity.resetFilters")} variant="secondary" onPress={resetAllFilters} />
             </View>
             <View style={{ flex: 1 }}>
               <FresnicaButton label={t("common.done")} onPress={() => filtersOpen.set(false)} />
@@ -448,7 +448,7 @@ export function ActivityScreen() {
       {/* Upgraded OperationDetailsSheet using verbatim ref-mobile transactionExplorerUrl */}
       <BottomSheet
         open={selectedOp() !== null}
-        title="Operation Details"
+        title={t("activity.opDetails")}
         onClose={() => selectedOp.set(null)}
       >
         <If when={selectedOp()}>
@@ -457,24 +457,24 @@ export function ActivityScreen() {
               <ReviewDetails
                 title={op().summary}
                 rows={[
-                  { label: "Operation ID", value: op().operationId },
-                  { label: "Type", value: op().type },
-                  { label: "Timestamp", value: op().createdAt },
+                  { label: t("activity.opId"), value: op().operationId },
+                  { label: t("activity.type"), value: op().type },
+                  { label: t("activity.timestamp"), value: op().createdAt },
                   ...(op().amount
-                    ? [{ label: "Amount", value: `${formatDisplayAmount(op().amount!)} ${op().asset ?? "XLM"}` }]
+                    ? [{ label: t("common.amount"), value: `${formatDisplayAmount(op().amount!)} ${op().asset ?? "XLM"}` }]
                     : []),
-                  ...(op().from ? [{ label: "From", value: resolveParticipantLabel(op().from) }] : []),
-                  ...(op().to ? [{ label: "To", value: resolveParticipantLabel(op().to) }] : []),
-                  { label: "Transaction Hash", value: shortAddress(op().txHash) },
+                  ...(op().from ? [{ label: t("activity.from"), value: resolveParticipantLabel(op().from) }] : []),
+                  ...(op().to ? [{ label: t("activity.to"), value: resolveParticipantLabel(op().to) }] : []),
+                  { label: t("activity.txHash"), value: shortAddress(op().txHash) },
                 ]}
               />
               <FresnicaButton
-                label="Copy tx hash"
+                label={t("activity.copyTxHash")}
                 variant="secondary"
                 icon="copy"
                 onPress={() => {
                   void Clipboard.writeText(op().txHash);
-                  statusBanner.set("Copied tx hash");
+                  statusBanner.set(t("activity.copiedTxHash"));
                 }}
               />
               <FresnicaButton
@@ -486,7 +486,7 @@ export function ActivityScreen() {
                   const url = transactionExplorerUrl(netId, op().txHash);
                   if (url) {
                     void Clipboard.writeText(url);
-                    statusBanner.set("Copied Stellar Expert link");
+                    statusBanner.set(t("activity.copiedExplorer"));
                   }
                 }}
               />

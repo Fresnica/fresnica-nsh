@@ -157,12 +157,12 @@ export function ClaimableScreen() {
     claimError.set(null);
     const info = evaluateClaimRow(row);
     if (info.claimBlocked) {
-      claimError.set(`Cannot claim yet: ${info.statusLabel}${info.timingText ? ` (${info.timingText})` : ""}`);
+      claimError.set(t("claimable.cannotYet", { status: info.statusLabel, timing: info.timingText ? ` (${info.timingText})` : "" }));
       return;
     }
     const w = selectedWallet();
     if (isWatchOnly(w?.walletType)) {
-      claimError.set("Watch-only accounts cannot claim balances.");
+      claimError.set(t("claimable.watchOnlyBlocked"));
       return;
     }
     try {
@@ -179,7 +179,7 @@ export function ClaimableScreen() {
     const row = selected();
     if (!pid || !row) return;
     if (!passcode().trim()) {
-      claimError.set("Enter your wallet passcode");
+      claimError.set(t("common.enterWalletPasscode"));
       return;
     }
     submitting.set(true);
@@ -220,12 +220,12 @@ export function ClaimableScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
-        title="Claimable Balances"
+        title={t("claimable.title")}
         onBack={() => homeStack.pop()}
         trailing={
           <IconButton
             icon="refreshCw"
-            accessibilityLabel="Refresh claimables"
+            accessibilityLabel={t("claimable.refresh")}
             disabled={busy()}
             onPress={() => void loadList()}
           />
@@ -239,8 +239,8 @@ export function ClaimableScreen() {
             else={
               <StateView
                 icon="clock"
-                title={busy() ? "Loading claimables…" : "No claimable balances"}
-                message="Pending incoming claimable balances for this account will appear here."
+                title={busy() ? t("claimable.loading") : t("home.noClaimable")}
+                message={t("claimable.emptyDesc")}
               />
             }
           >
@@ -269,7 +269,7 @@ export function ClaimableScreen() {
 
       <BottomSheet
         open={selected() !== null}
-        title="Claim Balance"
+        title={t("claimable.claimTitle")}
         onClose={() => {
           selected.set(null);
           prepId.set(null);
@@ -279,19 +279,19 @@ export function ClaimableScreen() {
           {(row) => (
             <View style={{ gap: 12 }}>
               <ReviewDetails
-                title="Claim Summary"
+                title={t("claimable.summaryTitle")}
                 rows={[
-                  { label: "Amount", value: `${formatDisplayAmount(row().amount)} ${row().asset}` },
-                  { label: "Status", value: selectedInfo()?.statusLabel ?? "—" },
+                  { label: t("common.amount"), value: `${formatDisplayAmount(row().amount)} ${row().asset}` },
+                  { label: t("common.status"), value: selectedInfo()?.statusLabel ?? "—" },
                   ...(selectedInfo()?.predicateText
-                    ? [{ label: "Condition", value: selectedInfo()!.predicateText }]
+                    ? [{ label: t("claimable.condition"), value: selectedInfo()!.predicateText }]
                     : []),
                   ...(selectedInfo()?.timingText
-                    ? [{ label: "Timing", value: selectedInfo()!.timingText }]
+                    ? [{ label: t("claimable.timing"), value: selectedInfo()!.timingText }]
                     : []),
-                  { label: "Balance ID", value: `${row().id.slice(0, 14)}…` },
-                  { label: "Sponsor", value: row().sponsor ? shortAddress(row().sponsor!) : "—" },
-                  ...(prepSummary() ? [{ label: "Operation", value: prepSummary() }] : []),
+                  { label: t("claimable.balanceId"), value: `${row().id.slice(0, 14)}…` },
+                  { label: t("claimable.sponsor"), value: row().sponsor ? shortAddress(row().sponsor!) : "—" },
+                  ...(prepSummary() ? [{ label: t("common.operation"), value: prepSummary() }] : []),
                 ]}
               />
               <If when={claimError()}>
@@ -301,20 +301,20 @@ export function ClaimableScreen() {
               </If>
               <If when={!isWatchOnly(selectedWallet()?.walletType) && !selectedInfo()?.claimBlocked}>
                 <FieldInput
-                  label="Wallet passcode"
-                  placeholder="Enter wallet passcode"
+                  label={t("common.walletPasscode")}
+                  placeholder={t("common.enterWalletPasscode")}
                   value={passcode()}
                   masked={true}
                   onChange={(v) => passcode.set(v)}
                 />
                 <FresnicaButton
-                  label="Sign & Claim"
+                  label={t("claimable.signClaim")}
                   disabled={submitting() || !prepId()}
                   onPress={() => void handleSubmitClaim()}
                 />
                 <If when={canUseBiometricTxSigning()}>
                   <FresnicaButton
-                    label="Claim with Biometrics"
+                    label={t("claimable.signClaimBio")}
                     variant="secondary"
                     disabled={submitting() || !prepId()}
                     onPress={() => void handleSubmitClaimBio()}

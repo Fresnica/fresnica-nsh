@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.18.0",
-  "build": 19,
+  "version": "0.19.0",
+  "build": 20,
   "capabilities": {
     "clipboard": true,
     "network": {

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
 import { offerDisplayPrice } from "../core/ref/offerDisplayPrice";
 import { rationalPrice } from "../core/ref/offerPolicy";
@@ -97,7 +98,7 @@ export function MarketsScreen() {
     txResult.set(null);
     offerPrep.set(null);
     if (isMainnetLocked()) {
-      errMsg.set("Mainnet submission is locked in preview builds");
+      errMsg.set(t("common.mainnetLocked"));
       return;
     }
     busy.set(true);
@@ -119,7 +120,7 @@ export function MarketsScreen() {
       const res = await submitOfferOp(prep.prepId, passcode(), prep.review.summary);
       passcode.set("");
       offerPrep.set(null);
-      txResult.set({ title: "Offer submitted", summary: prep.review.summary, res });
+      txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res });
     } catch (err) {
       passcode.set("");
       errMsg.set(err instanceof Error ? err.message : String(err));
@@ -136,7 +137,7 @@ export function MarketsScreen() {
     try {
       const res = await submitOfferWithBiometrics(prep.prepId, prep.review.summary);
       offerPrep.set(null);
-      txResult.set({ title: "Offer submitted", summary: prep.review.summary, res });
+      txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res });
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -185,7 +186,7 @@ export function MarketsScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
-        title="Markets & Tools"
+        title={t("markets.title")}
         subtitle="SDEX · Soroban · SEP-53"
         onBack={() => homeStack.pop()}
         trailing={
@@ -252,28 +253,28 @@ export function MarketsScreen() {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <SettingsIconTile name="trendingUp" />
                   <SectionTitle
-                    title="Stellar DEX Pair"
-                    subtitle="Inspect live order book depth or place a limit offer"
+                    title={t("markets.dexPairTitle")}
+                    subtitle={t("markets.dexPairSubtitle")}
                   />
                 </View>
-                <FieldInput label="Base asset" placeholder="XLM" value={baseAsset()} onChange={(v) => baseAsset.set(v)} />
+                <FieldInput label={t("markets.baseAsset")} placeholder="XLM" value={baseAsset()} onChange={(v) => baseAsset.set(v)} />
                 <FieldInput
-                  label="Counter asset (CODE:ISSUER)"
+                  label={t("markets.counterAsset")}
                   placeholder="USDC:G..."
                   value={counterAsset()}
                   onChange={(v) => counterAsset.set(v)}
                 />
                 <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <SelectableChip label="Buy" selected={offerSide() === "buy"} onPress={() => offerSide.set("buy")} />
-                  <SelectableChip label="Sell" selected={offerSide() === "sell"} onPress={() => offerSide.set("sell")} />
+                  <SelectableChip label={t("markets.buy")} selected={offerSide() === "buy"} onPress={() => offerSide.set("buy")} />
+                  <SelectableChip label={t("markets.sell")} selected={offerSide() === "sell"} onPress={() => offerSide.set("sell")} />
                   <FresnicaButton
-                    label="Order book"
+                    label={t("markets.orderBook")}
                     variant="secondary"
                     compact={true}
                     onPress={() => void handleLoadOrderBook()}
                   />
                   <FresnicaButton
-                    label="Recent trades"
+                    label={t("markets.recentTrades")}
                     variant="secondary"
                     compact={true}
                     onPress={() => void handleLoadTrades()}
@@ -281,14 +282,14 @@ export function MarketsScreen() {
                 </View>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput label="Offer amount" placeholder="5" value={offerAmount()} onChange={(v) => offerAmount.set(v)} />
+                    <FieldInput label={t("markets.offerAmount")} placeholder="5" value={offerAmount()} onChange={(v) => offerAmount.set(v)} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <FieldInput label="Offer price" placeholder="0.2" value={offerPrice()} onChange={(v) => offerPrice.set(v)} />
+                    <FieldInput label={t("markets.offerPrice")} placeholder="0.2" value={offerPrice()} onChange={(v) => offerPrice.set(v)} />
                   </View>
                 </View>
                 <FresnicaButton
-                  label="Prepare Offer"
+                  label={t("markets.prepareOffer")}
                   icon="trendingUp"
                   disabled={busy()}
                   onPress={() => void handlePrepareOffer()}
@@ -300,7 +301,7 @@ export function MarketsScreen() {
                   <FresnicaCard gap={10}>
                     <SectionTitle
                       title={`${ob().base.split(":")[0]} / ${ob().counter.split(":")[0]}`}
-                      subtitle={`Order book: ${ob().bids.length} bids / ${ob().asks.length} asks`}
+                      subtitle={t("markets.orderBookSummary", { bids: ob().bids.length, asks: ob().asks.length })}
                     />
                     <View style={{ flexDirection: "row", gap: 10 }}>
                       <View style={{ flex: 1, gap: 4 }}>
@@ -346,8 +347,8 @@ export function MarketsScreen() {
                 {(pt) => (
                   <FresnicaCard gap={8}>
                     <SectionTitle
-                      title="Recent Trades"
-                      subtitle={`Recent trades: ${pt().trades.length} records`}
+                      title={t("markets.recentTradesTitle")}
+                      subtitle={t("markets.recentTradesSummary", { count: pt().trades.length })}
                     />
                     <Each of={pt().trades.slice(0, 5)} key={(tr) => tr.id ?? `${tr.ledger_close_time}-${tr.base_amount}`}>
                       {(tr) => (
@@ -377,38 +378,38 @@ export function MarketsScreen() {
                 {(prep) => (
                   <View style={{ gap: 12 }}>
                     <ReviewDetails
-                      title="Offer Review"
+                      title={t("markets.offerReview")}
                       rows={[
-                        { label: "Summary", value: prep().review.summary },
+                        { label: t("common.summary"), value: prep().review.summary },
                         ...(() => {
                           try {
                             const rp = rationalPrice(offerPrice());
-                            return [{ label: "Normalized price", value: offerDisplayPrice(rp, baseAsset().split(":")[0] ?? "BASE", counterAsset().split(":")[0] ?? "QUOTE") }];
+                            return [{ label: t("markets.normalizedPrice"), value: offerDisplayPrice(rp, baseAsset().split(":")[0] ?? "BASE", counterAsset().split(":")[0] ?? "QUOTE") }];
                           } catch {
                             return [];
                           }
                         })(),
-                        { label: "Network fee", value: `${prep().review.feeXlm} XLM` },
-                        { label: "Network", value: prep().review.network },
+                        { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
+                        { label: t("account.network"), value: prep().review.network },
                       ]}
                     />
                     <FresnicaCard gap={10}>
                       <FieldInput
-                        label="Signing passcode"
-                        placeholder="Enter wallet passcode"
+                        label={t("common.signingPasscode")}
+                        placeholder={t("common.enterWalletPasscode")}
                         value={passcode()}
                         masked={true}
                         onChange={(v) => passcode.set(v)}
                       />
                       <FresnicaButton
-                        label="Sign & Submit Offer"
+                        label={t("markets.signSubmitOffer")}
                         icon="shieldCheck"
                         disabled={busy() || isMainnetLocked()}
                         onPress={() => void handleSubmitOffer()}
                       />
                       <If when={canUseBiometricTxSigning()}>
                         <FresnicaButton
-                          label="Sign Offer with Biometrics"
+                          label={t("markets.signOfferBio")}
                           icon="fingerprint"
                           variant="secondary"
                           disabled={busy() || isMainnetLocked()}
@@ -428,18 +429,18 @@ export function MarketsScreen() {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <SettingsIconTile name="layers" />
                   <SectionTitle
-                    title="Soroban Contract ABI"
-                    subtitle="Inspect exported contract functions via Stellar RPC"
+                    title={t("markets.abiTitle")}
+                    subtitle={t("markets.abiSubtitle")}
                   />
                 </View>
                 <FieldInput
-                  label="Contract ID (C...)"
+                  label={t("assets.contractIdLabel")}
                   placeholder="C..."
                   value={contractId()}
                   onChange={(v) => contractId.set(v)}
                 />
                 <FresnicaButton
-                  label="Inspect contract ABI"
+                  label={t("markets.inspectAbi")}
                   icon="search"
                   variant="secondary"
                   disabled={busy()}
@@ -460,7 +461,7 @@ export function MarketsScreen() {
                             <ListRow
                               leading={<SettingsIconTile name="hash" />}
                               title={fn().name}
-                              subtitle={fn().outputs.length > 0 ? `Returns: ${fn().outputs.join(", ")}` : "Void return"}
+                              subtitle={fn().outputs.length > 0 ? t("markets.returns", { outputs: fn().outputs.join(", ") }) : t("markets.voidReturn")}
                             />
                           )}
                         </Each>
@@ -478,31 +479,31 @@ export function MarketsScreen() {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <SettingsIconTile name="keyRound" />
                   <SectionTitle
-                    title="SEP-53 Message Signing"
-                    subtitle="Create an off-chain Ed25519 signature for authentication challenges"
+                    title={t("markets.sep53Title")}
+                    subtitle={t("markets.sep53Subtitle")}
                   />
                 </View>
                 <FieldInput
-                  label="Message to sign"
-                  placeholder="Challenge text"
+                  label={t("markets.messageToSign")}
+                  placeholder={t("markets.challengePlaceholder")}
                   value={sep53Message()}
                   onChange={(v) => sep53Message.set(v)}
                 />
                 <FieldInput
-                  label="Signing passcode"
-                  placeholder="Enter wallet passcode"
+                  label={t("common.signingPasscode")}
+                  placeholder={t("common.enterWalletPasscode")}
                   value={passcode()}
                   masked={true}
                   onChange={(v) => passcode.set(v)}
                 />
                 <FresnicaButton
-                  label="Sign SEP-53 Message"
+                  label={t("markets.signSep53")}
                   icon="keyRound"
                   onPress={handleSignSep53}
                 />
                 <If when={canUseBiometricTxSigning()}>
                   <FresnicaButton
-                    label="Sign SEP-53 with Biometrics"
+                    label={t("markets.signSep53Bio")}
                     icon="fingerprint"
                     variant="secondary"
                     onPress={() => void handleSignSep53Bio()}
@@ -535,13 +536,13 @@ export function MarketsScreen() {
                     <If when={sep53Result()}>
                       {(r) => (
                         <FresnicaButton
-                          label="Copy signature"
+                          label={t("markets.copySignature")}
                           icon="copy"
                           variant="secondary"
                           compact={true}
                           onPress={() => {
                             void Clipboard.writeText(r().signature);
-                            statusBanner.set("Copied SEP-53 signature");
+                            statusBanner.set(t("markets.copiedSignature"));
                           }}
                         />
                       )}

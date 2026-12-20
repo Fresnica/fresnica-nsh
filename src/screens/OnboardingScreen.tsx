@@ -81,8 +81,8 @@ export function OnboardingScreen(props: {
   const methodTitle = () => {
     const m = method();
     if (m === "create") return t("onboarding.create");
-    if (m === "phrase") return "Import recovery phrase";
-    if (m === "import") return "Import secret key";
+    if (m === "phrase") return t("onboarding.importPhraseTitle");
+    if (m === "import") return t("onboarding.importSecretTitle");
     if (m === "watch") return t("onboarding.watchOnly");
     return t("home.addWallet");
   };
@@ -100,7 +100,7 @@ export function OnboardingScreen(props: {
                     <SettingsIconTile name="plus" />
                     <SectionTitle
                       title={t("onboarding.create")}
-                      subtitle="Generate a 12-word recovery phrase encrypted with your passcode."
+                      subtitle={t("onboarding.createSubtitle")}
                     />
                   </View>
                   <StatusPill
@@ -109,24 +109,24 @@ export function OnboardingScreen(props: {
                   />
                 </View>
                 <FieldInput
-                  label="Wallet name"
-                  placeholder="Main Wallet"
+                  label={t("onboarding.walletName")}
+                  placeholder={t("onboarding.mainWalletPlaceholder")}
                   value={labelInput()}
                   onChange={(v) => labelInput.set(v)}
                 />
                 <FieldInput
-                  label="Passcode"
-                  placeholder="Enter wallet passcode"
+                  label={t("onboarding.passcode")}
+                  placeholder={t("common.enterWalletPasscode")}
                   value={passcodeInput()}
                   masked={true}
                   onChange={(v) => passcodeInput.set(v)}
                 />
                 <SecurityNote
                   icon="shieldCheck"
-                  text="Keys are generated offline and encrypted locally on this device. You can verify or defer backup right after creation."
+                  text={t("onboarding.createNotice")}
                 />
                 <FresnicaButton
-                  label="Generate 12-word wallet"
+                  label={t("onboarding.generate12")}
                   icon="plus"
                   onPress={() => {
                     if (createProtectedWallet(labelInput(), passcodeInput())) finish();
@@ -141,8 +141,8 @@ export function OnboardingScreen(props: {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
                     <SettingsIconTile name="keyRound" />
                     <SectionTitle
-                      title="Import recovery phrase"
-                      subtitle="Restore an existing 12 or 24-word Stellar phrase."
+                      title={t("onboarding.importPhraseTitle")}
+                      subtitle={t("onboarding.importPhraseSubtitle")}
                     />
                   </View>
                   <StatusPill
@@ -151,31 +151,31 @@ export function OnboardingScreen(props: {
                   />
                 </View>
                 <FieldInput
-                  label="Wallet name"
-                  placeholder="Restored Wallet"
+                  label={t("onboarding.walletName")}
+                  placeholder={t("onboarding.restoredWalletPlaceholder")}
                   value={labelInput()}
                   onChange={(v) => labelInput.set(v)}
                 />
                 <FieldInput
-                  label="Recovery phrase (12 or 24 words)"
-                  placeholder="word1 word2 ..."
+                  label={t("onboarding.phraseLabel")}
+                  placeholder={t("onboarding.phrasePlaceholder")}
                   value={phraseInput()}
                   masked={true}
                   onChange={(v) => phraseInput.set(v)}
                 />
                 <FieldInput
-                  label="Passcode"
-                  placeholder="Choose a passcode"
+                  label={t("onboarding.passcode")}
+                  placeholder={t("onboarding.choosePasscodePlaceholder")}
                   value={passcodeInput()}
                   masked={true}
                   onChange={(v) => passcodeInput.set(v)}
                 />
                 <SecurityNote
                   icon="lockKeyhole"
-                  text="Separate words with single spaces. Standard BIP-39 Stellar derivation (m/44'/148'/0') is used."
+                  text={t("onboarding.phraseNotice")}
                 />
                 <FresnicaButton
-                  label="Import phrase"
+                  label={t("onboarding.importPhraseBtn")}
                   icon="keyRound"
                   onPress={() => {
                     if (importMnemonicWallet(labelInput(), phraseInput(), passcodeInput())) finish();
@@ -190,8 +190,8 @@ export function OnboardingScreen(props: {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
                     <SettingsIconTile name="lockKeyhole" />
                     <SectionTitle
-                      title="Import secret key"
-                      subtitle="Import an existing Stellar S... secret key protected with your passcode."
+                      title={t("onboarding.importSecretTitle")}
+                      subtitle={t("onboarding.importSecretSubtitle")}
                     />
                   </View>
                   <StatusPill
@@ -200,31 +200,31 @@ export function OnboardingScreen(props: {
                   />
                 </View>
                 <FieldInput
-                  label="Wallet name"
-                  placeholder="Imported Wallet"
+                  label={t("onboarding.walletName")}
+                  placeholder={t("onboarding.importedWalletPlaceholder")}
                   value={labelInput()}
                   onChange={(v) => labelInput.set(v)}
                 />
                 <FieldInput
-                  label="Secret key (S...)"
+                  label={t("account.secretKeyPlaceholder")}
                   placeholder="S..."
                   value={secretInput()}
                   masked={true}
                   onChange={(v) => secretInput.set(v)}
                 />
                 <FieldInput
-                  label="Passcode"
-                  placeholder="Choose a passcode"
+                  label={t("onboarding.passcode")}
+                  placeholder={t("onboarding.choosePasscodePlaceholder")}
                   value={passcodeInput()}
                   masked={true}
                   onChange={(v) => passcodeInput.set(v)}
                 />
                 <SecurityNote
                   icon="shieldCheck"
-                  text="Your secret key never leaves this device and is encrypted with your wallet passcode."
+                  text={t("onboarding.secretNotice")}
                 />
                 <FresnicaButton
-                  label="Import secret key"
+                  label={t("onboarding.importSecretTitle")}
                   icon="lockKeyhole"
                   onPress={() => {
                     if (importSecretWallet(labelInput(), secretInput(), passcodeInput())) finish();
@@ -240,29 +240,29 @@ export function OnboardingScreen(props: {
                     <SettingsIconTile name="eye" />
                     <SectionTitle
                       title={t("onboarding.watchOnly")}
-                      subtitle="Track any public G... Stellar address without storing a secret key."
+                      subtitle={t("onboarding.watchSubtitle")}
                     />
                   </View>
-                  <StatusPill label="READ-ONLY" tone="neutral" />
+                  <StatusPill label={t("onboarding.readOnlyPill")} tone="neutral" />
                 </View>
                 <FieldInput
-                  label="Account label"
-                  placeholder="Watch Account"
+                  label={t("onboarding.accountLabel")}
+                  placeholder={t("onboarding.watchAccountPlaceholder")}
                   value={labelInput()}
                   onChange={(v) => labelInput.set(v)}
                 />
                 <FieldInput
-                  label="Public address (G...)"
+                  label={t("onboarding.publicAddressLabel")}
                   placeholder="G..."
                   value={addressInput()}
                   onChange={(v) => addressInput.set(v)}
                 />
                 <SecurityNote
                   icon="eye"
-                  text="Watch-only accounts can inspect balances and activity, and can be upgraded with a signer later."
+                  text={t("onboarding.watchNotice")}
                 />
                 <FresnicaButton
-                  label="Add watch-only account"
+                  label={t("onboarding.addWatchBtn")}
                   icon="eye"
                   onPress={() => {
                     if (addWatchOnlyWallet(addressInput(), labelInput())) finish();
@@ -302,8 +302,8 @@ export function OnboardingScreen(props: {
                   label={network().toUpperCase()}
                   tone={network() === "mainnet" ? "warning" : "primary"}
                 />
-                <StatusPill label="Self-custody" tone="neutral" />
-                <StatusPill label="Local encryption" tone="neutral" />
+                <StatusPill label={t("onboarding.pillSelfCustody")} tone="neutral" />
+                <StatusPill label={t("onboarding.pillLocalEnc")} tone="neutral" />
               </View>
             </View>
           </If>
@@ -317,30 +317,30 @@ export function OnboardingScreen(props: {
                 paddingHorizontal: 4,
               }}
             >
-              CHOOSE SETUP METHOD
+              {t("onboarding.chooseMethod")}
             </Text>
             <GroupedCard>
               <ListRow
                 appearance="settings"
                 leading={<SettingsIconTile name="plus" />}
                 title={t("onboarding.create")}
-                subtitle="Generate a 12-word recovery phrase"
+                subtitle={t("onboarding.cardCreateSub")}
                 navigation={true}
                 onPress={() => method.set("create")}
               />
               <ListRow
                 appearance="settings"
                 leading={<SettingsIconTile name="keyRound" />}
-                title="Import recovery phrase"
-                subtitle="Restore using 12 or 24 words"
+                title={t("onboarding.importPhraseTitle")}
+                subtitle={t("onboarding.cardPhraseSub")}
                 navigation={true}
                 onPress={() => method.set("phrase")}
               />
               <ListRow
                 appearance="settings"
                 leading={<SettingsIconTile name="lockKeyhole" />}
-                title="Import secret key"
-                subtitle="Import a Stellar S... secret key"
+                title={t("onboarding.importSecretTitle")}
+                subtitle={t("onboarding.cardSecretSub")}
                 navigation={true}
                 onPress={() => method.set("import")}
               />
@@ -348,7 +348,7 @@ export function OnboardingScreen(props: {
                 appearance="settings"
                 leading={<SettingsIconTile name="eye" />}
                 title={t("onboarding.watchOnly")}
-                subtitle="Track a public G... address (read-only)"
+                subtitle={t("onboarding.cardWatchSub")}
                 navigation={true}
                 last={true}
                 onPress={() => method.set("watch")}

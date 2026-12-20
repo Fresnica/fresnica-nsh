@@ -208,7 +208,7 @@ export function HomeScreen() {
       backupAns2.set("");
       backupSheetOpen.set(false);
     } else {
-      backupError.set("Words do not match. Please double-check your recovery phrase.");
+      backupError.set(t("home.backupWordsMismatch"));
     }
   };
 
@@ -358,7 +358,7 @@ export function HomeScreen() {
               <View style={{ gap: 18 }}>
                 {/* Account row directly on canvas (no card box) */}
                 <Button
-                  accessibilityLabel="Switch"
+                  accessibilityLabel={t("common.switch")}
                   onPress={() => {
                     hapticLight();
                     accountPickerOpen.set(true);
@@ -427,15 +427,15 @@ export function HomeScreen() {
                       <AppIcon name="circleAlert" size={18} color={appTheme().colors.warning} />
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                          Backup not verified yet
+                          {t("home.backupPendingTitle")}
                         </Text>
                         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                          Reveal and back up your recovery phrase in Account Details.
+                          {t("home.backupPendingDesc")}
                         </Text>
                       </View>
                     </View>
                     <FresnicaButton
-                      label="Open Account Details"
+                      label={t("home.openAccountDetails")}
                       variant="secondary"
                       compact={true}
                       onPress={() => homeStack.push("account-details")}
@@ -544,7 +544,7 @@ export function HomeScreen() {
                       icon={discreetMode() ? "eye" : "eyeOff"}
                       size={19}
                       color={appTheme().colors.textSecondary}
-                      accessibilityLabel="Toggle discreet balances"
+                      accessibilityLabel={t("home.toggleDiscreet")}
                       onPress={() => void setDiscreet(!discreetMode())}
                     />
                     <IconButton
@@ -762,7 +762,7 @@ export function HomeScreen() {
                         <StateView
                           icon="clock"
                           title={t("home.noClaimable")}
-                          message="Pull or tap refresh to check for pending claims."
+                          message={t("home.noClaimableDesc")}
                         />
                       }
                     >
@@ -778,7 +778,7 @@ export function HomeScreen() {
                               }
                               trailing={
                                 <FresnicaButton
-                                  label="Claim"
+                                  label={t("home.claim")}
                                   compact={true}
                                   disabled={!canSign() || busy()}
                                   onPress={() => void handleClaim(c().id)}
@@ -807,7 +807,7 @@ export function HomeScreen() {
                         <StateView
                           icon="layers"
                           title={t("home.noPools")}
-                          message="Pool shares held by this account will appear here."
+                          message={t("home.noPoolsDesc")}
                         />
                       }
                     >
@@ -819,7 +819,7 @@ export function HomeScreen() {
                               subtitle={`Shares ${p().shares} · ${p().poolId.slice(0, 10)}...`}
                               trailing={
                                 <FresnicaButton
-                                  label="Withdraw"
+                                  label={t("home.withdraw")}
                                   variant="secondary"
                                   compact={true}
                                   disabled={!canSign() || busy()}
@@ -849,7 +849,7 @@ export function HomeScreen() {
                         <StateView
                           icon="arrowLeftRight"
                           title={t("home.noOffers")}
-                          message="Active DEX limit orders will appear here."
+                          message={t("home.noOffersDesc")}
                         />
                       }
                     >
@@ -885,7 +885,7 @@ export function HomeScreen() {
                 <If when={actionHash()}>
                   {(h) => (
                     <TransactionResult
-                      title="Transaction Submitted"
+                      title={t("common.txSubmitted")}
                       hash={h()}
                       onDone={() => actionHash.set(null)}
                     />
@@ -938,7 +938,7 @@ export function HomeScreen() {
           {(pb) => (
             <View style={{ gap: 12 }}>
               <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                Enter the requested words from your recovery phrase to confirm your backup.
+                {t("home.backupVerifyDesc")}
               </Text>
               <If when={lastCreatedMnemonic()?.phrase}>
                 {(phrase) => (
@@ -960,7 +960,7 @@ export function HomeScreen() {
                   <If when={backupPositions().length >= 1}>
                     <FieldInput
                       label={`Word #${(backupPositions()[0] ?? 0) + 1}`}
-                      placeholder="Enter word"
+                      placeholder={t("home.enterWord")}
                       value={backupAns0()}
                       onChange={(v) => {
                         backupAns0.set(v);
@@ -971,7 +971,7 @@ export function HomeScreen() {
                   <If when={backupPositions().length >= 2}>
                     <FieldInput
                       label={`Word #${(backupPositions()[1] ?? 1) + 1}`}
-                      placeholder="Enter word"
+                      placeholder={t("home.enterWord")}
                       value={backupAns1()}
                       onChange={(v) => {
                         backupAns1.set(v);
@@ -982,7 +982,7 @@ export function HomeScreen() {
                   <If when={backupPositions().length >= 3}>
                     <FieldInput
                       label={`Word #${(backupPositions()[2] ?? 2) + 1}`}
-                      placeholder="Enter word"
+                      placeholder={t("home.enterWord")}
                       value={backupAns2()}
                       onChange={(v) => {
                         backupAns2.set(v);
@@ -995,7 +995,7 @@ export function HomeScreen() {
               <If when={backupError()}>
                 {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
               </If>
-              <FresnicaButton label="Confirm backup" onPress={handleVerifyBackup} />
+              <FresnicaButton label={t("home.confirmBackup")} onPress={handleVerifyBackup} />
             </View>
           )}
         </If>
@@ -1004,17 +1004,17 @@ export function HomeScreen() {
       {/* LP Withdraw Sheet */}
       <BottomSheet
         open={lpPoolId() !== null}
-        title="Withdraw Liquidity"
+        title={t("home.withdrawLpTitle")}
         onClose={() => lpPoolId.set(null)}
       >
         <If when={lpPoolId()}>
           {(pid) => (
             <View style={{ gap: 10 }}>
-              <FieldInput label="Shares to withdraw" placeholder="1" value={lpAmount()} onChange={(v) => lpAmount.set(v)} />
-              <FieldInput label="Min amount A" placeholder="0" value={lpMinA()} onChange={(v) => lpMinA.set(v)} />
-              <FieldInput label="Min amount B" placeholder="0" value={lpMinB()} onChange={(v) => lpMinB.set(v)} />
+              <FieldInput label={t("home.sharesToWithdraw")} placeholder="1" value={lpAmount()} onChange={(v) => lpAmount.set(v)} />
+              <FieldInput label={t("home.minAmountA")} placeholder="0" value={lpMinA()} onChange={(v) => lpMinA.set(v)} />
+              <FieldInput label={t("home.minAmountB")} placeholder="0" value={lpMinB()} onChange={(v) => lpMinB.set(v)} />
               <FresnicaButton
-                label="Review Withdrawal"
+                label={t("home.reviewWithdrawal")}
                 disabled={busy()}
                 onPress={() => void handlePrepareLpWithdraw(pid())}
               />
@@ -1026,7 +1026,7 @@ export function HomeScreen() {
       {/* Asset Details Sheet */}
       <BottomSheet
         open={selectedAssetIdentity() !== null}
-        title={selectedAssetIdentity() ? (selectedAssetIdentity()!.split(":")[0] ?? "Asset") : "Asset"}
+        title={selectedAssetIdentity() ? (selectedAssetIdentity()!.split(":")[0] ?? t("home.assetFallback")) : t("home.assetFallback")}
         onClose={() => selectedAssetIdentity.set(null)}
       >
         <If when={selectedAssetIdentity()}>
@@ -1094,7 +1094,7 @@ export function HomeScreen() {
                   <View style={{ gap: 10 }}>
                     <If when={creditAvail}>
                       <ReviewDetails
-                        title="Asset Status"
+                        title={t("home.assetStatus")}
                         rows={[
                           {
                             label: t("asset.availableToSpend"),
@@ -1105,35 +1105,35 @@ export function HomeScreen() {
                                 : "—",
                           },
                           {
-                            label: "Authorization",
+                            label: t("home.authorization"),
                             value: creditAvail?.authorization ?? "unknown",
                           },
                           ...(creditLine && creditLine.asset.kind === "credit" && creditLine.limit
-                            ? [{ label: "Trustline limit", value: formatDisplayAmount(creditLine.limit) }]
+                            ? [{ label: t("home.trustlineLimit"), value: formatDisplayAmount(creditLine.limit) }]
                             : []),
                           ...(creditLine && creditLine.asset.kind === "credit" && creditLine.isClawbackEnabled
-                            ? [{ label: "Clawback", value: "Enabled" }]
+                            ? [{ label: t("home.clawback"), value: t("common.enabled") }]
                             : []),
                           {
-                            label: "Removable",
-                            value: removeAllowed ? "Yes" : "No (zero balance & no liabilities required)",
+                            label: t("home.removable"),
+                            value: removeAllowed ? t("common.yes") : t("home.removableNo"),
                           },
                         ]}
                       />
                     </If>
                     <GroupedCard>
                     <ListRow
-                      title="Issuer"
+                      title={t("home.issuer")}
                       subtitle={shortAddress(issuer)}
                       last={true}
                       trailing={
                         <IconButton
                           icon="copy"
                           size={16}
-                          accessibilityLabel="Copy issuer"
+                          accessibilityLabel={t("home.copyIssuer")}
                           onPress={() => {
                             void Clipboard.writeText(issuer);
-                            statusBanner.set("Copied issuer address");
+                            statusBanner.set(t("home.copiedIssuer"));
                           }}
                         />
                       }
@@ -1247,35 +1247,35 @@ export function HomeScreen() {
       {/* Prepared Action Review Sheet */}
       <BottomSheet
         open={pendingAction() !== null}
-        title="Review Transaction"
+        title={t("common.reviewTx")}
         onClose={() => pendingAction.set(null)}
       >
         <If when={pendingAction()}>
           {(prep) => (
             <View style={{ gap: 12 }}>
               <ReviewDetails
-                title="Summary"
+                title={t("common.summary")}
                 rows={[
-                  { label: "Operation", value: prep().review.operation },
-                  { label: "Fee (XLM)", value: prep().review.feeXlm },
-                  { label: "Network", value: prep().review.network },
+                  { label: t("common.operation"), value: prep().review.operation },
+                  { label: t("common.feeXlm"), value: prep().review.feeXlm },
+                  { label: t("account.network"), value: prep().review.network },
                 ]}
               />
               <FieldInput
-                label="Signing passcode"
-                placeholder="Enter wallet passcode"
+                label={t("common.signingPasscode")}
+                placeholder={t("common.enterWalletPasscode")}
                 value={actionPasscode()}
                 masked={true}
                 onChange={(v) => actionPasscode.set(v)}
               />
               <FresnicaButton
-                label="Sign & Submit"
+                label={t("common.signSubmit")}
                 disabled={busy()}
                 onPress={() => void submitPrepared(false)}
               />
               <If when={biometricsAvailable() && isWalletBiometricEnrolled()}>
                 <FresnicaButton
-                  label="Sign with Biometrics"
+                  label={t("common.signBiometrics")}
                   variant="secondary"
                   icon="fingerprint"
                   disabled={busy()}

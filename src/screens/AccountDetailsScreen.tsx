@@ -107,7 +107,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
         newPasscode.set("");
         reprotectOpen.set(false);
       } else {
-        sheetMsg.set("Current passcode is incorrect or new passcode is invalid");
+        sheetMsg.set(t("account.passcodeInvalid"));
       }
     } catch (err) {
       sheetMsg.set(String(err));
@@ -120,7 +120,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     try {
       await enrollWalletBiometrics(bioPasscode());
       bioPasscode.set("");
-      sheetMsg.set("Biometric signing enrolled");
+      sheetMsg.set(t("account.bioEnrolled"));
     } catch (err) {
       sheetMsg.set(String(err));
     } finally {
@@ -132,7 +132,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     busy.set(true);
     try {
       await revokeWalletBiometrics();
-      sheetMsg.set("Biometric signing disabled");
+      sheetMsg.set(t("account.bioDisabled"));
     } finally {
       busy.set(false);
     }
@@ -303,7 +303,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     when={w().protected}
                     else={
                       <FresnicaButton
-                        label="Add signing"
+                        label={t("account.addSigning")}
                         variant="secondary"
                         onPress={() => {
                           sheetMsg.set(null);
@@ -314,7 +314,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   >
                     <View style={{ gap: 8 }}>
                       <FresnicaButton
-                        label="Biometric Signing"
+                        label={t("account.biometricSigning")}
                         variant="secondary"
                         icon="fingerprint"
                         onPress={() => {
@@ -323,7 +323,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         }}
                       />
                       <FresnicaButton
-                        label="Reveal Secret Key"
+                        label={t("account.revealSecretKey")}
                         variant="secondary"
                         icon="keyRound"
                         onPress={() => {
@@ -333,7 +333,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         }}
                       />
                       <FresnicaButton
-                        label="Change Passcode"
+                        label={t("account.changePasscode")}
                         variant="secondary"
                         icon="lock"
                         onPress={() => {
@@ -342,7 +342,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         }}
                       />
                       <FresnicaButton
-                        label="Derive HD Sub-Account"
+                        label={t("account.deriveHd")}
                         variant="secondary"
                         icon="gitFork"
                         onPress={() => {
@@ -351,7 +351,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         }}
                       />
                       <FresnicaButton
-                        label="Convert to Read-Only"
+                        label={t("account.convertReadOnly")}
                         variant="secondary"
                         onPress={() => {
                           sheetMsg.set(null);
@@ -381,14 +381,14 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       </Scroll>
 
       {/* Reveal Backup Sheet */}
-      <BottomSheet open={revealOpen()} title="Reveal Backup" onClose={() => { revealOpen.set(false); revealed.set(null); }}>
+      <BottomSheet open={revealOpen()} title={t("account.revealBackupTitle")} onClose={() => { revealOpen.set(false); revealed.set(null); }}>
         <If
           when={revealed()}
           else={
             <View style={{ gap: 10 }}>
-              <FieldInput label="Wallet passcode" placeholder="Enter passcode" value={revealPasscode()} masked={true} onChange={(v) => revealPasscode.set(v)} />
+              <FieldInput label={t("common.walletPasscode")} placeholder={t("common.enterPasscode")} value={revealPasscode()} masked={true} onChange={(v) => revealPasscode.set(v)} />
               <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-              <FresnicaButton label="Reveal" onPress={handleReveal} />
+              <FresnicaButton label={t("account.revealBtn")} onPress={handleReveal} />
             </View>
           }
         >
@@ -397,7 +397,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
               <If when={r().secret}>
                 {(sec) => (
                   <View style={{ gap: 4 }}>
-                    <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>Secret key</Text>
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>{t("account.secretKey")}</Text>
                     <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>{sec()}</Text>
                   </View>
                 )}
@@ -405,18 +405,18 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
               <If when={r().mnemonic}>
                 {(phrase) => (
                   <View style={{ gap: 4 }}>
-                    <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>Recovery phrase</Text>
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>{t("account.recoveryPhrase")}</Text>
                     <Text style={{ fontSize: 13, color: appTheme().colors.textPrimary }}>{phrase()}</Text>
                   </View>
                 )}
               </If>
               <FresnicaButton
-                label="Copy secret"
+                label={t("account.copySecret")}
                 variant="secondary"
                 icon="copy"
                 onPress={() => {
                   if (r().secret) { if (!copySensitiveText(r().secret!)) void Clipboard.writeText(r().secret!); }
-                  statusBanner.set("Copied secret key");
+                  statusBanner.set(t("account.copiedSecret"));
                 }}
               />
             </View>
@@ -425,32 +425,32 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       </BottomSheet>
 
       {/* Change Passcode Sheet */}
-      <BottomSheet open={reprotectOpen()} title="Change Passcode" onClose={() => reprotectOpen.set(false)}>
-        <FieldInput label="Current passcode" placeholder="Current passcode" value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
-        <FieldInput label="New passcode" placeholder="New passcode" value={newPasscode()} masked={true} onChange={(v) => newPasscode.set(v)} />
+      <BottomSheet open={reprotectOpen()} title={t("account.changePasscode")} onClose={() => reprotectOpen.set(false)}>
+        <FieldInput label={t("account.currentPasscode")} placeholder={t("account.currentPasscode")} value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
+        <FieldInput label={t("account.newPasscode")} placeholder={t("account.newPasscode")} value={newPasscode()} masked={true} onChange={(v) => newPasscode.set(v)} />
         <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-        <FresnicaButton label="Update passcode" onPress={handleReprotect} />
+        <FresnicaButton label={t("account.updatePasscode")} onPress={handleReprotect} />
       </BottomSheet>
 
       {/* Biometric Signing Sheet */}
-      <BottomSheet open={bioOpen()} title="Biometric Signing" onClose={() => bioOpen.set(false)}>
+      <BottomSheet open={bioOpen()} title={t("account.biometricSigning")} onClose={() => bioOpen.set(false)}>
         <If
           when={isWalletBiometricEnrolled()}
           else={
             <View style={{ gap: 10 }}>
               <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                Enroll device-protected signing to approve transactions without typing your passcode.
+                {t("account.bioEnrollHint")}
               </Text>
-              <FieldInput label="Wallet passcode" placeholder="Enter passcode to enroll" value={bioPasscode()} masked={true} onChange={(v) => bioPasscode.set(v)} />
-              <FresnicaButton label="Enroll Biometric Signing" disabled={busy()} onPress={() => void handleEnrollBio()} />
+              <FieldInput label={t("common.walletPasscode")} placeholder={t("account.bioEnrollPlaceholder")} value={bioPasscode()} masked={true} onChange={(v) => bioPasscode.set(v)} />
+              <FresnicaButton label={t("account.bioEnrollBtn")} disabled={busy()} onPress={() => void handleEnrollBio()} />
             </View>
           }
         >
           <View style={{ gap: 10 }}>
             <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.actionPrimary }}>
-              Biometric signing enrolled
+              {t("account.bioEnrolled")}
             </Text>
-            <FresnicaButton label="Disable Biometric Signing" variant="danger" disabled={busy()} onPress={() => void handleRevokeBio()} />
+            <FresnicaButton label={t("account.bioDisableBtn")} variant="danger" disabled={busy()} onPress={() => void handleRevokeBio()} />
           </View>
         </If>
         <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>{m()}</Text>}</If>
@@ -458,37 +458,37 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       </BottomSheet>
 
       {/* Derive HD Sub-Account Sheet */}
-      <BottomSheet open={hdOpen()} title="Derive HD Sub-Account" onClose={() => hdOpen.set(false)}>
-        <FieldInput label="Derived wallet name" placeholder="Sub-account 1" value={hdName()} onChange={(v) => hdName.set(v)} />
-        <FieldInput label="Account index" placeholder="1" value={hdIndex()} onChange={(v) => hdIndex.set(v)} />
-        <FieldInput label="Source passcode" placeholder="Enter source wallet passcode" value={hdPasscode()} masked={true} onChange={(v) => hdPasscode.set(v)} />
+      <BottomSheet open={hdOpen()} title={t("account.deriveHd")} onClose={() => hdOpen.set(false)}>
+        <FieldInput label={t("account.hdNameLabel")} placeholder={t("account.hdNamePlaceholder")} value={hdName()} onChange={(v) => hdName.set(v)} />
+        <FieldInput label={t("account.hdIndexLabel")} placeholder="1" value={hdIndex()} onChange={(v) => hdIndex.set(v)} />
+        <FieldInput label={t("account.hdSourcePasscode")} placeholder={t("account.hdSourcePasscodePlaceholder")} value={hdPasscode()} masked={true} onChange={(v) => hdPasscode.set(v)} />
         <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-        <FresnicaButton label="Derive HD account" onPress={handleDeriveHd} />
+        <FresnicaButton label={t("account.hdDeriveBtn")} onPress={handleDeriveHd} />
       </BottomSheet>
 
       {/* Attach Signing Sheet */}
-      <BottomSheet open={attachOpen()} title="Add signing" onClose={() => attachOpen.set(false)}>
+      <BottomSheet open={attachOpen()} title={t("account.addSigning")} onClose={() => attachOpen.set(false)}>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <FresnicaButton label="Secret Key" variant={attachKind() === "secret" ? "primary" : "secondary"} compact={true} onPress={() => attachKind.set("secret")} />
-          <FresnicaButton label="Recovery Phrase" variant={attachKind() === "mnemonic" ? "primary" : "secondary"} compact={true} onPress={() => attachKind.set("mnemonic")} />
+          <FresnicaButton label={t("account.attachSecretBtn")} variant={attachKind() === "secret" ? "primary" : "secondary"} compact={true} onPress={() => attachKind.set("secret")} />
+          <FresnicaButton label={t("account.attachPhraseBtn")} variant={attachKind() === "mnemonic" ? "primary" : "secondary"} compact={true} onPress={() => attachKind.set("mnemonic")} />
         </View>
         <FieldInput
-          label={attachKind() === "secret" ? "Secret key (S...)" : "Recovery phrase"}
+          label={attachKind() === "secret" ? t("account.secretKeyPlaceholder") : t("account.recoveryPhrase")}
           placeholder={attachKind() === "secret" ? "S..." : "word1 word2 ..."}
           value={attachMaterial()}
           masked={true}
           onChange={(v) => attachMaterial.set(v)}
         />
-        <FieldInput label="New passcode" placeholder="Choose passcode" value={attachPasscode()} masked={true} onChange={(v) => attachPasscode.set(v)} />
+        <FieldInput label={t("account.newPasscode")} placeholder={t("account.choosePasscode")} value={attachPasscode()} masked={true} onChange={(v) => attachPasscode.set(v)} />
         <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-        <FresnicaButton label="Enable signing" onPress={handleAttach} />
+        <FresnicaButton label={t("account.enableSigning")} onPress={handleAttach} />
       </BottomSheet>
 
       {/* Detach Sheet */}
-      <BottomSheet open={detachOpen()} title="Convert to Read-Only" onClose={() => detachOpen.set(false)}>
-        <FieldInput label="Wallet passcode" placeholder="Enter passcode" value={detachPasscode()} masked={true} onChange={(v) => detachPasscode.set(v)} />
+      <BottomSheet open={detachOpen()} title={t("account.convertReadOnly")} onClose={() => detachOpen.set(false)}>
+        <FieldInput label={t("common.walletPasscode")} placeholder={t("common.enterPasscode")} value={detachPasscode()} masked={true} onChange={(v) => detachPasscode.set(v)} />
         <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-        <FresnicaButton label="Remove secret key" variant="danger" onPress={handleDetach} />
+        <FresnicaButton label={t("account.removeSecretKey")} variant="danger" onPress={handleDetach} />
       </BottomSheet>
 
       {/* Delete Sheet */}
@@ -519,9 +519,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
       <BottomSheet open={deleteOpen()} title={t("account.deleteAccount")} onClose={() => deleteOpen.set(false)}>
         <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-          Remove this account from this device? Make sure you have backed up your recovery phrase or secret key.
+          {t("account.deleteWarning")}
         </Text>
-        <FresnicaButton label="Confirm delete account" variant="danger" onPress={handleDelete} />
+        <FresnicaButton label={t("account.confirmDelete")} variant="danger" onPress={handleDelete} />
       </BottomSheet>
     </View>
   );

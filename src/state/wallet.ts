@@ -5,7 +5,7 @@ import { prefersActivityFexShortcut } from "../core/ref/generalPreferences";
 import { LocalAuth } from "nsh-biometrics";
 import { SecureStorage } from "nsh-secure-storage";
 import { rustBackend } from "nsh-secure-storage/rust";
-import { locale, type LocaleId } from "../i18n";
+import { locale, t, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
 import {
   NETWORKS,
@@ -441,7 +441,7 @@ export async function selectHorizonNode(net: NetworkId, endpoint: string): Promi
   refreshNetworkConfig();
   reloadWalletScopedState();
   errorBanner.set(null);
-  statusBanner.set(`Switched to ${net} (${endpoint.replace(/^https:\/\//, "")})`);
+  statusBanner.set(t("wallet.statusSwitchedNode", { net, host: endpoint.replace(/^https:\/\//, "") }));
   logEvent("network", `Selected ${net} Horizon node: ${endpoint}`);
   await savePrefs();
   if (selectedWallet()) {
@@ -553,7 +553,7 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.developerMode === "boolean") developerMode.set(parsed.developerMode);
       if (typeof parsed.appLockEnabled === "boolean") appLockEnabled.set(parsed.appLockEnabled);
       if (typeof parsed.selectedWalletName === "string") selectedWalletName.set(parsed.selectedWalletName);
-      if (parsed.locale === "en" || parsed.locale === "zh") locale.set(parsed.locale);
+      if (parsed.locale === "en" || parsed.locale === "zh" || parsed.locale === "zh-TW") locale.set(parsed.locale);
       if (parsed.fiatCurrency === "USD" || parsed.fiatCurrency === "EUR" || parsed.fiatCurrency === "CNY") {
         fiatCurrency.set(parsed.fiatCurrency);
       }
@@ -657,11 +657,11 @@ export async function refreshBiometricEnrollments(): Promise<void> {
 
 export async function enrollWalletBiometrics(passcode: string): Promise<void> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = getBridge().prepareSystemAuthKey(network(), w.name, passcode);
   await getSecureStore().write({ key: sysAuthKeyName(w.name), value: raw });
   await refreshBiometricEnrollments();
-  statusBanner.set(`Enabled biometric signing for ${w.name}`);
+  statusBanner.set(t("wallet.statusBioEnabled", { name: w.name }));
   logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
 }
 
@@ -689,7 +689,7 @@ export function isWalletBiometricEnrolled(walletName?: string): boolean {
 export async function unlockAppWithBiometrics(): Promise<boolean> {
   try {
     const ok = await localAuth.authenticate({
-      localizedReason: "Unlock Fresnica",
+      localizedReason: t("wallet.bioUnlock"),
       options: { biometricOnly: false },
     });
     if (ok) {
@@ -713,15 +713,15 @@ async function releaseBiometricUnlockKey(
   reason: string,
 ): Promise<{ walletName: string; unlockKeyB64: string }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   if (!biometricTxSigningEnabled()) {
-    throw new Error("Biometric transaction signing is disabled in Settings");
+    throw new Error(t("wallet.errBioDisabled"));
   }
   const ok = await localAuth.authenticate({
     localizedReason: reason,
     options: { sensitiveTransaction: true },
   });
-  if (!ok) throw new Error("Biometric authentication cancelled");
+  if (!ok) throw new Error(t("wallet.errBioCancelled"));
   const store = getSecureStore();
   let stored = await store.read({ key: sysAuthKeyName(w.name) });
   if (!stored) {
@@ -732,13 +732,13 @@ async function releaseBiometricUnlockKey(
       key: legacySysAuthKeyName(network() === "mainnet" ? "testnet" : "mainnet", w.name),
     });
   }
-  if (!stored) throw new Error("Biometric signing key not enrolled for this wallet");
+  if (!stored) throw new Error(t("wallet.errBioNotEnrolled"));
   const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
   return { walletName: w.name, unlockKeyB64 };
 }
 
 export async function signSep53WithBiometrics(message: string): Promise<Sep53SignatureResult> {
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey("Sign Stellar SEP-53 message");
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioSignSep53"));
   const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
   const res = JSON.parse(raw) as Sep53SignatureResult;
   pushSessionSubmission({
@@ -755,7 +755,7 @@ export async function submitPaymentWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize Stellar payment");
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthPayment"));
   const raw = await getBridge().submitPreparedPaymentWithSystemAuthKey(
     network(),
     prepId,
@@ -780,7 +780,7 @@ export async function submitTrustlineWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize Stellar trustline");
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthTrustline"));
   const raw = await getBridge().submitPreparedTrustlineWithSystemAuthKey(
     network(),
     prepId,
@@ -805,7 +805,7 @@ export async function submitOfferWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize Stellar SDEX offer");
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthOffer"));
   const raw = await getBridge().submitPreparedOfferWithSystemAuthKey(
     network(),
     prepId,
@@ -831,7 +831,7 @@ export async function submitCustomTxWithBiometrics(
   kind: string,
   summary: string,
 ): Promise<SubmitResult> {
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(`Authorize Stellar ${kind}`);
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthKind", { kind }));
   const raw = await getBridge().submitPreparedCustomTxWithSystemAuthKey(
     network(),
     prepId,
@@ -856,7 +856,7 @@ export async function signExternalXdrWithBiometrics(
   txXdrB64: string,
   summary: string,
 ): Promise<string> {
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey("Authorize dApp transaction");
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthDapp"));
   const raw = getBridge().signExternalXdrWithSystemAuthKey(
     network(),
     walletName,
@@ -911,7 +911,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   contractTokens.set([]);
   liquidityPools.set([]);
   errorBanner.set(null);
-  statusBanner.set(`Switched to ${next}`);
+  statusBanner.set(t("wallet.statusSwitchedNet", { net: next }));
   refreshNetworkConfig();
   reloadWalletScopedState();
   logEvent("network", `Switched network to ${next}`);
@@ -1010,7 +1010,7 @@ export async function recordRecentDapp(origin: string): Promise<void> {
 export function renameWallet(name: string, label: string): WalletSummary {
   const updated = JSON.parse(getBridge().renameWallet(name, label)) as WalletSummary;
   reloadWalletScopedState();
-  statusBanner.set(`Updated label for ${walletDisplayName(updated)}`);
+  statusBanner.set(t("wallet.statusUpdatedLabel", { name: walletDisplayName(updated) }));
   logEvent("wallet", `Renamed wallet ${name} -> ${label}`);
   return updated;
 }
@@ -1018,7 +1018,7 @@ export function renameWallet(name: string, label: string): WalletSummary {
 export function setWalletHidden(name: string, hidden: boolean): WalletSummary {
   const updated = JSON.parse(getBridge().setWalletHidden(name, hidden)) as WalletSummary;
   reloadWalletScopedState();
-  statusBanner.set(hidden ? `Hidden ${walletDisplayName(updated)}` : `Restored ${walletDisplayName(updated)}`);
+  statusBanner.set(hidden ? t("wallet.statusHidden", { name: walletDisplayName(updated) }) : t("wallet.statusRestored", { name: walletDisplayName(updated) }));
   logEvent("wallet", `Set wallet ${name} hidden=${hidden}`);
   return updated;
 }
@@ -1035,7 +1035,7 @@ export function lockAppNow(): void {
     syncLockState(markSessionLocked("manual"));
     logEvent("security", "App locked manually");
   } else {
-    errorBanner.set("Create or import a protected wallet before locking");
+    errorBanner.set(t("wallet.errLockNoWallet"));
   }
 }
 
@@ -1140,7 +1140,7 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
     reloadWalletScopedState();
     void savePrefs();
     if (storagePersistent()) void refreshHorizon();
-    statusBanner.set(`Added watch-only wallet ${saved.name} (${shortAddress(saved.address)})`);
+    statusBanner.set(t("wallet.statusAddedWatch", { name: saved.name, addr: shortAddress(saved.address) }));
     logEvent("wallet", `Added watch-only ${saved.name}`);
     return true;
   } catch (err) {
@@ -1172,7 +1172,7 @@ export function createProtectedWallet(nameInput: string, passcode: string): bool
     selectedWalletName.set(res.wallet.name);
     reloadWalletScopedState();
     void savePrefs();
-    statusBanner.set(`Created protected wallet ${res.wallet.name}`);
+    statusBanner.set(t("wallet.statusCreated", { name: res.wallet.name }));
     logEvent("wallet", `Created mnemonic wallet ${res.wallet.name}`);
     return true;
   } catch (err) {
@@ -1198,7 +1198,7 @@ export function verifyPendingBackup(answers: readonly string[]): boolean {
     pendingBackupChallenge.set(null);
     lastCreatedMnemonic.set(null);
     clearDeferredBackupFor(ch.walletName);
-    statusBanner.set(`Backup verified for ${ch.walletName}`);
+    statusBanner.set(t("wallet.statusBackupVerified", { name: ch.walletName }));
     logEvent("security", `Proof-of-backup verified for ${ch.walletName}`);
     return true;
   }
@@ -1216,7 +1216,7 @@ export async function deferPendingBackup(): Promise<void> {
   pendingBackupChallenge.set(null);
   await savePrefs();
   if (target) {
-    statusBanner.set(`Backup deferred for ${target} — verify in Account Details`);
+    statusBanner.set(t("wallet.statusBackupDeferred", { name: target }));
     logEvent("security", `Deferred backup for ${target}`);
   }
 }
@@ -1227,7 +1227,7 @@ export function deriveHdWallet(
   passcode: string,
 ): WalletSummary {
   const src = selectedWallet();
-  if (!src) throw new Error("No source wallet selected");
+  if (!src) throw new Error(t("wallet.errNoSourceWallet"));
   const label = newName.trim() || `${src.name}-HD${accountIndex}`;
   const derived = JSON.parse(
     getBridge().deriveHdWallet(network(), src.name, label, accountIndex, passcode),
@@ -1235,7 +1235,7 @@ export function deriveHdWallet(
   selectedWalletName.set(derived.name);
   reloadWalletScopedState();
   void savePrefs();
-  statusBanner.set(`Derived HD wallet ${derived.name} (#${accountIndex})`);
+  statusBanner.set(t("wallet.statusDerivedHd", { name: derived.name, index: accountIndex }));
   logEvent("wallet", `Derived HD wallet ${derived.name} idx=${accountIndex}`);
   return derived;
 }
@@ -1258,7 +1258,7 @@ export function importMnemonicWallet(
     reloadWalletScopedState();
     void savePrefs();
     if (storagePersistent()) void refreshHorizon();
-    statusBanner.set(`Imported protected wallet ${saved.name}`);
+    statusBanner.set(t("wallet.statusImported", { name: saved.name }));
     logEvent("wallet", `Imported mnemonic wallet ${saved.name}`);
     return true;
   } catch (err) {
@@ -1285,7 +1285,7 @@ export function importSecretWallet(
     reloadWalletScopedState();
     void savePrefs();
     if (storagePersistent()) void refreshHorizon();
-    statusBanner.set(`Imported protected wallet ${saved.name}`);
+    statusBanner.set(t("wallet.statusImported", { name: saved.name }));
     logEvent("wallet", `Imported secret wallet ${saved.name}`);
     return true;
   } catch (err) {
@@ -1296,42 +1296,42 @@ export function importSecretWallet(
 
 export function attachWalletSecret(secret: string, passcode: string): WalletSummary {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const updated = JSON.parse(
     getBridge().attachWalletSecret(network(), w.name, secret.trim(), passcode),
   ) as WalletSummary;
   reloadWalletScopedState();
-  statusBanner.set(`Attached secret signer to ${updated.name}`);
+  statusBanner.set(t("wallet.statusAttachedSecret", { name: updated.name }));
   return updated;
 }
 
 export function attachWalletMnemonic(phrase: string, passcode: string): WalletSummary {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const updated = JSON.parse(
     getBridge().attachWalletMnemonic(network(), w.name, phrase.trim(), passcode),
   ) as WalletSummary;
   reloadWalletScopedState();
-  statusBanner.set(`Attached recovery phrase signer to ${updated.name}`);
+  statusBanner.set(t("wallet.statusAttachedPhrase", { name: updated.name }));
   return updated;
 }
 
 export function detachWalletSigner(passcode: string): WalletSummary {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const updated = JSON.parse(
     getBridge().detachWalletSigner(network(), w.name, passcode),
   ) as WalletSummary;
   void revokeWalletBiometrics(updated.name);
   clearDeferredBackupFor(updated.name);
   reloadWalletScopedState();
-  statusBanner.set(`Detached signer from ${updated.name} (now watch-only)`);
+  statusBanner.set(t("wallet.statusDetached", { name: updated.name }));
   return updated;
 }
 
 export function revealWalletBackup(passcode: string): RevealedBackup {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   return JSON.parse(
     getBridge().revealWalletBackup(network(), w.name, passcode),
   ) as RevealedBackup;
@@ -1342,7 +1342,7 @@ export function reprotectWalletPasscode(
   newPasscode: string,
 ): boolean {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const wasBioEnrolled = isWalletBiometricEnrolled(w.name);
   const net = network();
   const ok = getBridge().reprotectWalletPasscode(
@@ -1370,8 +1370,8 @@ export function reprotectWalletPasscode(
     }
     statusBanner.set(
       wasBioEnrolled
-        ? `Updated passcode for ${w.name} (biometric signing preserved)`
-        : `Updated passcode for ${w.name}`,
+        ? t("wallet.statusPasscodeUpdatedBio", { name: w.name })
+        : t("wallet.statusPasscodeUpdated", { name: w.name }),
     );
     logEvent("security", `Reprotected passcode for ${w.name}`);
   }
@@ -1397,7 +1397,7 @@ export function removeSelectedWallet(): void {
     liquidityPools.set([]);
     reloadWalletScopedState();
     void savePrefs();
-    statusBanner.set(`Removed wallet ${w.name}`);
+    statusBanner.set(t("wallet.statusRemovedWallet", { name: w.name }));
     logEvent("wallet", `Removed wallet ${w.name}`);
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -1407,7 +1407,7 @@ export function removeSelectedWallet(): void {
 export async function refreshHorizon(): Promise<void> {
   const w = selectedWallet();
   if (!w) {
-    errorBanner.set("Add or select a wallet before refreshing");
+    errorBanner.set(t("wallet.errRefreshNoWallet"));
     return;
   }
   const reqEpoch = scopeEpoch;
@@ -1415,7 +1415,7 @@ export async function refreshHorizon(): Promise<void> {
   const reqName = w.name;
   errorBanner.set(null);
   balanceLoading.set(true);
-  statusBanner.set(`Syncing ${reqName} on ${reqNet}...`);
+  statusBanner.set(t("wallet.statusSyncing", { name: reqName, net: reqNet }));
   const b = getBridge();
   try {
     const balRaw = await b.fetchBalances(reqNet, reqName);
@@ -1425,9 +1425,9 @@ export async function refreshHorizon(): Promise<void> {
     const bal = JSON.parse(balRaw) as BalanceSnapshot;
     balanceSnapshot.set(bal);
     if (bal.fromCache && bal.warning) {
-      statusBanner.set(`Offline cache loaded (${bal.warning})`);
+      statusBanner.set(t("wallet.statusOfflineCache", { warning: bal.warning }));
     } else {
-      statusBanner.set(`Synced ${bal.xlmBalance} XLM`);
+      statusBanner.set(t("wallet.statusSyncedXlm", { amount: bal.xlmBalance }));
     }
     logEvent("horizon", `Synced ${w.name}: ${bal.xlmBalance} XLM`);
     if (storagePersistent() || hasCustomXlmQuoteFetcher()) {
@@ -1448,7 +1448,7 @@ export async function refreshHorizon(): Promise<void> {
         xlmBalance: "0",
         assets: [],
       });
-      statusBanner.set(`Account ${shortAddress(w.address)} is unfunded on ${network()}`);
+      statusBanner.set(t("wallet.statusUnfunded", { addr: shortAddress(w.address), net: network() }));
     } else {
       errorBanner.set(msg);
       statusBanner.set(null);
@@ -1478,7 +1478,7 @@ export async function refreshHorizon(): Promise<void> {
 
 export async function fetchOpenOffers(): Promise<OpenOfferRecord[]> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const reqEpoch = scopeEpoch;
   const reqNet = network();
   const reqName = w.name;
@@ -1492,7 +1492,7 @@ export async function fetchOpenOffers(): Promise<OpenOfferRecord[]> {
 
 export async function fetchClaimableBalances(): Promise<ClaimableBalanceRecord[]> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const reqEpoch = scopeEpoch;
   const reqNet = network();
   const reqName = w.name;
@@ -1506,10 +1506,10 @@ export async function fetchClaimableBalances(): Promise<ClaimableBalanceRecord[]
 
 export async function trackContractToken(contractId: string): Promise<ContractTokenRecord> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const cid = contractId.trim().toUpperCase();
   if (!/^C[A-Z2-7]{55}$/.test(cid)) {
-    throw new Error("Invalid Soroban contract ID (expected C... 56 chars)");
+    throw new Error(t("wallet.errInvalidContractId"));
   }
   const reqEpoch = scopeEpoch;
   const reqNet = network();
@@ -1519,14 +1519,14 @@ export async function trackContractToken(contractId: string): Promise<ContractTo
   if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
     contractTokens.set(JSON.parse(getBridge().listContractTokens(reqNet, reqName)) as ContractTokenRecord[]);
   }
-  statusBanner.set(`Tracked ${rec.metadata.symbol} contract token`);
+  statusBanner.set(t("wallet.statusTrackedToken", { symbol: rec.metadata.symbol }));
   logEvent("assets", `Tracked Soroban token ${rec.metadata.symbol} (${cid.slice(0, 6)}…)`);
   return rec;
 }
 
 export async function refreshContractToken(contractId: string): Promise<ContractTokenRecord> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const reqEpoch = scopeEpoch;
   const reqNet = network();
   const reqName = w.name;
@@ -1544,12 +1544,12 @@ export function removeContractToken(contractId: string): void {
   const reqNet = network();
   getBridge().removeContractToken(reqNet, w.name, contractId.trim());
   contractTokens.set(JSON.parse(getBridge().listContractTokens(reqNet, w.name)) as ContractTokenRecord[]);
-  statusBanner.set("Removed contract token");
+  statusBanner.set(t("wallet.statusRemovedToken"));
 }
 
 export async function fetchLiquidityPools(): Promise<LiquidityPoolRecord[]> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const reqEpoch = scopeEpoch;
   const reqNet = network();
   const reqName = w.name;
@@ -1565,15 +1565,15 @@ export async function fundSelectedTestnetAccount(): Promise<void> {
   const w = selectedWallet();
   if (!w) return;
   if (network() !== "testnet") {
-    errorBanner.set("Friendbot funding is available on Testnet only");
+    errorBanner.set(t("wallet.errFriendbotTestnet"));
     return;
   }
   errorBanner.set(null);
-  statusBanner.set(`Funding ${shortAddress(w.address)} via Friendbot...`);
+  statusBanner.set(t("wallet.statusFunding", { addr: shortAddress(w.address) }));
   try {
     await getBridge().fundTestnetFriendbot(w.address);
     await refreshHorizon();
-    statusBanner.set(`Funded ${w.name} on Testnet`);
+    statusBanner.set(t("wallet.statusFunded", { name: w.name }));
     logEvent("horizon", `Friendbot funded ${w.name}`);
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -1611,7 +1611,7 @@ export async function preparePaymentOp(
   memoValue?: string,
 ): Promise<{ prepId: string; review: PaymentReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   let mType: string;
   let mVal: string;
   if (memoValue === undefined) {
@@ -1678,7 +1678,7 @@ export async function prepareSwapOp(
   path: string[],
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().prepareSwap(
     network(),
     w.name,
@@ -1695,7 +1695,7 @@ export async function prepareClaimBalanceOp(
   balanceId: string,
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().prepareClaimBalance(network(), w.name, balanceId.trim());
   return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
 }
@@ -1707,7 +1707,7 @@ export async function prepareLpWithdrawOp(
   minB: string,
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().prepareLpWithdraw(
     network(),
     w.name,
@@ -1747,7 +1747,7 @@ export async function prepareTrustlineOp(
   limit: string,
 ): Promise<{ prepId: string; review: TrustlineReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().prepareTrustline(
     network(),
     w.name,
@@ -1786,7 +1786,7 @@ export async function prepareOfferOp(
   price: string,
 ): Promise<{ prepId: string; review: OfferReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().prepareOffer(
     network(),
     w.name,
@@ -1803,7 +1803,7 @@ export async function prepareCancelOfferOp(
   offerId: string,
 ): Promise<{ prepId: string; review: OfferReview }> {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().prepareCancelOffer(network(), w.name, offerId);
   return JSON.parse(raw) as { prepId: string; review: OfferReview };
 }
@@ -1924,7 +1924,7 @@ export async function inspectContractAbi(contractId: string): Promise<ContractIn
 
 export function signSep53Message(message: string, passcode: string): Sep53SignatureResult {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = getBridge().signSep53Message(network(), w.name, passcode, message);
   const res = JSON.parse(raw) as Sep53SignatureResult;
   pushSessionSubmission({
@@ -1952,7 +1952,7 @@ export function signAuthEntry(
   summary: string,
 ): AuthEntrySignatureResult {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const res = JSON.parse(
     getBridge().signAuthEntry(network(), w.name, passcode, entryXdrB64),
   ) as AuthEntrySignatureResult;
@@ -1971,7 +1971,7 @@ export async function signAuthEntryWithBiometrics(
   entryXdrB64: string,
   summary: string,
 ): Promise<AuthEntrySignatureResult> {
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(`Authorize ${summary}`);
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
   const res = JSON.parse(
     getBridge().signAuthEntryWithSystemAuthKey(network(), walletName, unlockKeyB64, entryXdrB64),
   ) as AuthEntrySignatureResult;
@@ -1992,7 +1992,7 @@ export function signExternalXdr(
   summary: string,
 ): string {
   const w = selectedWallet();
-  if (!w) throw new Error("No wallet selected");
+  if (!w) throw new Error(t("wallet.errNoWallet"));
   const res = JSON.parse(
     getBridge().signExternalXdr(network(), w.name, passcode, txXdrB64),
   ) as { signedXdr: string };
@@ -2034,7 +2034,7 @@ export async function decodeQrFromPickedFile(
 export function grantDapp(originInput: string): boolean {
   const w = selectedWallet();
   if (!w) {
-    errorBanner.set("Select or create a wallet before granting dApp access");
+    errorBanner.set(t("wallet.errGrantNoWallet"));
     return false;
   }
   errorBanner.set(null);
@@ -2046,7 +2046,7 @@ export function grantDapp(originInput: string): boolean {
       JSON.stringify(["getPublicKey", "signMessage", "signTransaction"]),
     );
     reloadWalletScopedState();
-    statusBanner.set(`Granted ${originInput} to ${w.name}`);
+    statusBanner.set(t("wallet.statusGranted", { origin: originInput, name: w.name }));
     logEvent("dapp", `Granted ${originInput} to ${w.name}`);
     return true;
   } catch (err) {
@@ -2060,7 +2060,7 @@ export function revokeDapp(origin: string): void {
   if (!w) return;
   getBridge().revokeDappOrigin(network(), w.name, origin);
   reloadWalletScopedState();
-  statusBanner.set(`Revoked ${origin}`);
+  statusBanner.set(t("wallet.statusRevoked", { origin }));
   logEvent("dapp", `Revoked ${origin} from ${w.name}`);
 }
 
@@ -2071,7 +2071,7 @@ export function addContact(name: string, addressInput: string, memoValue: string
       getBridge().addContact(name.trim(), addressInput.trim(), memoValue.trim()),
     ) as ContactRecord;
     contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
-    statusBanner.set(`Saved contact ${saved.name}`);
+    statusBanner.set(t("wallet.statusSavedContact", { name: saved.name }));
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -2096,7 +2096,7 @@ export function updateContact(
       ),
     ) as ContactRecord;
     contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
-    statusBanner.set(`Updated contact ${saved.name}`);
+    statusBanner.set(t("wallet.statusUpdatedContact", { name: saved.name }));
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
@@ -2107,7 +2107,7 @@ export function updateContact(
 export function removeContact(name: string): void {
   getBridge().removeContact(name);
   contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
-  statusBanner.set(`Removed contact ${name}`);
+  statusBanner.set(t("wallet.statusRemovedContact", { name }));
 }
 
 const inFlightTokenIcons = new Set<string>();
@@ -2162,7 +2162,7 @@ export async function setActivityFexShortcut(enabled: boolean): Promise<void> {
 
 export async function setScreenCaptureProtection(enabled: boolean): Promise<void> {
   if (!enabled && !developerMode()) {
-    errorBanner.set("Enable Developer Mode to turn off screen capture protection.");
+    errorBanner.set(t("wallet.errCaptureDevMode"));
     return;
   }
   screenCaptureProtectionEnabled.set(enabled);

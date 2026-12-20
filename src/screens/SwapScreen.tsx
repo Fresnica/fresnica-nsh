@@ -73,7 +73,7 @@ export function SwapScreen() {
     push("XLM", "XLM", "Stellar Lumens");
     for (const b of balanceSnapshot()?.assets ?? []) {
       const code = b.identity.split(":")[0] ?? b.identity;
-      const issuer = b.identity.includes(":") ? shortAddress(b.identity.split(":")[1] ?? "") : "Native";
+      const issuer = b.identity.includes(":") ? shortAddress(b.identity.split(":")[1] ?? "") : t("common.native");
       push(b.identity, code, `Held · ${issuer}`);
     }
     for (const c of assetCatalog()) {
@@ -116,7 +116,7 @@ export function SwapScreen() {
     busy.set(true);
     try {
       const best = q.quotes[0];
-      if (!best) throw new Error("No swap path found for this pair");
+      if (!best) throw new Error(t("swap.noPathError"));
       swapPrep.set(await prepareSwapOp(sendAsset(), sendAmount(), destAsset(), best.destMin, best.path));
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
@@ -134,7 +134,7 @@ export function SwapScreen() {
       const res = await submitCustomTxOp(prep.prepId, passcode(), "swap", prep.review.summary);
       passcode.set("");
       swapPrep.set(null);
-      txResult.set({ title: "Swap submitted", summary: prep.review.summary, res });
+      txResult.set({ title: t("swap.submitted"), summary: prep.review.summary, res });
     } catch (err) {
       passcode.set("");
       errMsg.set(err instanceof Error ? err.message : String(err));
@@ -151,7 +151,7 @@ export function SwapScreen() {
     try {
       const res = await submitCustomTxWithBiometrics(prep.prepId, "swap", prep.review.summary);
       swapPrep.set(null);
-      txResult.set({ title: "Swap submitted", summary: prep.review.summary, res });
+      txResult.set({ title: t("swap.submitted"), summary: prep.review.summary, res });
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -162,8 +162,8 @@ export function SwapScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
-        title="Swap"
-        subtitle="Path Payment Strict Send"
+        title={t("swap.title")}
+        subtitle={t("swap.subtitle")}
         onBack={() => homeStack.pop()}
         trailing={
           <StatusPill
@@ -205,7 +205,7 @@ export function SwapScreen() {
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                 <TokenAvatar identity={sendAsset().trim() || "XLM"} size={30} />
                 <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                  You pay
+                  {t("swap.youPay")}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
@@ -227,13 +227,13 @@ export function SwapScreen() {
               </View>
             </If>
 
-            <FieldInput label="Send asset" placeholder="XLM" value={sendAsset()} onChange={(v) => sendAsset.set(v)} />
-            <FieldInput label="Send amount" placeholder="10" value={sendAmount()} onChange={(v) => sendAmount.set(v)} />
+            <FieldInput label={t("swap.sendAsset")} placeholder="XLM" value={sendAsset()} onChange={(v) => sendAsset.set(v)} />
+            <FieldInput label={t("swap.sendAmount")} placeholder="10" value={sendAmount()} onChange={(v) => sendAmount.set(v)} />
 
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 2 }}>
               <View style={{ flex: 1, height: 1, backgroundColor: appTheme().colors.separatorSubtle }} />
               <Button
-                accessibilityLabel="Flip swap direction"
+                accessibilityLabel={t("swap.flipDirection")}
                 onPress={flipDirection}
                 style={{
                   width: 36,
@@ -273,16 +273,16 @@ export function SwapScreen() {
                   <TokenAvatar identity={destAsset().trim()} size={30} />
                 </If>
                 <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                  You receive
+                  {t("swap.youReceive")}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                {destAsset().trim() ? destAsset().split(":")[0] : "Select asset"}
+                {destAsset().trim() ? destAsset().split(":")[0] : t("swap.selectAsset")}
               </Text>
             </View>
 
             <FresnicaButton
-              label={destAsset().trim() ? `${destAsset().split(":")[0]} · Change asset` : t("swap.selectAsset")}
+              label={destAsset().trim() ? t("swap.changeAsset", { code: destAsset().split(":")[0] }) : t("swap.selectAsset")}
               variant="secondary"
               icon="layers"
               onPress={() => {
@@ -297,7 +297,7 @@ export function SwapScreen() {
 
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-                Slippage tolerance
+                {t("swap.slippage")}
               </Text>
               <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
                 <SelectableChip label="0.5%" selected={slippageBps() === 50} onPress={() => slippageBps.set(50)} />
@@ -307,7 +307,7 @@ export function SwapScreen() {
             </View>
 
             <FresnicaButton
-              label={busy() ? "Quoting..." : "Get Swap Quote"}
+              label={busy() ? t("swap.quoting") : t("swap.getQuote")}
               icon="arrowLeftRight"
               variant="secondary"
               disabled={busy()}
@@ -319,24 +319,24 @@ export function SwapScreen() {
             {(q) => (
               <View style={{ gap: 12 }}>
                 <ReviewDetails
-                  title="Horizon Path Quote"
+                  title={t("swap.quoteTitle")}
                   rows={[
-                    { label: "Estimated", value: q().quotes[0]?.destinationAmount ?? "N/A" },
+                    { label: t("swap.estimated"), value: q().quotes[0]?.destinationAmount ?? t("common.inactive") },
                     ...(q().quotes[0] && swapQuoteRate(sendAmount(), q().quotes[0]!.destinationAmount)
-                      ? [{ label: "Rate", value: `1 = ${swapQuoteRate(sendAmount(), q().quotes[0]!.destinationAmount)!}` }]
+                      ? [{ label: t("swap.rate"), value: `1 = ${swapQuoteRate(sendAmount(), q().quotes[0]!.destinationAmount)!}` }]
                       : []),
                     {
-                      label: `Minimum received (${slippageBps() / 100}%)`,
-                      value: q().quotes[0]?.destMin ?? "No swap path available",
+                      label: t("swap.minReceived", { pct: slippageBps() / 100 }),
+                      value: q().quotes[0]?.destMin ?? t("swap.noPathAvailable"),
                     },
                     {
-                      label: "Route hops",
+                      label: t("swap.routeHops"),
                       value: q().quotes[0] ? String(q().quotes[0]!.path.length) : "0",
                     },
                   ]}
                 />
                 <FresnicaButton
-                  label="Prepare Swap"
+                  label={t("swap.prepareSwap")}
                   icon="arrowLeftRight"
                   disabled={busy() || !q().quotes[0]}
                   onPress={() => void handlePrepare()}
@@ -349,30 +349,30 @@ export function SwapScreen() {
             {(prep) => (
               <View style={{ gap: 12 }}>
                 <ReviewDetails
-                  title="Swap Review"
+                  title={t("swap.reviewTitle")}
                   rows={[
-                    { label: "Summary", value: prep().review.summary },
-                    { label: "Network fee", value: `${prep().review.feeXlm} XLM` },
-                    { label: "Network", value: prep().review.network },
+                    { label: t("common.summary"), value: prep().review.summary },
+                    { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
+                    { label: t("account.network"), value: prep().review.network },
                   ]}
                 />
                 <FresnicaCard gap={10}>
                   <FieldInput
-                    label="Signing passcode"
-                    placeholder="Enter wallet passcode"
+                    label={t("common.signingPasscode")}
+                    placeholder={t("common.enterWalletPasscode")}
                     value={passcode()}
                     masked={true}
                     onChange={(v) => passcode.set(v)}
                   />
                   <FresnicaButton
-                    label="Sign & Submit Swap"
+                    label={t("swap.signSubmit")}
                     icon="shieldCheck"
                     disabled={busy() || !selectedWallet()?.protected}
                     onPress={() => void handleSubmit()}
                   />
                   <If when={canUseBiometricTxSigning()}>
                     <FresnicaButton
-                      label="Sign Swap with Biometrics"
+                      label={t("swap.signBio")}
                       icon="fingerprint"
                       variant="secondary"
                       disabled={busy()}
@@ -406,7 +406,7 @@ export function SwapScreen() {
       <BottomSheet open={pickerOpen()} title={t("swap.selectAsset")} onClose={() => pickerOpen.set(false)}>
         <SearchBar
           value={pickerQuery()}
-          placeholder="Search asset code or issuer"
+          placeholder={t("swap.searchAsset")}
           onChange={(v) => pickerQuery.set(v)}
         />
         <GroupedCard>

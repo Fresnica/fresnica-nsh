@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.18.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.19.0)."""
 import os
 import pathlib
 import re
@@ -52,6 +52,19 @@ def all_texts(root) -> list[str]:
             if v:
                 out.append(v)
     return out
+
+
+def assert_localized_screen(name: str, must_have: list[str], must_not_have: list[str]):
+    root = dump_tree(name)
+    texts = all_texts(root)
+    joined = "\n".join(texts)
+    missing = [m for m in must_have if m not in joined]
+    leaked = [b for b in must_not_have if b in texts]
+    if missing or leaked:
+        raise AssertionError(
+            f"[{name}] localization check failed: missing={missing} leaked={leaked} visible={sorted(set(texts))[:40]}"
+        )
+    print(f"I18N_SCREEN_OK {name}: must_have={must_have} leaked=0", flush=True)
 
 
 def match_nodes(root, needle: str, exact: bool = False):
@@ -218,7 +231,7 @@ def _run_main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.18.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.19.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -246,7 +259,7 @@ def _run_main():
     time.sleep(2.5)
     screenshot("05_settings_general_light")
 
-    # Test zh localization screenshot
+    # Test zh localization screenshot & Settings sub-pages
     tap_label("Language", exact=True, scroll=False)
     tap_label("简体中文", exact=True, scroll=False)
     time.sleep(0.6)
@@ -254,8 +267,17 @@ def _run_main():
     wait_for_text("通用", timeout=15)
     time.sleep(0.5)
     screenshot("15_settings_home_zh")
+    assert_localized_screen("i18n_settings_zh", ["设置", "通用", "隐私", "关于"], ["Settings", "General", "Privacy", "About"])
+    tap_label("关于", exact=True, scroll=False)
+    wait_for_text("0.19.0", timeout=10)
+    assert_localized_screen("i18n_about_zh", ["版本", "0.19.0", "外观", "存储"], ["Version", "Appearance", "Storage", "Biometrics"])
+    tap_label("返回", exact=True, scroll=False)
+    tap_label("隐私", exact=True, scroll=False)
+    wait_for_text("截图与录屏防护", timeout=10)
+    assert_localized_screen("i18n_privacy_zh", ["截图与录屏防护"], ["Partial", "Active", "Screen capture protection"])
+    tap_label("返回", exact=True, scroll=False)
 
-    # Switch back to English
+    # Switch to zh-TW, verify Settings + force-stop relaunch persistence!
     tap_label("通用", exact=True, scroll=False)
     tap_label("语言", exact=True, scroll=False)
     tap_label("繁體中文", exact=True, scroll=False)
@@ -264,6 +286,19 @@ def _run_main():
     wait_for_text("設定", timeout=10)
     time.sleep(0.5)
     screenshot("15b_settings_home_zhtw")
+    assert_localized_screen("i18n_settings_zhtw", ["設定", "一般", "隱私", "關於"], ["Settings", "General", "Privacy", "About"])
+
+    # Verify zh-TW persists across force-stop & relaunch!
+    shell("am", "force-stop", PKG)
+    time.sleep(1.0)
+    shell("am", "start", "-W", "-n", ACTIVITY)
+    wait_for_text("設定", timeout=20)
+    assert_localized_screen("i18n_relaunch_zhtw", ["自託管 Stellar 錢包。", "建立新錢包", "選擇建立方式", "設定"], ["Welcome to Fresnica", "Create new wallet", "CHOOSE SETUP METHOD", "Settings"])
+    print("ZHTW_RELAUNCH_PERSIST_OK", flush=True)
+
+    # Switch back to English for main E2E flow
+    tap_label("設定", exact=True, scroll=False)
+    wait_for_text("一般", timeout=10)
     tap_label("一般", exact=True, scroll=False)
     wait_for_text("語言", timeout=10)
     tap_label("語言", exact=True, scroll=False)
@@ -284,7 +319,7 @@ def _run_main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.18.0", timeout=15)
+    wait_for_text("0.19.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -603,6 +638,51 @@ def _run_main():
     wait_for_text("E2EWallet", timeout=15)
     time.sleep(0.8)
     screenshot("13_home_dark")
+
+    print("=== 12. Full zh Sub-Screen Localization Audit ===", flush=True)
+    tap_label("Settings", exact=True, scroll=False)
+    tap_label("General", exact=True, scroll=False)
+    tap_label("Language", exact=True, scroll=False)
+    tap_label("简体中文", exact=True, scroll=False)
+    tap_label("返回", exact=True, scroll=False)
+    tap_label("首页", exact=True, scroll=False)
+    wait_for_text("发送", timeout=15)
+    assert_localized_screen("i18n_home_zh", ["发送", "兑换", "接收", "资产"], ["Send", "Swap", "Receive", "Assets"])
+    screenshot("18_home_zh_dark")
+
+    tap_label("发送", exact=True, scroll=False)
+    wait_for_text("收款人与金额", timeout=15)
+    assert_localized_screen("i18n_send_zh", ["收款人与金额", "准备转账"], ["Recipient & Amount", "Prepare Payment", "Destination address"])
+    tap_label("返回", exact=True, scroll=False)
+
+    tap_label("兑换", exact=True, scroll=False)
+    wait_for_text("滑点容差", timeout=15)
+    assert_localized_screen("i18n_swap_zh", ["支付", "获得", "滑点容差"], ["You pay", "You receive", "Slippage tolerance", "Get Swap Quote"])
+    tap_label("返回", exact=True, scroll=False)
+
+    tap_label("操作", exact=True, scroll=False)
+    wait_for_text("管理资产", timeout=10)
+    tap_label("管理资产", exact=True, scroll=False)
+    wait_for_text("信任线", timeout=15)
+    assert_localized_screen("i18n_assets_classic_zh", ["管理资产", "信任线", "目录"], ["Manage Assets", "Trustline", "Prepare Trustline"])
+    tap_label("目录", exact=True, scroll=False)
+    wait_for_text("已验证资产目录", timeout=10)
+    assert_localized_screen("i18n_assets_catalog_zh", ["已验证资产目录", "加载目录"], ["Verified Asset Catalog", "Load catalog"])
+    tap_label("返回", exact=True, scroll=False)
+
+    tap_label("操作", exact=True, scroll=False)
+    wait_for_text("市场", timeout=10)
+    tap_label("市场", exact=True, scroll=False)
+    wait_for_text("市场与工具", timeout=15)
+    assert_localized_screen("i18n_markets_zh", ["市场与工具"], ["Markets & Tools", "Stellar DEX Pair"])
+    tap_label("返回", exact=True, scroll=False)
+
+    tap_label("操作", exact=True, scroll=False)
+    wait_for_text("可领取", timeout=10)
+    tap_label("可领取", exact=True, scroll=False)
+    wait_for_text("待领取余额", timeout=15)
+    assert_localized_screen("i18n_claimable_zh", ["待领取余额"], ["Claimable Balances", "No claimable balances"])
+    tap_label("返回", exact=True, scroll=False)
 
     logs = adb("logcat", "-d", timeout=20)
     (EVIDENCE_DIR / "logcat.txt").write_text(logs)

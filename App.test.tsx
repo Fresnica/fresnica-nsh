@@ -43,12 +43,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.18.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.19.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.18.0");
+  expect(aboutText).toContain("0.19.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -369,14 +369,14 @@ test("14. Developer Mode gates Testnet in Network settings, exposes Accent seeds
   await app.press("Back");
 
   await app.press("Session logs");
-  expect(app.texts().join("\n")).toContain("Session Logs");
+  expect(app.texts().join("\n")).toContain("Session logs");
   await app.press("Clear");
   expect(app.texts().join("\n")).toContain("No session logs recorded.");
   await app.press("Dismiss");
   await app.press("Back");
 
   await app.press("About");
-  expect(app.texts().join("\n")).toContain("ocean");
+  expect(app.texts().join("\n")).toContain("Ocean");
 });
 
 test("15. Biometric / SecureStorage system_auth enrollment and revocation via Account Details Sheet", async () => {
@@ -1219,7 +1219,7 @@ test("42. Full 3-language packs (zh-TW) and showFexTab shortcut replacing Activi
 
   await app.press("操作");
   expect(app.texts().join("\n")).toContain("活動");
-  await app.press("Dismiss");
+  await app.press("關閉");
 
   await app.press("一般");
   await app.press("將活動入口替換為 FEX");
@@ -1236,4 +1236,102 @@ test("43. Standalone nsh-privacy-shield module reports capabilities safely", asy
   expect(typeof caps.sensitiveClipboardSupported).toBe("boolean");
   expect(typeof setScreenCaptureProtected(true)).toBe("boolean");
   expect(typeof copySensitiveText("secret")).toBe("boolean");
+});
+
+test("44. i18n dual interpolation, zh-TW persistence, and localized sub-screens (no English leaks)", async () => {
+  const { locale, t, tPlural } = await import("./src/i18n");
+  const { bootstrapWallet, setLocale } = await import("./src/state/wallet");
+
+  locale.set("en");
+  expect(t("common.toggleVisibility", { label: "Balance" })).toBe("Toggle Balance visibility");
+  expect(t("swap.minReceived", { pct: 1 })).toBe("Minimum received (1%)");
+  expect(t("receive.qr.accessibility", { address: "GABC" })).toContain("GABC");
+  expect(typeof tPlural("activity.results.count", 1)).toBe("string");
+
+  // zh-TW persistence across reload
+  await setLocale("zh-TW");
+  locale.set("en");
+  await bootstrapWallet();
+  expect(locale()).toBe("zh-TW");
+
+  // Start fresh app in English, add watch wallet, then test zh-TW and zh sub-screens
+  locale.set("en");
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "I18nWatch");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  // Switch to zh-TW and verify Settings sub-pages
+  await app.press("Settings");
+  await app.press("General");
+  await app.press("Language");
+  await app.press("繁體中文");
+  await app.press("返回");
+
+  await app.press("關於");
+  const aboutTw = app.texts().join("\n");
+  expect(aboutTw).toContain("版本");
+  expect(aboutTw).toContain("0.19.0");
+  expect(aboutTw).toContain("外觀");
+  expect(aboutTw).not.toContain("\nVersion\n");
+  expect(aboutTw).not.toContain("\nAppearance\n");
+  await app.press("返回");
+
+  await app.press("隱私");
+  const privTw = app.texts().join("\n");
+  expect(privTw).toContain("截圖與錄影防護");
+  expect(privTw).not.toContain("\nPartial\n");
+  await app.press("返回");
+
+  await app.press("安全");
+  const secTw = app.texts().join("\n");
+  expect(secTw).toContain("安全");
+  expect(secTw).not.toContain("Automatically prompt when launching or resuming.");
+  await app.press("返回");
+
+  // Switch to zh and verify Send, Swap, ManageAssets, Markets, Claimable
+  await app.press("一般");
+  await app.press("語言");
+  await app.press("简体中文");
+  await app.press("返回");
+  await app.press("首页");
+  await app.press("发送");
+  const sendZh = app.texts().join("\n");
+  expect(sendZh).toContain("收款人与金额");
+  expect(sendZh).toContain("准备转账");
+  expect(sendZh).not.toContain("Recipient & Amount");
+  await app.press("返回");
+
+  await app.press("兑换");
+  const swapZh = app.texts().join("\n");
+  expect(swapZh).toContain("支付");
+  expect(swapZh).toContain("获得");
+  expect(swapZh).toContain("滑点容差");
+  expect(swapZh).not.toContain("You pay");
+  expect(swapZh).not.toContain("Slippage tolerance");
+  await app.press("返回");
+
+  await app.press("操作");
+  await app.press("管理资产");
+  expect(app.texts().join("\n")).toContain("信任线");
+  await app.press("目录");
+  const assetsZh = app.texts().join("\n");
+  expect(assetsZh).toContain("已验证资产目录");
+  expect(assetsZh).toContain("加载目录");
+  expect(assetsZh).not.toContain("Verified Asset Catalog");
+  await app.press("返回");
+
+  await app.press("操作");
+  await app.press("市场");
+  const mktZh = app.texts().join("\n");
+  expect(mktZh).toContain("市场与工具");
+  expect(mktZh).not.toContain("Markets & Tools");
+  await app.press("返回");
+
+  await app.press("操作");
+  await app.press("可领取");
+  const clmZh = app.texts().join("\n");
+  expect(clmZh).toContain("待领取余额");
+  expect(clmZh).not.toContain("Claimable Balances");
 });
