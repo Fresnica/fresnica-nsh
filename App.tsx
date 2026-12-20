@@ -285,6 +285,7 @@ function FresnicaApp() {
                       {(route) => (
                         <NavPage
                           headerVisible={false}
+                          statusBar={{ foreground: themeMode() === "dark" ? "light" : "dark" }}
                           style={{ flex: 1, backgroundColor: appTheme().colors.background }}
                         >
                           <If when={route === "home"}>
@@ -331,6 +332,7 @@ function FresnicaApp() {
                       {(route) => (
                         <NavPage
                           headerVisible={false}
+                          statusBar={{ foreground: themeMode() === "dark" ? "light" : "dark" }}
                           style={{ flex: 1, backgroundColor: appTheme().colors.background }}
                         >
                           <If when={route === "dapps"}>
@@ -352,6 +354,7 @@ function FresnicaApp() {
                       {(route) => (
                         <NavPage
                           headerVisible={false}
+                          statusBar={{ foreground: themeMode() === "dark" ? "light" : "dark" }}
                           style={{ flex: 1, backgroundColor: appTheme().colors.background }}
                         >
                           <If when={route === "settings-home"}>

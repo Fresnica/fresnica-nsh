@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.10.0",
-  "build": 10,
+  "version": "0.11.0",
+  "build": 11,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -86,7 +86,8 @@
       "runtimeOrigin": true
     },
     "picker": true,
-    "share": true
+    "share": true,
+    "statusBar": true
   },
   "rust": "ext/fresnica-native",
   "dependencies": {

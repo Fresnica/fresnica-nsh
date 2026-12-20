@@ -82,7 +82,26 @@ Verification (`0.10.0` / `build 10`):
 - `Fresnica.apk` (`arm64-v8a`, `x86_64`): `38,691,619` bytes, SHA-256 `cc523243c21da8e397f98544fc48be842ef2cd870b13d354bde1d9d47c3c281f`, `apksigner verify` PASS (debug key).
 - Android 35 E2E: `ANDROID_E2E_PASS cold_ms=306 relaunch_ms=248 live_submitted=True fatals=0` incl. `ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK`, Friendbot + live CoinGecko fiat (`≈ $1,179.04 USD`), live Testnet 5 XLM submission, live `dapp.fchain.io/v1` Blend & Cross Mesh SVG icons visually verified side-by-side against `ref/11_dapps.png`, plus `10b_send_form_light.png`, `12_send_result.png`, `16_swap_light.png`, `17_markets_light.png`, and `13_home_dark.png`.
 
-Known minor items:
-- `Swap` empty receive-asset placeholder badge shows truncated `"ASSE"` inside the `30px` circle before an asset is selected.
-- Post-submit toast still includes `· Seq <n>` from `src/state/wallet.ts`.
-- Android system status bar clock/icons stay dark on dark theme until OS system dark mode is enabled.
+## 0.11.0 — UI Phase D (final parity polish across Settings subpages, Receive & Dark Mode)
+
+Merged to `main` from `feat/ui-phase-d-0.11`:
+
+- **Dark Mode system bar & inputs**: Added `capabilities.statusBar = true` in `nsh.json`, `setColorScheme(themeMode())` in `src/state/wallet.ts`, `statusBar={{ foreground: themeMode() === "dark" ? "light" : "dark" }}` on every `<NavPage>`, and explicit `placeholderColor: appTheme().colors.textTertiary` on `SearchBar` and `FieldInput`.
+- **Settings subpages matched to `ref-mobile @ de7dbc40`**:
+  - `SecuritySettingsPage`: explanatory security header, icon tiles on every row, emerald switches, `Lock after leaving the App` timeout pill + picker `Sheet`, grouped `Lock App now ›`.
+  - `AccountsSettingsPage`: SEP-0033 identicons, inline signer/read-only `StatusPill`, chevron + `CopyAddressButton`.
+  - `AddressBookPage`: live `SearchBar` filtering by name/address/memo + centered empty state (`No contacts`).
+  - `AdvancedSettingsPage`: `Network` row + picker `Sheet`, `Release information -> App version 0.11.0`, `Debug -> Developer Mode / Current session / Session logs`.
+  - `PrivacySettingsPage`: icon tiles + `Remote dApp icons` toggle wired to `DappIconTile`.
+- **Screen polish**:
+  - `SwapScreen`: clean `layers` icon placeholder when receive asset is empty (eliminating truncated `"ASSE"`).
+  - `ReceiveScreen`: centered identity, dark-mode-scannable `#FFFFFF` rounded QR pad, address box with copy icon, 2-col `Copy address` / `Share link` + full-width emerald `Copy payment link`.
+  - `DappScreen`: `#FFFFFF` rounded icon backing so Blend's SVG stays high-contrast in Dark Mode.
+  - Removed `· Seq <n>` from the post-sync toast (`Synced <balance> XLM`).
+
+Verification (`0.11.0` / `build 11`):
+- `nsh check .`: 0 type errors (1 upstream `nsh-secure-storage/native` doc-comment warning).
+- `nsh test .`: `32 passed; 0 failed` (`11` Rust + `21` TSX).
+- `Fresnica.apk` (`arm64-v8a`, `x86_64`): `38,695,715` bytes, SHA-256 `b31b08913b9c133737bb7ae30db26b5088b457e09eb036aa1afe38478e3b0503`, `apksigner verify` PASS (debug key).
+- Android 35 E2E: `ANDROID_E2E_PASS cold_ms=279 relaunch_ms=249 live_submitted=True fatals=0` incl. `ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK`, Friendbot + live CoinGecko fiat (`≈ $1,178.75 USD`), live Testnet 5 XLM submission.
+- Side-by-side Android 35 visual audit completed across Light, Dark, and `zh` screenshots (`04b_settings_accounts_light`, `04c_settings_address_book_light`, `04d_settings_advanced_light`, `06_settings_security_light`, `11_receive_qr`, `12_send_result`, `16_swap_light`, `13_home_dark`, `14_settings_home_dark`, `14b_dapps_dark`).

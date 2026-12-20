@@ -581,6 +581,7 @@ export function SearchBar(props: {
           paddingHorizontal: 0,
           fontSize: 15,
           color: appTheme().colors.textPrimary,
+          placeholderColor: appTheme().colors.textTertiary,
           backgroundColor: appTheme().colors.surface,
         }}
       />
@@ -1222,6 +1223,7 @@ export function FieldInput(props: {
           paddingVertical: 11,
           paddingHorizontal: 13,
           color: appTheme().colors.textPrimary,
+          placeholderColor: appTheme().colors.textTertiary,
           backgroundColor: appTheme().colors.background,
           fontSize: 15,
         }}

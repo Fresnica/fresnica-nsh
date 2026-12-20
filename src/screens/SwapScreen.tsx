@@ -213,7 +213,25 @@ export function SwapScreen() {
 
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <TokenAvatar identity={destAsset().trim() || "ASSET"} size={30} />
+                <If
+                  when={destAsset().trim().length > 0}
+                  else={
+                    <View
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 15,
+                        backgroundColor: appTheme().colors.actionPrimarySubtle,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <AppIcon name="layers" size={15} color={appTheme().colors.actionPrimary} />
+                    </View>
+                  }
+                >
+                  <TokenAvatar identity={destAsset().trim()} size={30} />
+                </If>
                 <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
                   You receive
                 </Text>

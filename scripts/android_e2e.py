@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.10.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.11.0)."""
 import os
 import pathlib
 import re
@@ -191,7 +191,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.10.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.11.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -229,8 +229,20 @@ def main():
     tap_label("English", exact=True, scroll=False)
     tap_label("Back", exact=True, scroll=False)
 
+    tap_label("Address book", exact=True, scroll=False)
+    wait_for_text("No contacts", timeout=15)
+    time.sleep(0.5)
+    screenshot("04c_settings_address_book_light")
+    tap_label("Back", exact=True, scroll=False)
+
+    tap_label("Advanced", exact=True, scroll=False)
+    wait_for_text("Release information", timeout=15)
+    time.sleep(0.5)
+    screenshot("04d_settings_advanced_light")
+    tap_label("Back", exact=True, scroll=False)
+
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.10.0", timeout=15)
+    wait_for_text("0.11.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -296,6 +308,12 @@ def main():
     wait_for_text("E2EWallet", timeout=15)
 
     tap_label("Settings", exact=True, scroll=False)
+    tap_label("Accounts", exact=True, scroll=False)
+    wait_for_text("E2EWallet", timeout=15)
+    time.sleep(0.5)
+    screenshot("04b_settings_accounts_light")
+    tap_label("Back", exact=True, scroll=False)
+
     tap_label("Security", exact=True, scroll=False)
     wait_for_text("App Lock", timeout=15)
     time.sleep(0.5)
@@ -400,6 +418,11 @@ def main():
     wait_for_text("Accounts", timeout=15)
     time.sleep(0.8)
     screenshot("14_settings_home_dark")
+
+    tap_label("dApps", exact=True, scroll=False)
+    wait_for_text("Blend", timeout=15)
+    time.sleep(1.5)
+    screenshot("14b_dapps_dark")
 
     tap_label("Home", exact=True, scroll=False)
     wait_for_text("E2EWallet", timeout=15)
