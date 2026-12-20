@@ -22,6 +22,7 @@ export type SettingsRoute =
   | "address-book"
   | "general-settings"
   | "advanced-settings"
+  | "network-settings"
   | "security-settings"
   | "privacy-settings"
   | "connected-dapps"
@@ -35,6 +36,9 @@ export const dappsStack = createNavStack<DappRoute>(["dapps"]);
 export const settingsStack = createNavStack<SettingsRoute>(["settings-home"]);
 
 export const sendPrefillUri = signal<string | null>(null);
+export const sendPrefillAsset = signal<string | null>(null);
+export const swapPrefillAsset = signal<string | null>(null);
+export const selectedAssetIdentity = signal<string | null>(null);
 export const activeDappUrl = signal<string | null>(null);
 export const globalScannerOpen = signal<boolean>(false);
 export const actionsSheetOpen = signal<boolean>(false);

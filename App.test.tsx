@@ -1,4 +1,6 @@
 import { decodeStellarPublicKeyBytes, identiconDataUri, sep0033IdenticonSvg, sep0033Matrix } from "./src/ui/icons";
+import { isDustOperation } from "./src/screens/ActivityScreen";
+import { formatDisplayAmount, useSystemSeparators } from "./src/state/wallet";
 import { expect, open, test } from "nsh/test";
 import {
   estimateFiat,
@@ -12,12 +14,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.11.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.12.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.11.0");
+  expect(aboutText).toContain("0.12.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -196,26 +198,27 @@ test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async 
   expect(texts).toContain("memo=coffee");
 });
 
-test("9. Send prefills SEP-0007 payment URI and enforces Mainnet safety lock", async () => {
+test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, and validates Memo client-side", async () => {
   const app = await open("./App.tsx");
-  await app.press("Settings");
-  await app.press("Advanced");
-  await app.press("Network");
-  await app.press("Stellar Mainnet");
-  await app.press("Back");
-  await app.press("Home");
-
   await app.press("Watch an address");
   await app.type("Account label", "Mainnet Watch");
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
+  expect(app.texts().join("\n")).toContain("Mainnet");
 
   await app.press("Send");
   const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
   await app.type("Destination address", sep7);
-  await app.press("Prepare Payment");
+  const sendText = app.texts().join("\n");
+  expect(sendText).not.toContain("Preview lock");
+  expect(sendText).toContain("Memo (TEXT)");
+  expect(sendText).toContain("Max");
 
-  expect(app.texts().join("\n")).toContain("Mainnet submission is locked in preview builds");
+  // Client-side validation for ID memo
+  await app.press("ID");
+  await app.type("Memo (ID)", "not-a-number");
+  await app.press("Prepare Payment");
+  expect(app.texts().join("\n")).toContain("ID memo must contain digits only");
 });
 
 test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", async () => {
@@ -316,7 +319,7 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
   expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
 });
 
-test("14. Developer Mode exposes Accent seeds, Mainnet unlock gate, and redacted Session Logs", async () => {
+test("14. Developer Mode gates Testnet in Network settings, exposes Accent seeds, and redacted Session Logs", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("General");
@@ -327,9 +330,15 @@ test("14. Developer Mode exposes Accent seeds, Mainnet unlock gate, and redacted
 
   await app.press("Advanced");
   await app.press("Network");
-  await app.press("Stellar Mainnet");
+  expect(app.texts().join("\n")).toContain("https://horizon.stellar.org");
+  expect(app.texts().join("\n")).not.toContain("https://horizon-testnet.stellar.org");
+  await app.press("Back");
+
   await app.press("Developer Mode");
-  await app.press("Enable Mainnet signing");
+  await app.press("Network");
+  expect(app.texts().join("\n")).toContain("https://horizon-testnet.stellar.org");
+  await app.press("Back");
+
   await app.press("Session logs");
   expect(app.texts().join("\n")).toContain("Session Logs");
   await app.press("Clear");
@@ -534,4 +543,144 @@ test("21. SEP-0033 account identicon is deterministic, 7x7 symmetric, and legibl
   expect(sep0033IdenticonSvg(addrA, true)).toContain('viewBox="-1 -1 9 9"');
   expect(identiconDataUri(addrA, false).startsWith("data:image/svg+xml;base64,")).toBe(true);
   expect(identiconDataUri(addrA, true)).not.toBe(identiconDataUri(addrA, false));
+});
+
+test("22. Classic accounts stay shared across Mainnet <-> Testnet and disabling Developer Mode returns to Mainnet", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "SharedMain");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+  expect(app.texts().join("\n")).toContain("SharedMain");
+
+  // Enable Developer Mode, go to Network settings, switch to Testnet
+  await app.press("Settings");
+  await app.press("Advanced");
+  await app.press("Developer Mode");
+  await app.press("Network");
+  await app.press("text:https://horizon-testnet.stellar.org");
+  await app.press("Switch now");
+  // Wait for Sheet exit animation before tapping Back
+  await new Promise((r) => setTimeout(r, 450));
+  await app.press("Back");
+  await app.press("Back");
+  await app.press("Home");
+
+  // Same classic wallet MUST remain visible (no fallback to Onboarding!)
+  const testnetHome = app.texts().join("\n");
+  expect(testnetHome).toContain("SharedMain");
+  expect(testnetHome).toContain("Testnet");
+  expect(testnetHome).not.toContain("Create new wallet");
+
+  // Disabling Developer Mode automatically switches back to Mainnet with wallet intact
+  await app.press("Settings");
+  await app.press("Advanced");
+  await app.press("Developer Mode");
+  await app.press("Back");
+  await app.press("Home");
+  const backMainnet = app.texts().join("\n");
+  expect(backMainnet).toContain("SharedMain");
+  expect(backMainnet).toContain("Mainnet");
+});
+
+test("23. Account Details supports renaming display label and hiding/unhiding account", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "OrigName");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Actions");
+  await app.press("Account details");
+  await app.press("Edit label");
+  await app.type("Edit label", "Everyday Wallet");
+  await app.press("Done");
+  expect(app.texts().join("\n")).toContain("Everyday Wallet");
+
+  await app.press("Hide account");
+  expect(app.texts().join("\n")).toContain("Hidden");
+  await app.press("Back");
+
+  await app.press("Settings");
+  await app.press("Accounts");
+  expect(app.texts().join("\n")).toContain("Hidden accounts (1)");
+  await app.press("Hidden accounts (1)");
+  expect(app.texts().join("\n")).toContain("Everyday Wallet");
+});
+
+test("24. Address Book supports editing existing contact and Network Add Server rejects http://", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Settings");
+  await app.press("Address book");
+  await app.press("Add contact");
+  await app.type("Contact name", "Bob");
+  await app.type("Public address (G...)", CONTACT_ADDRESS);
+  await app.type("Default memo (optional)", "111");
+  await app.press("Save contact");
+  expect(app.texts().join("\n")).toContain("Bob");
+
+  await app.press("Edit Bob");
+  await app.type("Contact name", "Bob Updated");
+  await app.type("Default memo (optional)", "222");
+  await app.press("Save contact");
+  expect(app.texts().join("\n")).toContain("Bob Updated");
+  expect(app.texts().join("\n")).toContain("222");
+
+  await app.press("Back");
+  await app.press("Advanced");
+  await app.press("Network");
+  await app.press("Add Horizon server");
+  await app.type("Horizon HTTPS URL", "http://insecure.example.org");
+  await app.press("Verify & Add");
+  await app.waitFor("text:Enter a valid https:// Horizon URL (no query, fragment, or userinfo).", { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("Enter a valid https:// Horizon URL");
+});
+
+test("25. Real Activity dust filter hides tiny incoming spam and formatDisplayAmount respects separator toggle", () => {
+  const dustIn = {
+    operationId: "1",
+    type: "payment",
+    txHash: "aa",
+    createdAt: "2026-12-20T00:00:00Z",
+    from: CONTACT_ADDRESS,
+    to: WATCH_ADDRESS,
+    amount: "0.0000100",
+    asset: "XLM",
+    summary: "Payment 0.00001 XLM",
+  };
+  const normalIn = {
+    ...dustIn,
+    operationId: "2",
+    amount: "5.0000000",
+    summary: "Payment 5 XLM",
+  };
+  const dustOut = {
+    ...dustIn,
+    operationId: "3",
+    from: WATCH_ADDRESS,
+    to: CONTACT_ADDRESS,
+  };
+  expect(isDustOperation(dustIn, WATCH_ADDRESS)).toBe(true);
+  expect(isDustOperation(normalIn, WATCH_ADDRESS)).toBe(false);
+  expect(isDustOperation(dustOut, WATCH_ADDRESS)).toBe(false);
+
+  useSystemSeparators.set(true);
+  expect(formatDisplayAmount("1234567.8900000")).toBe("1,234,567.89");
+  useSystemSeparators.set(false);
+  expect(formatDisplayAmount("1234567.8900000")).toBe("1234567.89");
+  useSystemSeparators.set(true);
+});
+
+test("26. Swap screen opens searchable Asset Picker sheet with XLM and custom input fallback", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "SwapAcct");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Swap");
+  await app.press("Select asset");
+  const sheetText = app.texts().join("\n");
+  expect(sheetText).toContain("Custom asset (CODE:ISSUER)");
+  expect(sheetText).toContain("Stellar Lumens");
 });

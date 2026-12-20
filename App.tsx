@@ -18,6 +18,7 @@ import {
   AdvancedSettingsPage,
   ConnectedDappsPage,
   GeneralSettingsPage,
+  NetworkSettingsPage,
   PrivacySettingsPage,
   SecuritySettingsPage,
   SettingsHomeScreen,
@@ -35,6 +36,7 @@ import {
   navigateToSend,
   networkSheetOpen,
   openDappInBrowser,
+  openSettingsRoute,
   settingsStack,
 } from "./src/state/navigation";
 import {
@@ -44,17 +46,24 @@ import {
   appTheme,
   biometricsAvailable,
   bootstrapWallet,
+  developerMode,
   errorBanner,
   grantDapp,
+  hiddenWallets,
   network,
+  networkNodes,
+  selectHorizonNode,
   selectWallet,
   selectedWallet,
   setNetwork,
   shortAddress,
   statusBanner,
   themeMode,
+  touchAppActivity,
   unlockAppWithBiometrics,
   unlockAppWithPasscode,
+  visibleWallets,
+  walletDisplayName,
   wallets,
 } from "./src/state/wallet";
 import type { TabId } from "./src/types";
@@ -381,6 +390,9 @@ function FresnicaApp() {
                           <If when={route === "advanced-settings"}>
                             <AdvancedSettingsPage />
                           </If>
+                          <If when={route === "network-settings"}>
+                            <NetworkSettingsPage />
+                          </If>
                           <If when={route === "security-settings"}>
                             <SecuritySettingsPage />
                           </If>
@@ -553,14 +565,17 @@ function FresnicaApp() {
                   onClose={() => accountPickerOpen.set(false)}
                 >
                   <GroupedCard>
-                    <Each of={wallets()} key={(w) => `${w.network}:${w.name}`}>
+                    <Each of={visibleWallets()} key={(w) => w.name}>
                       {(w) => (
                         <ListRow
-                          title={w().name}
+                          title={walletDisplayName(w())}
                           subtitle={`${shortAddress(w().address)} · ${w().protected ? t("common.protected") : t("common.watchOnly")}`}
                           leading={<AccountAvatar address={w().address} size={36} />}
                           selected={selectedWallet()?.name === w().name}
-                          onPress={() => selectWallet(w().name)}
+                          onPress={() => {
+                            touchAppActivity();
+                            selectWallet(w().name);
+                          }}
                         />
                       )}
                     </Each>
@@ -608,33 +623,65 @@ function FresnicaApp() {
                   onClose={() => networkSheetOpen.set(false)}
                 >
                   <GroupedCard>
+                    <Each
+                      of={[
+                        ...(networkNodes()
+                          ? [networkNodes()!.mainnet.defaultEndpoint, ...networkNodes()!.mainnet.customNodes]
+                          : ["https://horizon.stellar.org"]),
+                      ]}
+                      key={(ep) => `mainnet:${ep}`}
+                    >
+                      {(ep) => (
+                        <ListRow
+                          title={t("network.mainnetFull")}
+                          subtitle={ep()}
+                          selected={network() === "mainnet" && (networkNodes()?.mainnet.activeEndpoint ?? "https://horizon.stellar.org") === ep()}
+                          trailing={
+                            <If when={network() === "mainnet" && (networkNodes()?.mainnet.activeEndpoint ?? "https://horizon.stellar.org") === ep()}>
+                              <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
+                            </If>
+                          }
+                          onPress={() => {
+                            networkSheetOpen.set(false);
+                            void selectHorizonNode("mainnet", ep());
+                          }}
+                        />
+                      )}
+                    </Each>
+                    <If when={developerMode()}>
+                      <Each
+                        of={[
+                          ...(networkNodes()
+                            ? [networkNodes()!.testnet.defaultEndpoint, ...networkNodes()!.testnet.customNodes]
+                            : ["https://horizon-testnet.stellar.org"]),
+                        ]}
+                        key={(ep) => `testnet:${ep}`}
+                      >
+                        {(ep) => (
+                          <ListRow
+                            title={t("network.testnetFull")}
+                            subtitle={ep()}
+                            selected={network() === "testnet" && (networkNodes()?.testnet.activeEndpoint ?? "https://horizon-testnet.stellar.org") === ep()}
+                            trailing={
+                              <If when={network() === "testnet" && (networkNodes()?.testnet.activeEndpoint ?? "https://horizon-testnet.stellar.org") === ep()}>
+                                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
+                              </If>
+                            }
+                            onPress={() => {
+                              networkSheetOpen.set(false);
+                              void selectHorizonNode("testnet", ep());
+                            }}
+                          />
+                        )}
+                      </Each>
+                    </If>
                     <ListRow
-                      title={t("network.testnetFull")}
-                      subtitle={t("network.testnetHint")}
-                      selected={network() === "testnet"}
-                      trailing={
-                        <If when={network() === "testnet"}>
-                          <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
-                        </If>
-                      }
-                      onPress={() => {
-                        networkSheetOpen.set(false);
-                        void setNetwork("testnet");
-                      }}
-                    />
-                    <ListRow
-                      title={t("network.mainnetFull")}
-                      subtitle={t("network.mainnetHint")}
-                      selected={network() === "mainnet"}
+                      title={t("network.manageServers")}
+                      navigation={true}
                       last={true}
-                      trailing={
-                        <If when={network() === "mainnet"}>
-                          <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
-                        </If>
-                      }
                       onPress={() => {
                         networkSheetOpen.set(false);
-                        void setNetwork("mainnet");
+                        openSettingsRoute("network-settings");
                       }}
                     />
                   </GroupedCard>

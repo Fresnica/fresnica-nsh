@@ -12,11 +12,14 @@ import {
   isWalletBiometricEnrolled,
   network,
   removeSelectedWallet,
+  renameWallet,
   reprotectWalletPasscode,
   revealWalletBackup,
   revokeWalletBiometrics,
   selectedWallet,
+  setWalletHidden,
   statusBanner,
+  walletDisplayName,
 } from "../state/wallet";
 import type { RevealedBackup } from "../types";
 import {
@@ -80,6 +83,8 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
   const deleteOpen = signal(false);
   const busy = signal(false);
+  const labelOpen = signal(false);
+  const labelInput = signal("");
   const sheetMsg = signal<string | null>(null);
 
   const handleReveal = () => {
@@ -199,8 +204,13 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         color: appTheme().colors.textPrimary,
                       }}
                     >
-                      {w().name}
+                      {walletDisplayName(w())}
                     </Text>
+                    <If when={w().label?.trim()}>
+                      <Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>
+                        {w().name}
+                      </Text>
+                    </If>
                   </View>
                 </FresnicaCard>
 
@@ -215,7 +225,10 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     label={t("account.network")}
                     value={network() === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull")}
                   />
-                  <InfoRow label={t("account.visibility")} value={t("account.visible")} />
+                  <InfoRow
+                    label={t("account.visibility")}
+                    value={w().hidden ? t("account.hidden") : t("account.visible")}
+                  />
                   <View
                     style={{
                       flexDirection: "row",
@@ -244,6 +257,31 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                 <View style={{ gap: 8 }}>
                   <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
                     {t("account.walletActions")}
+                  </Text>
+                  <FresnicaButton
+                    label={t("account.editLabel")}
+                    variant="secondary"
+                    icon="pencil"
+                    onPress={() => {
+                      sheetMsg.set(null);
+                      labelInput.set(w().label ?? "");
+                      labelOpen.set(true);
+                    }}
+                  />
+                  <FresnicaButton
+                    label={w().hidden ? t("account.unhideAccount") : t("account.hideAccount")}
+                    variant="secondary"
+                    icon={w().hidden ? "eye" : "eyeOff"}
+                    onPress={() => {
+                      try {
+                        setWalletHidden(w().name, !w().hidden);
+                      } catch (err) {
+                        sheetMsg.set(String(err));
+                      }
+                    }}
+                  />
+                  <Text style={{ fontSize: 12, lineHeight: 17, color: appTheme().colors.textTertiary }}>
+                    {t("account.hideHint")}
                   </Text>
                   <FresnicaButton
                     label={t("home.manageAssets")}
@@ -453,6 +491,31 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       </BottomSheet>
 
       {/* Delete Sheet */}
+      <BottomSheet open={labelOpen()} title={t("account.editLabel")} onClose={() => labelOpen.set(false)}>
+        <FieldInput
+          label={t("account.editLabel")}
+          placeholder={t("account.labelPlaceholder")}
+          value={labelInput()}
+          onChange={(v) => labelInput.set(v)}
+        />
+        <If when={sheetMsg()}>
+          {(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}
+        </If>
+        <FresnicaButton
+          label={t("common.done")}
+          onPress={() => {
+            const w = selectedWallet();
+            if (!w) return;
+            try {
+              renameWallet(w.name, labelInput());
+              labelOpen.set(false);
+            } catch (err) {
+              sheetMsg.set(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        />
+      </BottomSheet>
+
       <BottomSheet open={deleteOpen()} title={t("account.deleteAccount")} onClose={() => deleteOpen.set(false)}>
         <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
           Remove this account from this device? Make sure you have backed up your recovery phrase or secret key.

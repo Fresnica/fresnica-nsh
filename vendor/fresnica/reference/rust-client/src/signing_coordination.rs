@@ -403,7 +403,9 @@ fn local_signing_records(
         .list()?
         .into_iter()
         .filter(|record| {
-            record.network == network && !record.watch_only() && record.secret.is_some()
+            (record.address.starts_with('G') || record.network == network)
+                && !record.watch_only()
+                && record.secret.is_some()
         })
         .map(|record| (record.address.clone(), record))
         .collect())

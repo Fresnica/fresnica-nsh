@@ -6,7 +6,6 @@ import {
   canUseBiometricTxSigning,
   discoverAnchor,
   fetchAssetCatalog,
-  mainnetWriteEnabled,
   network,
   prepareTrustlineOp,
   submitTrustlineOp,
@@ -36,7 +35,7 @@ export function ManageAssetsScreen() {
   const errMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
 
-  const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
+  const isMainnetLocked = () => false;
 
   const handleLoadCatalog = async () => {
     errMsg.set(null);

@@ -3,16 +3,14 @@ import { Button, Input, Sheet, Switch } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
 import { t } from "../i18n";
-import { appTheme, statusBanner, themeMode } from "../state/wallet";
+import { appTheme, hapticsEnabled, showReserveValue, statusBanner, themeMode, useSystemSeparators } from "../state/wallet";
 import { FRESNICA_MARK_URI, XLM_AVATAR_URI } from "./brandAssets";
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
 
 export { AppIcon, type AppIconName } from "./icons";
 
-// Display-only UI preferences (local reactive signals)
-export const hapticsEnabled = signal<boolean>(true);
-export const useSystemSeparators = signal<boolean>(true);
-export const showReserveValue = signal<boolean>(true);
+// Re-exported persisted UI preferences from state/wallet
+export { hapticsEnabled, showReserveValue, useSystemSeparators };
 
 export function hapticLight(): void {
   if (!hapticsEnabled()) return;

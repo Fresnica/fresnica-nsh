@@ -1,5 +1,6 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
-import { homeStack, sendPrefillUri } from "../state/navigation";
+import { t } from "../i18n";
+import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
   balanceSnapshot,
@@ -10,7 +11,6 @@ import {
   fiatCurrency,
   formatFiatDisplay,
   freshXlmQuote,
-  mainnetWriteEnabled,
   network,
   parseSep7Uri,
   preparePaymentOp,
@@ -19,7 +19,7 @@ import {
   submitPaymentOp,
   submitPaymentWithBiometrics,
 } from "../state/wallet";
-import type { PaymentReview, SubmitResult } from "../types";
+import type { PaymentMemoType, PaymentReview, SubmitResult } from "../types";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
   AccountAvatar,
@@ -40,6 +40,7 @@ export function SendScreen() {
   const paymentAsset = signal("XLM");
   const destination = signal("");
   const amount = signal("");
+  const memoType = signal<PaymentMemoType>("none");
   const memo = signal("");
   const passcode = signal("");
   const scannerOpen = signal(false);
@@ -48,7 +49,47 @@ export function SendScreen() {
   const paymentPrep = signal<{ prepId: string; review: PaymentReview } | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
 
-  const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
+  const computeMaxAmount = (): string => {
+    const snap = balanceSnapshot();
+    if (!snap) return "0";
+    const id = paymentAsset().trim();
+    if (id.toUpperCase() === "XLM") {
+      const total = parseFloat(snap.xlmBalance) || 0;
+      const reserve = (2 + snap.subentryCount) * 0.5;
+      const feeBuffer = 0.0001;
+      const max = Math.max(0, total - reserve - feeBuffer);
+      return max.toFixed(7).replace(/\.?0+$/, "") || "0";
+    }
+    const hit = snap.assets.find((a) => a.identity === id);
+    return hit?.balance ?? "0";
+  };
+
+  const memoHint = (kind: PaymentMemoType): string => {
+    if (kind === "text") return "Up to 28 UTF-8 bytes";
+    if (kind === "id") return "Unsigned 64-bit integer (e.g. 12345)";
+    if (kind === "hash") return "64-character hexadecimal SHA-256 hash";
+    if (kind === "return") return "64-character hexadecimal refund hash";
+    return "";
+  };
+
+  const validateMemoClient = (): string | null => {
+    const kind = memoType();
+    const val = memo().trim();
+    if (kind === "none" || !val) {
+      if (kind !== "none" && kind !== "text" && !val) return `Enter a valid ${kind} memo`;
+      return null;
+    }
+    if (kind === "text" && new TextEncoder().encode(val).length > 28) {
+      return "Text memo must be at most 28 bytes";
+    }
+    if (kind === "id" && !/^\d+$/.test(val)) {
+      return "ID memo must contain digits only";
+    }
+    if ((kind === "hash" || kind === "return") && !/^[0-9a-fA-F]{64}$/.test(val)) {
+      return `${kind === "hash" ? "Hash" : "Return"} memo must be a 64-character hex string`;
+    }
+    return null;
+  };
 
   const selectedAssetBalance = () => {
     const id = paymentAsset().trim();
@@ -66,7 +107,11 @@ export function SendScreen() {
       const parsed = parseSep7Uri(trimmed);
       destination.set(parsed.destination);
       if (parsed.amount) amount.set(parsed.amount);
-      if (parsed.memo) memo.set(parsed.memo);
+      if (parsed.memo) {
+        const mt = (parsed.memoType ?? "text").toLowerCase();
+        memoType.set(mt === "id" || mt === "hash" || mt === "return" ? mt : "text");
+        memo.set(parsed.memo);
+      }
       paymentAsset.set("XLM");
       return;
     }
@@ -74,6 +119,11 @@ export function SendScreen() {
   };
 
   effect(() => {
+    const preAsset = sendPrefillAsset();
+    if (preAsset) {
+      sendPrefillAsset.set(null);
+      paymentAsset.set(preAsset);
+    }
     const pre = sendPrefillUri();
     if (!pre) return;
     sendPrefillUri.set(null);
@@ -88,13 +138,16 @@ export function SendScreen() {
     reviewError.set(null);
     txResult.set(null);
     paymentPrep.set(null);
-    if (isMainnetLocked()) {
-      reviewError.set("Mainnet submission is locked in preview builds");
+    const memoErr = validateMemoClient();
+    if (memoErr) {
+      reviewError.set(memoErr);
       return;
     }
     busy.set(true);
     try {
-      paymentPrep.set(await preparePaymentOp(destination(), amount(), paymentAsset(), memo()));
+      paymentPrep.set(
+        await preparePaymentOp(destination(), amount(), paymentAsset(), memoType(), memo()),
+      );
     } catch (err) {
       reviewError.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -238,9 +291,7 @@ export function SendScreen() {
                   </If>
                 </View>
               </View>
-              <If when={isMainnetLocked()}>
-                <StatusPill label="Preview lock" tone="warning" />
-              </If>
+              <StatusPill label={network().toUpperCase()} tone={network() === "mainnet" ? "warning" : "primary"} />
             </View>
 
             <If when={(balanceSnapshot()?.assets.length ?? 0) > 0}>
@@ -277,7 +328,10 @@ export function SendScreen() {
                       selected={destination() === c().address}
                       onPress={() => {
                         destination.set(c().address);
-                        if (c().memo) memo.set(c().memo!);
+                        if (c().memo) {
+                          memoType.set("text");
+                          memo.set(c().memo!);
+                        }
                       }}
                     />
                   )}
@@ -304,7 +358,17 @@ export function SendScreen() {
               }}
             />
 
-            <FieldInput label="Amount" placeholder="10" value={amount()} onChange={(v) => amount.set(v)} />
+            <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <FieldInput label="Amount" placeholder="10" value={amount()} onChange={(v) => amount.set(v)} />
+              </View>
+              <FresnicaButton
+                label={t("send.max")}
+                variant="secondary"
+                compact={true}
+                onPress={() => amount.set(computeMaxAmount())}
+              />
+            </View>
 
             <If
               when={(() => {
@@ -333,7 +397,31 @@ export function SendScreen() {
               )}
             </If>
 
-            <FieldInput label="Memo (optional)" placeholder="Payment reference" value={memo()} onChange={(v) => memo.set(v)} />
+            <View style={{ gap: 8 }}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
+                {t("send.memoType")}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                <SelectableChip label={t("send.memoNone")} selected={memoType() === "none"} onPress={() => { memoType.set("none"); memo.set(""); }} />
+                <SelectableChip label={t("send.memoText")} selected={memoType() === "text"} onPress={() => memoType.set("text")} />
+                <SelectableChip label={t("send.memoId")} selected={memoType() === "id"} onPress={() => memoType.set("id")} />
+                <SelectableChip label={t("send.memoHash")} selected={memoType() === "hash"} onPress={() => memoType.set("hash")} />
+                <SelectableChip label={t("send.memoReturn")} selected={memoType() === "return"} onPress={() => memoType.set("return")} />
+              </View>
+              <If when={memoType() !== "none"}>
+                <View style={{ gap: 4 }}>
+                  <FieldInput
+                    label={`Memo (${memoType().toUpperCase()})`}
+                    placeholder={memoHint(memoType())}
+                    value={memo()}
+                    onChange={(v) => memo.set(v)}
+                  />
+                  <Text style={{ fontSize: 11, color: appTheme().colors.textTertiary }}>
+                    {memoHint(memoType())}
+                  </Text>
+                </View>
+              </If>
+            </View>
 
             <FresnicaButton
               label={busy() ? "Preparing..." : "Prepare Payment"}
@@ -354,9 +442,17 @@ export function SendScreen() {
                     { label: "Destination", value: shortAddress(prep().review.destination) },
                     { label: "Network fee", value: `${prep().review.feeXlm} XLM` },
                     { label: "Network", value: prep().review.network },
+                    ...(prep().review.memo ? [{ label: "Memo", value: prep().review.memo! }] : []),
                   ]}
                 />
                 <FresnicaCard gap={10}>
+                  <If when={reviewError()}>
+                    {(err) => (
+                      <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
+                        {err()}
+                      </Text>
+                    )}
+                  </If>
                   <FieldInput
                     label="Signing passcode"
                     placeholder="Enter wallet passcode"
@@ -367,7 +463,7 @@ export function SendScreen() {
                   <FresnicaButton
                     label={network() === "mainnet" ? "Sign & Submit (Mainnet)" : "Sign & Submit (Testnet)"}
                     icon="shieldCheck"
-                    disabled={busy() || isMainnetLocked()}
+                    disabled={busy()}
                     onPress={() => void handleSubmitPayment()}
                   />
                   <If when={canUseBiometricTxSigning()}>
@@ -375,7 +471,7 @@ export function SendScreen() {
                       label="Sign with Biometrics"
                       icon="fingerprint"
                       variant="secondary"
-                      disabled={busy() || isMainnetLocked()}
+                      disabled={busy()}
                       onPress={() => void handleSubmitPaymentBio()}
                     />
                   </If>

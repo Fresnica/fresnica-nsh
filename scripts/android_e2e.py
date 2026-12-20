@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.11.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.12.0)."""
 import os
 import pathlib
 import re
@@ -191,7 +191,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.11.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.12.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -242,7 +242,7 @@ def main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.11.0", timeout=15)
+    wait_for_text("0.12.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -301,8 +301,49 @@ def main():
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
 
+    print("=== 5b. 0.12.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
+    tap_label("Settings", exact=True, scroll=False)
+    tap_label("Advanced", exact=True, scroll=False)
+    wait_for_text("Developer Mode", timeout=15)
+    tap_switch("Developer Mode")
+    tap_label("Network", exact=True, scroll=False)
+    wait_for_text("https://horizon.stellar.org", timeout=15)
+    wait_for_text("https://horizon-testnet.stellar.org", timeout=15)
+    # Live probe built-in Mainnet node
+    tap_label("Test https://horizon.stellar.org", exact=True, scroll=False)
+    try:
+        wait_for_text("Reachable", timeout=20)
+        print("LIVE_NODE_PROBE_OK", flush=True)
+    except Exception as exc:
+        print(f"LIVE_NODE_PROBE_WARN: {exc}", flush=True)
+    time.sleep(0.5)
+    screenshot("18_network_settings_light")
+
+    # Open Add Horizon Server sheet & capture screenshot
+    tap_label("Add Horizon server", exact=True, scroll=False, idx=0)
+    wait_for_text("Verify & Add", timeout=15)
+    time.sleep(0.4)
+    screenshot("18b_add_horizon_sheet")
+    shell("input", "keyevent", "4")  # Android Back to dismiss sheet
+    time.sleep(0.6)
+
+    # Switch to Testnet and assert classic wallet E2EWallet-HD1 is STILL visible on Home!
+    tap_label("https://horizon-testnet.stellar.org", exact=True, scroll=False)
+    wait_for_text("Switch now", timeout=15)
+    tap_label("Switch now", exact=True, scroll=False)
+    time.sleep(0.8)
+    tap_label("Back", exact=True, scroll=False)
+    tap_label("Back", exact=True, scroll=False)
+    tap_label("Home", exact=True, scroll=False)
+    wait_for_text("E2EWallet-HD1", timeout=20)
+    wait_for_text("Testnet", timeout=15)
+    home_shared_texts = all_texts(dump_tree())
+    assert "Create new wallet" not in home_shared_texts, "BUG: Switching network dropped back to Onboarding!"
+    print("CROSS_NETWORK_CLASSIC_ACCOUNT_SHARED_OK", flush=True)
+    screenshot("18c_home_testnet_shared")
+
     print("=== 6. Switch Wallet Sheet & Security / App Lock ===", flush=True)
-    tap_label("Switch", exact=True, scroll=False)
+    tap_label("E2EWallet-HD1", exact=True, scroll=False)
     wait_for_text("Select Wallet", timeout=15)
     tap_label("E2EWallet", exact=True, scroll=False)
     wait_for_text("E2EWallet", timeout=15)
@@ -365,25 +406,40 @@ def main():
     tap_label("Fund via Friendbot", exact=True, scroll=True)
     live_submitted = False
     try:
-        wait_for_text("10000", timeout=40)
+        wait_for_text("10,000", timeout=40)
         print("FRIENDBOT_OK: 10000 XLM funded", flush=True)
         time.sleep(1.5)
         screenshot("10_home_funded_light")
         fiat_hits = [t for t in all_texts(dump_tree()) if "≈ $" in t or "≈ ¥" in t]
         print(f"LIVE_FIAT_HOME: {fiat_hits[0] if fiat_hits else 'none'}", flush=True)
 
+        # Open Asset Details sheet for XLM and verify reserve breakdown
+        tap_label("XLM", exact=True, scroll=False)
+        wait_for_text("Reserve breakdown", timeout=15)
+        time.sleep(0.5)
+        screenshot("19_asset_details_sheet")
+        shell("input", "keyevent", "4")
+        time.sleep(0.6)
+
         tap_label("Send", exact=True, scroll=False)
         send_texts = all_texts(dump_tree())
         assert "Scan QR" in send_texts, "Missing unified Scan QR button on Send"
         assert "Camera Photo QR" not in send_texts, "Duplicate Camera Photo QR should be removed"
+        assert "Max" in send_texts, "Missing Max button on Send"
 
         fill_input("Destination address", DEST_TESTNET)
         fill_input("Amount", "5")
+        tap_label("Text", exact=True, scroll=True)
+        fill_input("Memo (TEXT)", "e2e012")
         time.sleep(0.6)
         screenshot("10b_send_form_light")
         tap_label("Prepare Payment", exact=True, scroll=True)
         wait_for_text("Payment Review", timeout=30, scroll=True)
+        swipe_down_list()
+        time.sleep(0.3)
         fill_input("Signing passcode", "passe2e2027")
+        swipe_down_list()
+        time.sleep(0.3)
         tap_label("Sign & Submit (Testnet)", exact=True, scroll=True)
         wait_for_text("Copy hash", timeout=40, scroll=False)
         live_submitted = True
@@ -398,6 +454,12 @@ def main():
     wait_for_text("Get Swap Quote", timeout=15)
     time.sleep(0.6)
     screenshot("16_swap_light")
+    tap_label("Select asset", exact=True, scroll=False, idx=-1)
+    wait_for_text("Custom asset (CODE:ISSUER)", timeout=15)
+    time.sleep(0.5)
+    screenshot("16b_swap_asset_picker")
+    shell("input", "keyevent", "4")
+    time.sleep(0.5)
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("Actions", exact=True, scroll=False)

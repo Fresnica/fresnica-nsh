@@ -183,16 +183,30 @@ impl FresnicaClient {
     }
 
     pub fn wallets(&self) -> Result<Vec<WalletRecord>, String> {
+        let net = self.network();
         Ok(self
             .storage
             .list()?
             .into_iter()
-            .filter(|record| record.network.as_str() == self.network())
+            .filter_map(|mut record| {
+                if record.address.starts_with('G') {
+                    record.network = net.to_owned();
+                    Some(record)
+                } else if record.network.as_str() == net {
+                    Some(record)
+                } else {
+                    None
+                }
+            })
             .collect())
     }
 
     pub fn resolve_wallet(&self, name: Option<&str>) -> Result<WalletRecord, String> {
-        let record = self.storage.resolve(name)?;
+        let mut record = self.storage.resolve(name)?;
+        if record.address.starts_with('G') {
+            record.network = self.network().to_owned();
+            return Ok(record);
+        }
         if record.network.as_str() != self.network() {
             return Err(format!(
                 "wallet \"{}\" is configured for {}; invoke with --network {}",

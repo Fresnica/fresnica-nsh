@@ -1,7 +1,13 @@
-import { Scroll, Text, View, computed, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
-import { homeStack, networkSheetOpen } from "../state/navigation";
+import {
+  homeStack,
+  networkSheetOpen,
+  selectedAssetIdentity,
+  sendPrefillAsset,
+  swapPrefillAsset,
+} from "../state/navigation";
 import {
   accountPickerOpen,
   appTheme,
@@ -14,6 +20,7 @@ import {
   fetchLiquidityPools,
   fetchOpenOffers,
   fiatCurrency,
+  formatDisplayAmount,
   formatFiatDisplay,
   fundSelectedTestnetAccount,
   balanceSnapshot,
@@ -37,6 +44,7 @@ import {
   submitOfferOp,
   submitOfferWithBiometrics,
   verifyPendingBackup,
+  walletDisplayName,
   xlmQuote,
 } from "../state/wallet";
 import type { CustomTxReview, OfferReview } from "../types";
@@ -347,7 +355,7 @@ export function HomeScreen() {
                           color: appTheme().colors.textPrimary,
                         }}
                       >
-                        {wallet().name}
+                        {walletDisplayName(wallet())}
                       </Text>
                       <If when={!wallet().protected}>
                         <Text
@@ -603,7 +611,7 @@ export function HomeScreen() {
                           >
                             {discreetMode()
                               ? "••••"
-                              : balanceSnapshot()?.xlmBalance ?? "0"}
+                              : formatDisplayAmount(balanceSnapshot()?.xlmBalance ?? "0")}
                           </Text>
                           <If when={nativeFiatText()}>
                             {(fiat) => (
@@ -620,7 +628,7 @@ export function HomeScreen() {
                           </If>
                         </View>
                       }
-                      onPress={() => homeStack.push("manage-assets")}
+                      onPress={() => selectedAssetIdentity.set("XLM")}
                     />
                     <Each of={nonNativeBalances()} key={(b) => b.identity}>
                       {(asset) => (
@@ -636,10 +644,10 @@ export function HomeScreen() {
                                 color: appTheme().colors.textPrimary,
                               }}
                             >
-                              {discreetMode() ? "••••" : asset().balance}
+                              {discreetMode() ? "••••" : formatDisplayAmount(asset().balance)}
                             </Text>
                           }
-                          onPress={() => homeStack.push("manage-assets")}
+                          onPress={() => selectedAssetIdentity.set(asset().identity)}
                         />
                       )}
                     </Each>
@@ -888,6 +896,133 @@ export function HomeScreen() {
               />
             </View>
           )}
+        </If>
+      </BottomSheet>
+
+      {/* Asset Details Sheet */}
+      <BottomSheet
+        open={selectedAssetIdentity() !== null}
+        title={selectedAssetIdentity() ? (selectedAssetIdentity()!.split(":")[0] ?? "Asset") : "Asset"}
+        onClose={() => selectedAssetIdentity.set(null)}
+      >
+        <If when={selectedAssetIdentity()}>
+          {(id) => {
+            const isNative = id() === "XLM";
+            const code = id().split(":")[0] ?? id();
+            const issuer = id().includes(":") ? (id().split(":")[1] ?? "") : "";
+            const snap = balanceSnapshot();
+            const bal = isNative
+              ? (snap?.xlmBalance ?? "0")
+              : (snap?.assets.find((a) => a.identity === id())?.balance ?? "0");
+            const totalNum = parseFloat(bal) || 0;
+            const subentries = snap?.subentryCount ?? 0;
+            const baseReserve = 1.0;
+            const subentryReserve = subentries * 0.5;
+            const availableXlm = Math.max(0, totalNum - baseReserve - subentryReserve);
+            return (
+              <View style={{ gap: 14 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <TokenAvatar identity={id()} size={48} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                      {isNative ? "XLM · Stellar Lumens" : code}
+                    </Text>
+                    <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+                      {discreetMode() ? "••••" : `${formatDisplayAmount(bal)} ${code}`}
+                    </Text>
+                  </View>
+                </View>
+
+                <If when={isNative && snap}>
+                  <ReviewDetails
+                    title={t("asset.reserveBreakdown")}
+                    rows={[
+                      { label: t("asset.totalBalance"), value: discreetMode() ? "••••" : `${formatDisplayAmount(bal)} XLM` },
+                      { label: t("asset.baseReserve"), value: "1.0 XLM" },
+                      { label: `${t("asset.subentryReserve")} (${subentries} × 0.5)`, value: `${subentryReserve.toFixed(1)} XLM` },
+                      { label: t("asset.availableToSpend"), value: discreetMode() ? "••••" : `${formatDisplayAmount(availableXlm)} XLM` },
+                    ]}
+                  />
+                </If>
+
+                <If when={!isNative && issuer}>
+                  <GroupedCard>
+                    <ListRow
+                      title="Issuer"
+                      subtitle={shortAddress(issuer)}
+                      last={true}
+                      trailing={
+                        <IconButton
+                          icon="copy"
+                          size={16}
+                          accessibilityLabel="Copy issuer"
+                          onPress={() => {
+                            void Clipboard.writeText(issuer);
+                            statusBanner.set("Copied issuer address");
+                          }}
+                        />
+                      }
+                    />
+                  </GroupedCard>
+                </If>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label={t("home.send")}
+                      icon="arrowUpRight"
+                      onPress={() => {
+                        const target = id();
+                        selectedAssetIdentity.set(null);
+                        sendPrefillAsset.set(target);
+                        homeStack.push("send-form");
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label={t("home.receive")}
+                      variant="secondary"
+                      icon="arrowDownLeft"
+                      onPress={() => {
+                        selectedAssetIdentity.set(null);
+                        homeStack.push("request");
+                      }}
+                    />
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label={t("home.swap")}
+                      variant="secondary"
+                      icon="arrowLeftRight"
+                      onPress={() => {
+                        const target = id();
+                        selectedAssetIdentity.set(null);
+                        swapPrefillAsset.set(target);
+                        homeStack.push("swap");
+                      }}
+                    />
+                  </View>
+                  <If when={!isNative}>
+                    <View style={{ flex: 1 }}>
+                      <FresnicaButton
+                        label={t("asset.manageTrustline")}
+                        variant="secondary"
+                        icon="layers"
+                        onPress={() => {
+                          selectedAssetIdentity.set(null);
+                          homeStack.push("manage-assets");
+                        }}
+                      />
+                    </View>
+                  </If>
+                </View>
+              </View>
+            );
+          }}
         </If>
       </BottomSheet>
 

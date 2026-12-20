@@ -17,6 +17,8 @@ import {
   grantDapp,
   inspectExternalXdr,
   network,
+  recentDappUrls,
+  recordRecentDapp,
   remoteDappIconsEnabled,
   revokeDapp,
   selectedWallet,
@@ -178,7 +180,6 @@ export function DappDiscoverScreen() {
   const scannerOpen = signal(false);
   const originInput = signal("https://app.stellar.org");
   const dirBusy = signal(false);
-  const recentUrls = signal<string[]>([]);
   const menuTarget = signal<{ name: string; origin: string } | null>(null);
 
   const handleLoadDirectory = async () => {
@@ -227,11 +228,19 @@ export function DappDiscoverScreen() {
     });
   });
 
+  const availableCategories = computed(() => {
+    const live = dappCatalog();
+    const cats = new Set<string>();
+    const list = live.length > 0 ? live : CURATED_LIST;
+    for (const item of list) {
+      if (item.category?.trim()) cats.add(item.category.trim().toLowerCase());
+    }
+    return ["All", ...Array.from(cats).sort()];
+  });
+
   const openApp = (origin: string) => {
     grantDapp(origin);
-    if (!recentUrls().includes(origin)) {
-      recentUrls.set([origin, ...recentUrls()].slice(0, 10));
-    }
+    void recordRecentDapp(origin);
     openDappInBrowser(origin);
   };
 
@@ -277,9 +286,15 @@ export function DappDiscoverScreen() {
           <If when={segment() === "discover"}>
             <View style={{ gap: 14 }}>
               <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                <SelectableChip label={t("common.all")} selected={category() === "All"} onPress={() => category.set("All")} />
-                <SelectableChip label="defi" selected={category() === "defi"} onPress={() => category.set("defi")} />
-                <SelectableChip label="bridge" selected={category() === "bridge"} onPress={() => category.set("bridge")} />
+                <Each of={availableCategories()} key={(c) => c}>
+                  {(cat) => (
+                    <SelectableChip
+                      label={cat() === "All" ? t("common.all") : cat()}
+                      selected={category() === cat()}
+                      onPress={() => category.set(cat())}
+                    />
+                  )}
+                </Each>
               </View>
 
               <GroupedCard>
@@ -353,7 +368,7 @@ export function DappDiscoverScreen() {
 
           <If when={segment() === "recent"}>
             <If
-              when={recentUrls().length > 0}
+              when={recentDappUrls().length > 0}
               else={
                 <StateView
                   icon="clock"
@@ -363,7 +378,7 @@ export function DappDiscoverScreen() {
               }
             >
               <GroupedCard>
-                <Each of={recentUrls()} key={(u) => u}>
+                <Each of={recentDappUrls()} key={(u) => u}>
                   {(url) => (
                     <ListRow
                       title={url().replace("https://", "")}
