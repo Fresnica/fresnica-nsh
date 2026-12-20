@@ -26,6 +26,7 @@ import {
   shortAddress,
   showTechnicalActivity,
   statusBanner,
+  balanceLoading,
 } from "../state/wallet";
 import type { HistoryOperation } from "../types";
 import {
@@ -186,7 +187,7 @@ export function ActivityScreen() {
         }
       />
 
-      <Scroll style={{ flex: 1 }}>
+      <Scroll style={{ flex: 1 }} refreshing={balanceLoading()} onRefresh={() => void refreshHorizon({ force: true })}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
           <SearchBar
             value={query()}

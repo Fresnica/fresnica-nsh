@@ -295,7 +295,7 @@ export function HomeScreen() {
       pendingAction.set(null);
       actionPasscode.set("");
       actionHash.set(resHash);
-      await refreshHorizon();
+      await refreshHorizon({ force: true });
     } catch (err) {
       statusBanner.set(String(err));
     } finally {
@@ -352,7 +352,11 @@ export function HomeScreen() {
         }
       />
 
-      <Scroll style={{ flex: 1 }}>
+      <Scroll
+        style={{ flex: 1 }}
+        refreshing={balanceLoading()}
+        onRefresh={() => void refreshHorizon({ force: true })}
+      >
         <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 28, gap: 18 }}>
           <If
             when={selectedWallet()}

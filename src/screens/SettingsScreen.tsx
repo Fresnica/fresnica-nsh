@@ -1,3 +1,4 @@
+import { disconnectWcSession, loadWcSessions, wcSessions } from "../state/walletConnect";
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
 import { Button } from "nsh/base";
@@ -1001,7 +1002,7 @@ export function AdvancedSettingsPage() {
         <ListRow
           appearance="settings"
           title={t("settings.appVersion")}
-          value="0.19.0"
+          value="0.20.0"
           last={true}
         />
       </GroupedCard>
@@ -1300,8 +1301,33 @@ export function PrivacySettingsPage() {
 }
 
 export function ConnectedDappsPage() {
+  loadWcSessions();
   return (
     <SettingsPageShell title={t("settings.connectedDapps")}>
+      <SectionTitle title={t("wc.sessionsTitle")} />
+      <If
+        when={wcSessions().length > 0}
+        else={<Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>{t("wc.emptySessions")}</Text>}
+      >
+        <GroupedCard>
+          <Each of={wcSessions()} key={(s) => s.topic}>
+            {(sess) => (
+              <ListRow
+                title={sess().peerName}
+                subtitle={`${sess().peerUrl || sess().network} · ${shortAddress(sess().walletAddress)}`}
+                trailing={
+                  <FresnicaButton
+                    label={t("wc.disconnect")}
+                    variant="danger"
+                    compact={true}
+                    onPress={() => disconnectWcSession(sess().topic)}
+                  />
+                }
+              />
+            )}
+          </Each>
+        </GroupedCard>
+      </If>
       <If
         when={dappGrants().length > 0}
         else={<StateView icon="link2" title={t("dapps.emptyMyApps")} message={t("settings.approvedSitesHint")} />}
@@ -1363,7 +1389,7 @@ export function AboutPage() {
   return (
     <SettingsPageShell title={t("settings.about")}>
       <GroupedCard>
-        <ListRow appearance="settings" title={t("settings.version")} value="0.19.0" />
+        <ListRow appearance="settings" title={t("settings.version")} value="0.20.0" />
         <ListRow appearance="settings" title={t("settings.walletSdk")} value={`v${sdkVersion().sdkApiVersion}`} />
         <ListRow
           appearance="settings"

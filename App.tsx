@@ -1,5 +1,8 @@
 import { ErrorBoundary, Image, Scroll, Text, View, effect, lifecycle, mount, signal } from "nsh";
 import { Button, NavPage, NavStack } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
+import { flushQueuedDeepLinks, initDeepLinkListener } from "./src/state/deepLink";
+import { loadWcSessions } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
 import { t } from "./src/i18n";
 import { AccountDetailsScreen } from "./src/screens/AccountDetailsScreen";
@@ -176,7 +179,10 @@ function TabButton(props: {
 }
 
 function FresnicaApp() {
-  void bootstrapWallet();
+  void bootstrapWallet().then(() => {
+    loadWcSessions();
+    initDeepLinkListener();
+  });
   const unlockInput = signal("");
   const unlockError = signal<string | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -184,9 +190,12 @@ function FresnicaApp() {
   effect(() => {
     const st = lifecycle();
     if (st === "background") {
-      recordAppBackground();
+      queueMicrotask(() => {
+        unlockInput.set("");
+        recordAppBackground();
+      });
     } else if (st === "active") {
-      resumeAppFromBackground();
+      queueMicrotask(() => resumeAppFromBackground());
     }
   });
 
@@ -203,10 +212,29 @@ function FresnicaApp() {
     }
   });
 
+  effect(() => {
+    try {
+      return BackHandler.on("press", () => {
+        if (activeTab() === "home" && homeStack.routes().length > 1) {
+          homeStack.pop();
+          return true;
+        }
+        if (activeTab() === "settings" && settingsStack.routes().length > 1) {
+          settingsStack.pop();
+          return true;
+        }
+        return false;
+      });
+    } catch {
+      return undefined;
+    }
+  });
+
   const handleUnlock = () => {
     if (unlockAppWithPasscode(unlockInput())) {
       unlockInput.set("");
       unlockError.set(null);
+      flushQueuedDeepLinks();
     } else {
       unlockInput.set("");
       unlockError.set(t("app.incorrectPasscode"));
@@ -801,7 +829,8 @@ function FresnicaApp() {
                     icon="fingerprint"
                     onPress={() => {
                       void unlockAppWithBiometrics().then((ok) => {
-                        if (!ok) unlockError.set(t("app.biometricFailed"));
+                        if (ok) { unlockInput.set(""); unlockError.set(null); flushQueuedDeepLinks(); }
+                        else unlockError.set(t("app.biometricFailed"));
                       });
                     }}
                   />

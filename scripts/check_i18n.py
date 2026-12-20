@@ -54,6 +54,8 @@ PROPER_NOUN_ALLOWLIST = {
     "Cross Mesh",
     "Soroswap",
     "Freighter",
+    "WalletConnect v2",
+    "wc:...@2?relay-protocol=irn&symKey=...",
     "FLAG_SECURE",
     "IS_SENSITIVE",
     "English",

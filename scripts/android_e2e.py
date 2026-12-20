@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.19.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.20.0)."""
 import os
 import pathlib
 import re
@@ -231,7 +231,7 @@ def _run_main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.19.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.20.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -269,8 +269,8 @@ def _run_main():
     screenshot("15_settings_home_zh")
     assert_localized_screen("i18n_settings_zh", ["设置", "通用", "隐私", "关于"], ["Settings", "General", "Privacy", "About"])
     tap_label("关于", exact=True, scroll=False)
-    wait_for_text("0.19.0", timeout=10)
-    assert_localized_screen("i18n_about_zh", ["版本", "0.19.0", "外观", "存储"], ["Version", "Appearance", "Storage", "Biometrics"])
+    wait_for_text("0.20.0", timeout=10)
+    assert_localized_screen("i18n_about_zh", ["版本", "0.20.0", "外观", "存储"], ["Version", "Appearance", "Storage", "Biometrics"])
     tap_label("返回", exact=True, scroll=False)
     tap_label("隐私", exact=True, scroll=False)
     wait_for_text("截图与录屏防护", timeout=10)
@@ -319,7 +319,7 @@ def _run_main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.19.0", timeout=15)
+    wait_for_text("0.20.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -533,6 +533,7 @@ def _run_main():
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 10. Friendbot + Fiat + Send + Submit ===", flush=True)
+    wait_for_text("Fund via Friendbot", timeout=45, scroll=True)
     tap_label("Fund via Friendbot", exact=True, scroll=True)
     live_submitted = False
     try:

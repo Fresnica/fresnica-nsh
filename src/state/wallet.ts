@@ -1,6 +1,6 @@
-import { Storage, computed, setColorScheme, setTheme, signal } from "nsh";
+import { Clipboard, Storage, computed, setColorScheme, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
-import { getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
+import { copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
 import { prefersActivityFexShortcut } from "../core/ref/generalPreferences";
 import { LocalAuth } from "nsh-biometrics";
 import { SecureStorage } from "nsh-secure-storage";
@@ -233,6 +233,58 @@ function syncLockState(next: SessionLockState): void {
   const locked = next.status === "locked";
   if (appLocked() !== locked) {
     appLocked.set(locked);
+    if (_bridge) {
+      try {
+        if (locked) {
+          _bridge.setAppLockEnabled(true);
+          _bridge.lockSession();
+        } else {
+          _bridge.unlockSessionWithBiometrics();
+        }
+      } catch {
+        // Ignore if bridge not yet opened during early boot
+      }
+    }
+  }
+}
+
+/** Reactive alias exposing the app/Rust session-lock state. */
+export const sessionLocked = appLocked;
+
+let sensitiveClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Copies sensitive secret material (IS_SENSITIVE on Android 13+) and clears clipboard after 30s or on background. */
+export async function copySecretWithAutoClear(text: string): Promise<void> {
+  if (!copySensitiveText(text)) {
+    try {
+      await Clipboard.writeText(text);
+    } catch {
+      // Ignore clipboard denial in headless test runs
+    }
+  }
+  if (sensitiveClearTimer) {
+    clearTimeout(sensitiveClearTimer);
+  }
+  sensitiveClearTimer = setTimeout(() => {
+    sensitiveClearTimer = null;
+    try {
+      void Clipboard.writeText("");
+    } catch {
+      // ignore
+    }
+  }, 30_000);
+}
+
+/** Immediately cancels any pending secret timer and wipes clipboard if secret material was copied. */
+export function clearSensitiveClipboardNow(): void {
+  if (sensitiveClearTimer) {
+    clearTimeout(sensitiveClearTimer);
+    sensitiveClearTimer = null;
+    try {
+      void Clipboard.writeText("");
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -244,6 +296,7 @@ function currentLockPolicy() {
 }
 
 export function recordAppBackground(atMs: number = Date.now()): void {
+  clearSensitiveClipboardNow();
   syncLockState(recordSessionBackground(lockState, atMs));
 }
 
@@ -1032,6 +1085,7 @@ export function setWalletHidden(name: string, hidden: boolean): WalletSummary {
 
 export async function setAppLockEnabled(next: boolean): Promise<void> {
   appLockEnabled.set(next);
+  try { getBridge().setAppLockEnabled(next); } catch { /* ignore */ }
   if (!next) syncLockState(completeVerifiedSessionUnlock());
   logEvent("security", `App Lock -> ${next}`);
   await savePrefs();
@@ -1053,7 +1107,7 @@ export function unlockAppWithPasscode(passcode: string): boolean {
   ];
   for (const w of candidates) {
     try {
-      if (getBridge().verifyWalletPasscode(network(), w.name, passcode)) {
+      if (getBridge().unlockSessionWithPasscode(network(), w.name, passcode)) {
         syncLockState(completeVerifiedSessionUnlock());
         logEvent("security", `Unlocked app via ${w.name}`);
         return true;
@@ -1411,7 +1465,36 @@ export function removeSelectedWallet(): void {
   }
 }
 
-export async function refreshHorizon(): Promise<void> {
+let lastRefreshAtMs = 0;
+let lastRefreshScopeKey = "";
+
+/** Synchronously hydrates cached balances & history from `redb` (0ms SWR first paint). */
+export function hydrateCachedWalletState(net?: NetworkId, walletName?: string): boolean {
+  const w = walletName ?? selectedWallet()?.name;
+  const n = net ?? network();
+  if (!w) return false;
+  try {
+    const raw = getBridge().getCachedWalletState(n, w);
+    const parsed = JSON.parse(raw) as {
+      balances?: BalanceSnapshot | null;
+      history?: HistorySnapshot | null;
+    };
+    let hit = false;
+    if (parsed.balances) {
+      balanceSnapshot.set({ ...parsed.balances, fromCache: true });
+      hit = true;
+    }
+    if (parsed.history?.operations) {
+      historyOps.set(parsed.history.operations);
+      hit = true;
+    }
+    return hit;
+  } catch {
+    return false;
+  }
+}
+
+export async function refreshHorizon(opts?: { force?: boolean }): Promise<void> {
   const w = selectedWallet();
   if (!w) {
     errorBanner.set(t("wallet.errRefreshNoWallet"));
@@ -1420,10 +1503,22 @@ export async function refreshHorizon(): Promise<void> {
   const reqEpoch = scopeEpoch;
   const reqNet = network();
   const reqName = w.name;
+  const scopeKey = `${reqNet}:${reqName}`;
+  const now = Date.now();
+  // True SWR: synchronously paint cached state before any network I/O
+  hydrateCachedWalletState(reqNet, reqName);
+  // 15s foreground throttle unless explicitly forced (pull-to-refresh / post-tx)
+  if (!opts?.force && scopeKey === lastRefreshScopeKey && now - lastRefreshAtMs < 15_000) {
+    return;
+  }
+  lastRefreshScopeKey = scopeKey;
+  lastRefreshAtMs = now;
   errorBanner.set(null);
   balanceLoading.set(true);
   statusBanner.set(t("wallet.statusSyncing", { name: reqName, net: reqNet }));
   const b = getBridge();
+  // Fetch balances and history in parallel (non-blocking SWR background refresh)
+  const histPromise = b.fetchHistory(reqNet, reqName, 20).catch(() => null);
   try {
     const balRaw = await b.fetchBalances(reqNet, reqName);
     if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
@@ -1466,8 +1561,8 @@ export async function refreshHorizon(): Promise<void> {
   }
 
   try {
-    const histRaw = await b.fetchHistory(reqNet, reqName, 20);
-    if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
+    const histRaw = await histPromise;
+    if (!histRaw || reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
       return;
     }
     const hist = JSON.parse(histRaw) as HistorySnapshot;
@@ -2179,4 +2274,105 @@ export async function setScreenCaptureProtection(enabled: boolean): Promise<void
     setScreenCaptureProtected(enabled);
   }
   await savePrefs();
+}
+
+
+// ---------------------------------------------------------------------------
+// Phase 2: Anti-Blind-Signing Review Gate, Dynamic Fee & Fee-Bump Wrappers
+// ---------------------------------------------------------------------------
+
+export interface DappTxReviewPacket {
+  reviewId: string;
+  origin: string;
+  network: string;
+  wallet: string;
+  riskLevel: "low" | "medium" | "high" | "critical";
+  riskCodes: string[];
+  memoMissingRequired: boolean;
+  cancelOfferCount: number;
+  verifiedCancelOfferIds: string[];
+  simulation?: {
+    status: "ok" | "failed" | "unavailable";
+    error?: string;
+    minResourceFee?: string;
+    eventsCount?: number;
+    authCount?: number;
+  } | null;
+  inspected: Record<string, unknown>;
+}
+
+export async function prepareDappTxReview(xdrBase64: string, origin: string): Promise<DappTxReviewPacket> {
+  const w = selectedWallet();
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  const raw = await getBridge().prepareDappTxReview(network(), w.name, xdrBase64, origin);
+  return JSON.parse(raw) as DappTxReviewPacket;
+}
+
+export function signReviewedExternalXdr(
+  reviewId: string,
+  passcode: string,
+  txXdrBase64: string,
+): { signedXdr: string } {
+  const w = selectedWallet();
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  return JSON.parse(
+    getBridge().signReviewedExternalXdr(reviewId, network(), w.name, passcode, txXdrBase64),
+  ) as { signedXdr: string };
+}
+
+export async function signReviewedExternalXdrWithBiometrics(
+  reviewId: string,
+  txXdrBase64: string,
+  summary: string,
+): Promise<{ signedXdr: string }> {
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
+  return JSON.parse(
+    getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, txXdrBase64),
+  ) as { signedXdr: string };
+}
+
+export function prepareAuthEntryReview(entryXdrBase64: string, origin: string): DappTxReviewPacket {
+  const w = selectedWallet();
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  return JSON.parse(
+    getBridge().prepareAuthEntryReview(network(), w.name, entryXdrBase64, origin),
+  ) as DappTxReviewPacket;
+}
+
+export function signReviewedAuthEntry(
+  reviewId: string,
+  passcode: string,
+  entryXdrBase64: string,
+): AuthEntrySignatureResult {
+  const w = selectedWallet();
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  return JSON.parse(
+    getBridge().signReviewedAuthEntry(reviewId, network(), w.name, passcode, entryXdrBase64),
+  ) as AuthEntrySignatureResult;
+}
+
+export async function signReviewedAuthEntryWithBiometrics(
+  reviewId: string,
+  entryXdrBase64: string,
+  summary: string,
+): Promise<AuthEntrySignatureResult> {
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
+  return JSON.parse(
+    getBridge().signReviewedAuthEntryWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, entryXdrBase64),
+  ) as AuthEntrySignatureResult;
+}
+
+export async function fetchRecommendedFee(): Promise<number> {
+  return getBridge().fetchRecommendedFee(network());
+}
+
+export async function prepareFeeBump(
+  innerTxXdrBase64: string,
+  outerFeeStroops: number,
+): Promise<{ prepId: string; review: { operation: string; summary: string; feeXlm: string; network: string } }> {
+  const w = selectedWallet();
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  return JSON.parse(
+    await getBridge().prepareFeeBump(network(), w.name, innerTxXdrBase64, outerFeeStroops),
+  ) as { prepId: string; review: { operation: string; summary: string; feeXlm: string; network: string } };
 }

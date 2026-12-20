@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.19.0",
-  "build": 20,
+  "version": "0.20.0",
+  "build": 21,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -79,6 +79,52 @@
             "GET"
           ],
           "pathPrefix": "/api/v3/simple/price"
+        },
+        {
+          "host": "mainnet.sorobanrpc.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "pathPrefix": "/"
+        },
+        {
+          "host": "rpc.mainnet.stellar.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "pathPrefix": "/"
+        },
+        {
+          "host": "relay.walletconnect.org",
+          "schemes": [
+            "https",
+            "wss"
+          ],
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "pathPrefix": "/"
+        },
+        {
+          "host": "relay.walletconnect.com",
+          "schemes": [
+            "https",
+            "wss"
+          ],
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "pathPrefix": "/"
         }
       ]
     },
@@ -155,5 +201,17 @@
         "ring": "#00CA8A"
       }
     }
+  },
+  "localizedNames": {
+    "zh-Hans": "Fresnica",
+    "zh-Hant": "Fresnica"
+  },
+  "schemes": [
+    "web+stellar",
+    "fresnica",
+    "wc"
+  ],
+  "android": {
+    "allowBackup": false
   }
 }

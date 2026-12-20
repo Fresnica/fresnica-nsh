@@ -54,10 +54,11 @@ export function SwapScreen() {
 
   effect(() => {
     const pre = swapPrefillAsset();
-    if (pre) {
+    if (!pre) return;
+    queueMicrotask(() => {
       swapPrefillAsset.set(null);
       sendAsset.set(pre);
-    }
+    });
   });
 
   const pickerOptions = computed(() => {

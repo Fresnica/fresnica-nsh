@@ -12,6 +12,7 @@ const DAPP_GRANTS: TableDefinition<&str, &str> = TableDefinition::new("dapp_gran
 const CACHE: TableDefinition<&str, &str> = TableDefinition::new("cache");
 const CONTRACT_ASSETS: TableDefinition<&str, &str> = TableDefinition::new("contract_assets");
 const APP_PREFS: TableDefinition<&str, &str> = TableDefinition::new("app_prefs");
+const WC_SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("wc_sessions");
 const MAX_CONTRACT_ASSETS: usize = 50;
 
 static DB_POOL: OnceLock<Mutex<HashMap<PathBuf, Arc<Database>>>> = OnceLock::new();
@@ -127,6 +128,7 @@ impl DappStore {
             write_txn.open_table(CACHE).map_err(|e| e.to_string())?;
             write_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
             write_txn.open_table(APP_PREFS).map_err(|e| e.to_string())?;
+            write_txn.open_table(WC_SESSIONS).map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| format!("init commit: {e}"))?;
         Ok(())
@@ -385,6 +387,37 @@ impl DappStore {
         }
         write_txn.commit().map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn list_wc_sessions(&self) -> Result<Vec<String>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(WC_SESSIONS).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for entry in table.iter().map_err(|e| e.to_string())? {
+            let (_, v) = entry.map_err(|e| e.to_string())?;
+            out.push(v.value().to_owned());
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_wc_session(&self, topic: &str, value_json: &str) -> Result<(), String> {
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(WC_SESSIONS).map_err(|e| e.to_string())?;
+            table.insert(topic, value_json).map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn remove_wc_session(&self, topic: &str) -> Result<bool, String> {
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        let existed = {
+            let mut table = write_txn.open_table(WC_SESSIONS).map_err(|e| e.to_string())?;
+            table.remove(topic).map_err(|e| e.to_string())?.is_some()
+        };
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(existed)
     }
 }
 

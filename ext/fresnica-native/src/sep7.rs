@@ -65,9 +65,64 @@ pub fn parse_sep7_uri(raw: &str) -> Result<serde_json::Value, String> {
             "destination": trimmed,
         }));
     }
+    if let Some(tx_rest) = trimmed.strip_prefix("web+stellar:tx?") {
+        let mut xdr = None;
+        let mut network_passphrase_opt = None;
+        let mut msg = None;
+        let mut origin_domain = None;
+        for part in tx_rest.split('&') {
+            if part.is_empty() {
+                continue;
+            }
+            let (k, v) = part.split_once('=').unwrap_or((part, ""));
+            let val = percent_decode(v)?;
+            match k {
+                "callback" => {
+                    return Err("SEP-0007 callback parameter is rejected by security policy".to_owned());
+                }
+                "xdr" => {
+                    if val.trim().is_empty() || val.len() > 200_000 {
+                        return Err("invalid xdr in SEP-0007 tx URI".to_owned());
+                    }
+                    xdr = Some(val.trim().to_owned());
+                }
+                "network_passphrase" => network_passphrase_opt = Some(val),
+                "msg" => msg = Some(val),
+                "origin_domain" => origin_domain = Some(val),
+                _ => {}
+            }
+        }
+        let xdr_b64 = xdr.ok_or_else(|| "SEP-0007 tx URI missing xdr".to_owned())?;
+        let inferred_network = match network_passphrase_opt.as_deref() {
+            Some("Test SDF Network ; September 2015") => Some("testnet"),
+            Some("Public Global Stellar Network ; September 2015") => Some("mainnet"),
+            Some(_) => return Err("unsupported network_passphrase in SEP-0007 tx URI".to_owned()),
+            None => None,
+        };
+        // Validate XDR bounds & structure immediately via decode
+        let raw_bytes = STANDARD
+            .decode(&xdr_b64)
+            .map_err(|e| format!("invalid base64 xdr in SEP-0007 tx URI: {e}"))?;
+        let _ = TransactionEnvelope::from_xdr(
+            &raw_bytes,
+            Limits {
+                depth: 500,
+                len: raw_bytes.len(),
+            },
+        )
+        .map_err(|e| format!("invalid TransactionEnvelope XDR in SEP-0007 tx URI: {e}"))?;
+        return Ok(json!({
+            "kind": "tx",
+            "xdr": xdr_b64,
+            "network": inferred_network,
+            "networkPassphrase": network_passphrase_opt,
+            "message": msg,
+            "originDomain": origin_domain,
+        }));
+    }
     let rest = trimmed
         .strip_prefix("web+stellar:pay?")
-        .ok_or_else(|| "unsupported URI (expected G... or web+stellar:pay?...)".to_owned())?;
+        .ok_or_else(|| "unsupported URI (expected G..., web+stellar:pay?..., or web+stellar:tx?...)".to_owned())?;
     let mut destination = None;
     let mut amount = None;
     let mut memo = None;

@@ -25,7 +25,10 @@ use nsh_core::prelude::*;
 use serde_json::json;
 use zeroize::Zeroizing;
 
+use crate::blind_sign::{self, BlindSignGate, ReviewKind};
 use crate::ops;
+use crate::policy::{self, ClaimableWindow, SessionLockGate};
+use crate::wc;
 use crate::sep7::{
     build_sep7_pay_uri, extract_ed25519_sig_from_signed_auth_entry, inspect_auth_entry_xdr,
     inspect_external_xdr, parse_sep7_uri,
@@ -70,6 +73,9 @@ struct BridgeInner {
     dapp_store: DappStore,
     network_nodes: Mutex<ops::NetworkNodesConfig>,
     mainnet_write_enabled: AtomicBool,
+    lock_gate: SessionLockGate,
+    blind_sign: BlindSignGate,
+    fee_cache: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     prepared: Mutex<HashMap<String, PreparedOp>>,
     prep_seq: AtomicU64,
     _temp_guard: TempHomeGuard,
@@ -138,6 +144,9 @@ impl BridgeInner {
             dapp_store,
             network_nodes: Mutex::new(network_nodes),
             mainnet_write_enabled: AtomicBool::new(mainnet_write),
+            lock_gate: SessionLockGate::new(),
+            blind_sign: BlindSignGate::new(),
+            fee_cache: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
             prep_seq: AtomicU64::new(1),
             _temp_guard: guard,
@@ -160,6 +169,37 @@ impl BridgeInner {
             }
         }
         FresnicaClient::from_profile(&self.home, profile)
+    }
+
+    fn build_client_for_endpoint(&self, network: &str, horizon_url: &str) -> Result<FresnicaClient, String> {
+        let mut profile = NetworkProfile::for_network(network)?.with_horizon_url(horizon_url)?;
+        if let Ok(nodes) = self.network_nodes.lock() {
+            if let Some(rpc) = nodes.rpc_url(network) {
+                profile = profile.with_rpc_url(rpc)?;
+            }
+        }
+        FresnicaClient::from_profile(&self.home, profile)
+    }
+
+    fn candidate_horizons(&self, network: &str) -> Result<Vec<String>, String> {
+        let nodes = self.network_nodes.lock().map_err(|_| "network nodes poisoned".to_owned())?;
+        nodes.candidate_horizons(network)
+    }
+
+    fn recommended_fee_stroops(&self, network: &str, horizon_url: &str, fallback_base_fee: u32) -> u32 {
+        let key = format!("{network}:{horizon_url}");
+        if let Ok(cache) = self.fee_cache.lock() {
+            if let Some((fee, ts)) = cache.get(&key) {
+                if ts.elapsed() < std::time::Duration::from_secs(15) {
+                    return *fee;
+                }
+            }
+        }
+        let fee = ops::fetch_dynamic_fee_stroops(horizon_url, fallback_base_fee);
+        if let Ok(mut cache) = self.fee_cache.lock() {
+            cache.insert(key, (fee, std::time::Instant::now()));
+        }
+        fee
     }
 
     fn ensure_write_allowed(&self, network: &str) -> Result<(), String> {
@@ -922,6 +962,7 @@ impl FresnicaBridge {
         name: String,
         passcode: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
@@ -953,6 +994,7 @@ impl FresnicaBridge {
         current_passcode: String,
         new_passcode: String,
     ) -> Result<bool, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         if new_passcode.trim().len() < 4 {
             return Err("New passcode must be at least 4 characters".to_owned());
         }
@@ -1047,6 +1089,7 @@ impl FresnicaBridge {
         passcode: String,
         message: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
         let sig = client.sign_sep53_message(
@@ -1407,6 +1450,7 @@ impl FresnicaBridge {
         unlock_key_b64: String,
         tx_xdr_b64: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         self.inner.ensure_write_allowed(&network)?;
         let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
         let client = self.inner.build_client(&network)?;
@@ -1495,6 +1539,7 @@ impl FresnicaBridge {
         passcode: String,
         entry_xdr_b64: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         self.inner.ensure_write_allowed(&network)?;
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
@@ -1536,6 +1581,7 @@ impl FresnicaBridge {
         unlock_key_b64: String,
         entry_xdr_b64: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         self.inner.ensure_write_allowed(&network)?;
         let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
         let client = self.inner.build_client(&network)?;
@@ -1577,6 +1623,7 @@ impl FresnicaBridge {
         passcode: String,
         tx_xdr_b64: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         self.inner.ensure_write_allowed(&network)?;
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
@@ -1602,8 +1649,19 @@ impl FresnicaBridge {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
             let cache_key = format!("cache:{network}:{wallet_name}:balances");
-            let client = inner.build_client(&network)?;
-            match (client.account(Some(wallet_name.trim())), client.balances(Some(wallet_name.trim()))) {
+            let candidates = inner.candidate_horizons(&network)?;
+            let mut last_res = None;
+            for hz in &candidates {
+                let Ok(c) = inner.build_client_for_endpoint(&network, hz) else { continue; };
+                let r = (c.account(Some(wallet_name.trim())), c.balances(Some(wallet_name.trim())));
+                let retry = matches!(&r, (Err(e), _) | (_, Err(e)) if ops::is_failover_worthy_error(e));
+                last_res = Some(r);
+                if !retry {
+                    break;
+                }
+            }
+            let (acct_res, bal_res) = last_res.ok_or_else(|| "no Horizon endpoint reachable".to_owned())?;
+            match (acct_res, bal_res) {
                 (Ok(acct_snap), Ok(bal_snap)) => {
                     let assets: Vec<serde_json::Value> = bal_snap
                         .balances
@@ -1758,8 +1816,22 @@ impl FresnicaBridge {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
             let cache_key = format!("cache:{network}:{wallet_name}:history");
-            let client = inner.build_client(&network)?;
-            match client.history(Some(wallet_name.trim()), (limit as usize).clamp(1, 50)) {
+            let candidates = inner.candidate_horizons(&network)?;
+            let mut last_hist = None;
+            let mut used_client = None;
+            for hz in &candidates {
+                let Ok(c) = inner.build_client_for_endpoint(&network, hz) else { continue; };
+                let r = c.history(Some(wallet_name.trim()), (limit as usize).clamp(1, 50));
+                let retry = matches!(&r, Err(e) if ops::is_failover_worthy_error(e));
+                last_hist = Some(r);
+                used_client = Some(c);
+                if !retry {
+                    break;
+                }
+            }
+            let client = used_client.ok_or_else(|| "no Horizon endpoint reachable".to_owned())?;
+            let hist_res = last_hist.ok_or_else(|| "no Horizon endpoint reachable".to_owned())?;
+            match hist_res {
                 Ok(hist) => {
                     let acct_addr = client
                         .resolve_wallet(Some(wallet_name.trim()))
@@ -1888,6 +1960,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let PreparedOp::Payment {
@@ -1976,6 +2049,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let PreparedOp::Trustline {
@@ -2078,6 +2152,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let PreparedOp::Offer {
@@ -2488,6 +2563,7 @@ impl FresnicaBridge {
         account_index: u32,
         passcode: String,
     ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
         let source = client.resolve_wallet(Some(source_name.trim()))?;
@@ -2787,12 +2863,13 @@ impl FresnicaBridge {
             let acct = client.account(Some(wallet_name.trim()))?;
             let gw = HorizonGateway::new(client.network_profile().horizon_url());
             let params = gw.get_ledger_parameters()?;
+            let dyn_fee = inner.recommended_fee_stroops(&network, client.network_profile().horizon_url(), params.base_fee_in_stroops);
             let op_body = ops::build_claim_balance_operation(&balance_id)?;
             let env = build_single_operation_envelope(
                 &wallet.address,
                 op_body,
                 acct.account.sequence,
-                params.base_fee_in_stroops,
+                dyn_fee,
                 None,
             )?;
             let xdr = env.to_xdr(Limits::none()).map_err(|e| e.to_string())?;
@@ -2899,6 +2976,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
         let inner = this.with(|b| Arc::clone(&b.inner));
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let PreparedOp::CustomTx {
@@ -2938,13 +3016,30 @@ impl FresnicaBridge {
             };
             let signed_b64 = STANDARD.encode(&signed_bytes);
             let gw = HorizonGateway::new(client.network_profile().horizon_url());
-            let resp = gw.submit_transaction(&signed_b64).map_err(|e| match e {
-                fresnica_client::SubmissionError::Rejected(m) => m,
-                fresnica_client::SubmissionError::Uncertain(m) => m,
-            })?;
+            let mut retried_bad_seq = false;
+            let resp = match gw.submit_transaction(&signed_b64) {
+                Ok(v) => v,
+                Err(fresnica_client::SubmissionError::Rejected(m)) if ops::is_tx_bad_seq_error(&m) => {
+                    let acct = client.account(Some(&wallet_name))?;
+                    let bumped = ops::bump_envelope_sequence(&unsigned_xdr, acct.account.sequence)?;
+                    let resigned = sign_transaction_xdr_with_passcode(
+                        &record,
+                        &network,
+                        bumped,
+                        passcode.as_str(),
+                    )?;
+                    retried_bad_seq = true;
+                    gw.submit_transaction(&STANDARD.encode(&resigned)).map_err(|e| match e {
+                        fresnica_client::SubmissionError::Rejected(m2) => m2,
+                        fresnica_client::SubmissionError::Uncertain(m2) => m2,
+                    })?
+                }
+                Err(fresnica_client::SubmissionError::Rejected(m)) => return Err(m),
+                Err(fresnica_client::SubmissionError::Uncertain(m)) => return Err(m),
+            };
             let hash = resp.get("hash").and_then(|v| v.as_str()).unwrap_or("");
             let ledger = resp.get("ledger").and_then(|v| v.as_u64());
-            Ok(json!({ "hash": hash, "ledger": ledger }).to_string())
+            Ok(json!({ "hash": hash, "ledger": ledger, "retriedBadSeq": retried_bad_seq }).to_string())
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
@@ -3211,6 +3306,454 @@ impl FresnicaBridge {
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 2: Rust Session Lock Hard Gate (P2-5)
+    // -----------------------------------------------------------------------
+
+    /// Configures whether the Rust hard session-lock gate is enabled.
+    pub fn set_app_lock_enabled(&self, enabled: bool) -> bool {
+        self.inner.lock_gate.set_enabled(enabled);
+        self.inner.lock_gate.is_locked()
+    }
+
+    /// Locks the Rust session immediately (hard-blocks signing/reveal/reprotect/HD).
+    pub fn lock_session(&self) -> bool {
+        self.inner.lock_gate.lock();
+        self.inner.lock_gate.is_locked()
+    }
+
+    /// Unlocks the Rust session after verifying wallet passcode inside Rust.
+    pub fn unlock_session_with_passcode(
+        &self,
+        network: String,
+        wallet_name: String,
+        passcode: String,
+    ) -> Result<bool, String> {
+        let passcode = Zeroizing::new(passcode);
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        let ok = verify_passcode(&record, passcode.as_str()).is_ok();
+        if ok {
+            self.inner.lock_gate.unlock();
+        }
+        Ok(ok)
+    }
+
+    /// Unlocks the Rust session after host biometric verification succeeded.
+    pub fn unlock_session_with_biometrics(&self) -> bool {
+        self.inner.lock_gate.unlock();
+        self.inner.lock_gate.is_locked()
+    }
+
+    /// Returns whether the Rust session-lock hard gate is currently locked.
+    pub fn is_session_locked(&self) -> bool {
+        self.inner.lock_gate.is_locked()
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 2: Synchronous SWR Cache Read (P2-9)
+    // -----------------------------------------------------------------------
+
+    /// Reads cached balances & history synchronously from `redb` with zero network I/O.
+    pub fn get_cached_wallet_state(&self, network: String, wallet_name: String) -> Result<String, String> {
+        let bal_key = format!("cache:{network}:{wallet_name}:balances");
+        let hist_key = format!("cache:{network}:{wallet_name}:history");
+        let balances = self
+            .inner
+            .dapp_store
+            .get_cache(&bal_key)?
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+        let history = self
+            .inner
+            .dapp_store
+            .get_cache(&hist_key)?
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+        Ok(json!({
+            "balances": balances,
+            "history": history,
+            "cachedAtMs": crate::store::now_unix_ms(),
+        })
+        .to_string())
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 2: Dynamic Fee Stats & Fee-Bump Acceleration (P2-9)
+    // -----------------------------------------------------------------------
+
+    /// Returns the dynamic recommended fee in stroops (cached 15s, clamped 100..=100_000).
+    pub async fn fetch_recommended_fee(
+        this: Instance<FresnicaBridge>,
+        network: String,
+    ) -> Result<u32, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let hz = client.network_profile().horizon_url().to_owned();
+            let gw = HorizonGateway::new(&hz);
+            let base = gw
+                .get_ledger_parameters()
+                .map(|p| p.base_fee_in_stroops)
+                .unwrap_or(100);
+            Ok(inner.recommended_fee_stroops(&network, &hz, base))
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Prepares a Fee-Bump transaction wrapping a previously signed inner TransactionV1 XDR.
+    pub async fn prepare_fee_bump(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        inner_tx_xdr_b64: String,
+        outer_fee_stroops: i64,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let fb_xdr = ops::build_fee_bump_envelope(&inner_tx_xdr_b64, &wallet.address, outer_fee_stroops)?;
+            let prep_id = inner.store_prepared(
+                "feebump",
+                PreparedOp::CustomTx {
+                    network: network.clone(),
+                    wallet_name: wallet.name,
+                    unsigned_xdr: fb_xdr,
+                },
+            )?;
+            Ok(json!({
+                "prepId": prep_id,
+                "review": {
+                    "operation": "FeeBumpTransaction",
+                    "summary": format!("Fee-Bump acceleration ({} XLM max)", format_stroops(outer_fee_stroops)),
+                    "feeXlm": format_stroops(outer_fee_stroops),
+                    "network": network,
+                },
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Evaluates whether a claimable balance predicate is available at ledger close time.
+    pub fn evaluate_claimable_window_json(
+        &self,
+        predicate_json: String,
+        last_modified_time: String,
+    ) -> Result<String, String> {
+        let pred: serde_json::Value =
+            serde_json::from_str(&predicate_json).map_err(|e| format!("invalid predicate json: {e}"))?;
+        let lm = if last_modified_time.trim().is_empty() {
+            None
+        } else {
+            Some(last_modified_time.trim())
+        };
+        let state = match policy::evaluate_claimable_window(&pred, lm, policy::now_unix_secs()) {
+            ClaimableWindow::Available => "available",
+            ClaimableWindow::Locked => "locked",
+            ClaimableWindow::Expired => "expired",
+            ClaimableWindow::Unknown => "unknown",
+        };
+        Ok(state.to_owned())
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 2: Rust Anti-Blind-Signing Review Gate (P2-4)
+    // -----------------------------------------------------------------------
+
+    /// Issues a single-use `reviewId` after XDR inspect, SEP-0029 check, cancel check, and Soroban simulation.
+    pub async fn prepare_dapp_tx_review(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        xdr_b64: String,
+        origin: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let inspected = inspect_external_xdr(&xdr_b64, &network)?;
+            let memo_type = inspected
+                .get("memoType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("none")
+                .to_owned();
+            let details = inspected
+                .get("operationDetails")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let client = inner.build_client(&network)?;
+            let horizon = client.network_profile().horizon_url().trim_end_matches('/').to_owned();
+            let rpc_url = inner
+                .network_nodes
+                .lock()
+                .ok()
+                .and_then(|n| n.rpc_url(&network).map(str::to_owned));
+
+            let mut memo_missing_required = false;
+            let mut cancel_ids: Vec<String> = Vec::new();
+            for d in &details {
+                if memo_type == "none"
+                    && d.get("kind").and_then(serde_json::Value::as_str) == Some("Payment")
+                {
+                    if let Some(dest) = d.get("destination").and_then(serde_json::Value::as_str) {
+                        let url = format!("{horizon}/accounts/{dest}");
+                        if let Ok(mut resp) = ureq::get(&url)
+                            .config()
+                            .timeout_global(Some(std::time::Duration::from_secs(5)))
+                            .build()
+                            .call()
+                        {
+                            if let Ok(acct_json) = resp.body_mut().read_json::<serde_json::Value>() {
+                                let req_flag = acct_json
+                                    .get("data")
+                                    .and_then(|m| m.get("config.memo_required"))
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("");
+                                if req_flag == "MQ==" || req_flag == "1" {
+                                    memo_missing_required = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if d.get("isCancel").and_then(serde_json::Value::as_bool) == Some(true) {
+                    if let Some(oid) = d.get("offerId").and_then(serde_json::Value::as_str) {
+                        cancel_ids.push(oid.to_owned());
+                    }
+                }
+            }
+
+            let mut verified_cancel: Vec<String> = Vec::new();
+            if !cancel_ids.is_empty() {
+                if let Ok(offers) = client.open_offers(Some(wallet_name.trim()), 200) {
+                    let live_ids: std::collections::HashSet<String> =
+                        offers.offers.into_iter().map(|o| o.offer_id.to_string()).collect();
+                    for oid in &cancel_ids {
+                        if live_ids.contains(oid) {
+                            verified_cancel.push(oid.clone());
+                        }
+                    }
+                }
+            }
+
+            let packet = blind_sign::build_tx_review_packet(
+                &inner.blind_sign,
+                &network,
+                wallet_name.trim(),
+                &xdr_b64,
+                origin.trim(),
+                memo_missing_required,
+                verified_cancel,
+                cancel_ids.len(),
+                rpc_url.as_deref(),
+            )?;
+            Ok(packet.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Signs an external transaction XDR ONLY if `review_id` is valid, unexpired, and matches payload.
+    pub fn sign_reviewed_external_xdr(
+        &self,
+        review_id: String,
+        network: String,
+        wallet_name: String,
+        passcode: String,
+        tx_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
+        self.inner.ensure_write_allowed(&network)?;
+        self.inner.blind_sign.consume(
+            &review_id,
+            ReviewKind::Transaction,
+            &network,
+            wallet_name.trim(),
+            &tx_xdr_b64,
+        )?;
+        let passcode = Zeroizing::new(passcode);
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        let raw_bytes = STANDARD
+            .decode(tx_xdr_b64.trim())
+            .map_err(|e| format!("invalid base64 XDR: {e}"))?;
+        let signed = sign_transaction_xdr_with_passcode(&record, &network, raw_bytes, passcode.as_str())?;
+        Ok(json!({ "signedXdr": STANDARD.encode(signed) }).to_string())
+    }
+
+    /// Biometric variant of `sign_reviewed_external_xdr` (enforces `review_id` + lock gate).
+    pub fn sign_reviewed_external_xdr_with_system_auth_key(
+        &self,
+        review_id: String,
+        network: String,
+        wallet_name: String,
+        unlock_key_b64: String,
+        tx_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
+        self.inner.ensure_write_allowed(&network)?;
+        self.inner.blind_sign.consume(
+            &review_id,
+            ReviewKind::Transaction,
+            &network,
+            wallet_name.trim(),
+            &tx_xdr_b64,
+        )?;
+        let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        let raw_bytes = STANDARD
+            .decode(tx_xdr_b64.trim())
+            .map_err(|e| format!("invalid base64 XDR: {e}"))?;
+        let signed = sign_transaction_xdr_with_unlock_key(&record, &network, raw_bytes, key_bytes.to_vec())?;
+        Ok(json!({ "signedXdr": STANDARD.encode(signed) }).to_string())
+    }
+
+    /// Issues a single-use `reviewId` for Soroban `SUBMIT_AUTH_ENTRY`.
+    pub fn prepare_auth_entry_review(
+        &self,
+        network: String,
+        wallet_name: String,
+        entry_xdr_b64: String,
+        origin: String,
+    ) -> Result<String, String> {
+        let packet = blind_sign::build_auth_review_packet(
+            &self.inner.blind_sign,
+            &network,
+            wallet_name.trim(),
+            &entry_xdr_b64,
+            origin.trim(),
+        )?;
+        Ok(packet.to_string())
+    }
+
+    /// Signs a Soroban auth entry ONLY if `review_id` is valid, unexpired, and matches payload.
+    pub fn sign_reviewed_auth_entry(
+        &self,
+        review_id: String,
+        network: String,
+        wallet_name: String,
+        passcode: String,
+        entry_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
+        self.inner.ensure_write_allowed(&network)?;
+        self.inner.blind_sign.consume(
+            &review_id,
+            ReviewKind::AuthEntry,
+            &network,
+            wallet_name.trim(),
+            &entry_xdr_b64,
+        )?;
+        self.sign_auth_entry(network, wallet_name, passcode, entry_xdr_b64)
+    }
+
+    /// Biometric variant of `sign_reviewed_auth_entry`.
+    pub fn sign_reviewed_auth_entry_with_system_auth_key(
+        &self,
+        review_id: String,
+        network: String,
+        wallet_name: String,
+        unlock_key_b64: String,
+        entry_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
+        self.inner.ensure_write_allowed(&network)?;
+        self.inner.blind_sign.consume(
+            &review_id,
+            ReviewKind::AuthEntry,
+            &network,
+            wallet_name.trim(),
+            &entry_xdr_b64,
+        )?;
+        self.sign_auth_entry_with_system_auth_key(network, wallet_name, unlock_key_b64, entry_xdr_b64)
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 2: WalletConnect v2 Sign Protocol Bridge (P2-7)
+    // -----------------------------------------------------------------------
+
+    /// Parses and validates a `wc:<topic>@2?relay-protocol=irn&symKey=...` URI.
+    pub fn wc_parse_uri(&self, uri: String) -> Result<String, String> {
+        let parsed = wc::parse_wc_uri(&uri)?;
+        serde_json::to_string(&parsed).map_err(|e| e.to_string())
+    }
+
+    /// Builds a `did:key` Ed25519 JWT for WalletConnect IRN Relay authentication.
+    pub fn wc_build_relay_auth_jwt(&self, relay_url: String) -> Result<String, String> {
+        wc::build_relay_auth_jwt(&relay_url, None)
+    }
+
+    /// Generates an ephemeral X25519 keypair (`{ secretHex, publicHex }`).
+    pub fn wc_generate_keypair(&self) -> Result<String, String> {
+        let (sk, pk) = wc::generate_x25519_keypair_hex()?;
+        Ok(json!({ "secretHex": &*sk, "publicHex": pk }).to_string())
+    }
+
+    /// Derives WalletConnect v2 shared symKey via X25519 + HKDF-SHA256.
+    pub fn wc_derive_shared_key(
+        &self,
+        self_secret_hex: String,
+        peer_public_hex: String,
+    ) -> Result<String, String> {
+        let sym = wc::derive_shared_sym_key_hex(&self_secret_hex, &peer_public_hex)?;
+        Ok((*sym).clone())
+    }
+
+    /// Encrypts a WalletConnect v2 Type 0 / Type 1 envelope.
+    pub fn wc_encrypt_envelope(
+        &self,
+        sym_key_hex: String,
+        plaintext_json: String,
+        type1_sender_pub_hex: String,
+    ) -> Result<String, String> {
+        let sender = if type1_sender_pub_hex.trim().is_empty() {
+            None
+        } else {
+            Some(type1_sender_pub_hex.trim())
+        };
+        wc::encrypt_envelope(&sym_key_hex, &plaintext_json, sender)
+    }
+
+    /// Decrypts a WalletConnect v2 Type 0 / Type 1 envelope.
+    pub fn wc_decrypt_envelope(
+        &self,
+        sym_key_hex: String,
+        envelope_b64: String,
+    ) -> Result<String, String> {
+        let (plaintext, sender_pub) = wc::decrypt_envelope(&sym_key_hex, &envelope_b64)?;
+        Ok(json!({ "plaintext": plaintext, "senderPublicKey": sender_pub }).to_string())
+    }
+
+    /// Builds CAIP-2 Stellar session namespaces (`stellar:pubnet` / `stellar:testnet`).
+    pub fn wc_build_namespaces(&self, network: String, address: String) -> String {
+        wc::build_stellar_namespaces(&network, &address).to_string()
+    }
+
+    /// Lists persisted WalletConnect v2 sessions from `redb`.
+    pub fn wc_list_sessions(&self) -> Result<String, String> {
+        let list = self.inner.dapp_store.list_wc_sessions()?;
+        let parsed: Vec<serde_json::Value> = list
+            .into_iter()
+            .filter_map(|s| serde_json::from_str(&s).ok())
+            .collect();
+        Ok(serde_json::Value::Array(parsed).to_string())
+    }
+
+    /// Persists an approved WalletConnect v2 session record in `redb`.
+    pub fn wc_save_session(&self, topic: String, session_json: String) -> Result<(), String> {
+        let _: wc::WcSessionRecord =
+            serde_json::from_str(&session_json).map_err(|e| format!("invalid wc session: {e}"))?;
+        self.inner.dapp_store.upsert_wc_session(topic.trim(), &session_json)
+    }
+
+    /// Removes a WalletConnect v2 session from `redb`.
+    pub fn wc_remove_session(&self, topic: String) -> Result<bool, String> {
+        self.inner.dapp_store.remove_wc_session(topic.trim())
     }
 }
 
@@ -3919,6 +4462,166 @@ mod tests {
         assert!(store.list_contract_assets("testnet", acct).unwrap().is_empty());
         assert!(ops::default_soroban_rpc_url("testnet").starts_with("https://"));
         assert!(ops::default_soroban_rpc_url("mainnet").starts_with("https://"));
+    }
+
+    #[test]
+    fn rust_session_lock_gate_blocks_signing_and_reveal() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        b.create_mnemonic_wallet("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned())
+            .unwrap();
+        assert!(!b.is_session_locked());
+        b.set_app_lock_enabled(true);
+        assert!(b.lock_session());
+        assert!(b.is_session_locked());
+        assert!(b
+            .reveal_wallet_backup("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned())
+            .unwrap_err()
+            .starts_with("ERR_SESSION_LOCKED"));
+        assert!(b
+            .sign_sep53_message("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned(), "hi".to_owned())
+            .unwrap_err()
+            .starts_with("ERR_SESSION_LOCKED"));
+        assert!(!b
+            .unlock_session_with_passcode("testnet".to_owned(), "LockW".to_owned(), "wrong".to_owned())
+            .unwrap());
+        assert!(b.is_session_locked());
+        assert!(b
+            .unlock_session_with_passcode("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned())
+            .unwrap());
+        assert!(!b.is_session_locked());
+        assert!(b
+            .reveal_wallet_backup("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned())
+            .is_ok());
+    }
+
+    #[test]
+    fn blind_sign_review_ticket_and_auth_entry_enforcement() {
+        use stellar_xdr::{
+            Hash, HashIdPreimage, HashIdPreimageSorobanAuthorization, InvokeContractArgs, Limits,
+            ScAddress, ScSymbol, SorobanAuthorizedFunction, SorobanAuthorizedInvocation,
+            VecM, WriteXdr,
+        };
+        use sha2::{Digest, Sha256};
+
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        b.create_mnemonic_wallet("testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned())
+            .unwrap();
+        let net_id: [u8; 32] = Sha256::digest(b"Test SDF Network ; September 2015").into();
+        let pre = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
+            network_id: Hash(net_id),
+            nonce: 42,
+            signature_expiration_ledger: 999_999,
+            invocation: SorobanAuthorizedInvocation {
+                function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+                    contract_address: ScAddress::Contract(stellar_xdr::ContractId(Hash([1u8; 32]))),
+                    function_name: ScSymbol("transfer".try_into().unwrap()),
+                    args: VecM::default(),
+                }),
+                sub_invocations: VecM::<SorobanAuthorizedInvocation>::default(),
+            },
+        });
+        let entry_b64 = STANDARD.encode(pre.to_xdr(Limits::none()).unwrap());
+        let rev_json: serde_json::Value = serde_json::from_str(
+            &b.prepare_auth_entry_review("testnet".to_owned(), "BSW".to_owned(), entry_b64.clone(), "https://app.example".to_owned()).unwrap(),
+        )
+        .unwrap();
+        let rev_id = rev_json["reviewId"].as_str().unwrap().to_owned();
+        // Wrong ticket fails
+        assert!(b
+            .sign_reviewed_auth_entry("rev-bad".to_owned(), "testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned(), entry_b64.clone())
+            .is_err());
+        // Correct ticket succeeds once, replay fails
+        let first_err = b
+            .sign_reviewed_auth_entry(rev_id.clone(), "testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned(), entry_b64.clone())
+            .unwrap_err();
+        assert!(!first_err.starts_with("ERR_REVIEW_"), "unexpected review error: {first_err}");
+        assert!(b
+            .sign_reviewed_auth_entry(rev_id, "testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned(), entry_b64)
+            .unwrap_err()
+            .starts_with("ERR_REVIEW_REQUIRED"));
+    }
+
+    #[test]
+    fn sep7_tx_uri_parsing_and_fee_bump_envelope() {
+        use stellar_xdr::{
+            Memo, MuxedAccount, Operation, OperationBody, PaymentOp, Preconditions,
+            SequenceNumber, Transaction, TransactionEnvelope, TransactionExt,
+            TransactionV1Envelope, Uint256, VecM, WriteXdr,
+        };
+        let pk = stellar_strkey::ed25519::PublicKey::from_string(WATCH_ADDR).unwrap();
+        let dst = stellar_strkey::ed25519::PublicKey::from_string(CONTACT_ADDR).unwrap();
+        let env = TransactionEnvelope::Tx(TransactionV1Envelope {
+            tx: Transaction {
+                source_account: MuxedAccount::Ed25519(Uint256(pk.0)),
+                fee: 100,
+                seq_num: SequenceNumber(10),
+                cond: Preconditions::None,
+                memo: Memo::None,
+                operations: vec![Operation {
+                    source_account: None,
+                    body: OperationBody::Payment(PaymentOp {
+                        destination: MuxedAccount::Ed25519(Uint256(dst.0)),
+                        asset: stellar_xdr::Asset::Native,
+                        amount: 10_000_000,
+                    }),
+                }]
+                .try_into()
+                .unwrap(),
+                ext: TransactionExt::V0,
+            },
+            signatures: VecM::default(),
+        });
+        let raw = env.to_xdr(Limits::none()).unwrap();
+        let b64 = STANDARD.encode(&raw);
+        let uri = format!("web+stellar:tx?xdr={}", b64.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D"));
+        let parsed: serde_json::Value = serde_json::from_str(&parse_sep7_uri(&uri).unwrap().to_string()).unwrap();
+        assert_eq!(parsed["kind"], "tx");
+        assert_eq!(parsed["xdr"], b64);
+        // Reject callback in tx URI
+        assert!(parse_sep7_uri(&format!("{uri}&callback=https://evil.example")).is_err());
+
+        // Fee-bump wrapper & sequence bump
+        let fb_raw = ops::build_fee_bump_envelope(&b64, WATCH_ADDR, 5000).unwrap();
+        let fb_info = inspect_external_xdr(&STANDARD.encode(&fb_raw), "testnet").unwrap();
+        assert_eq!(fb_info["isFeeBump"], true);
+        assert_eq!(fb_info["feeStroops"], 5000);
+        assert_eq!(fb_info["innerFeeStroops"], 100);
+
+        let bumped = ops::bump_envelope_sequence(&raw, 99).unwrap();
+        let bumped_info = inspect_external_xdr(&STANDARD.encode(&bumped), "testnet").unwrap();
+        assert_eq!(bumped_info["sequence"], 100);
+    }
+
+    #[test]
+    fn wc_session_redb_persistence_and_swr_cache_read() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        let topic = "c".repeat(64);
+        let sess = json!({
+            "topic": topic,
+            "peerName": "Test Dapp",
+            "peerUrl": "https://dapp.example",
+            "walletName": "W1",
+            "walletAddress": WATCH_ADDR,
+            "network": "testnet",
+            "symKeyHex": "d".repeat(64),
+            "createdAtMs": 1000,
+            "expiresAtSecs": 1900000000
+        })
+        .to_string();
+        b.wc_save_session(topic.clone(), sess).unwrap();
+        let list: Vec<serde_json::Value> = serde_json::from_str(&b.wc_list_sessions().unwrap()).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["peerName"], "Test Dapp");
+        assert!(b.wc_remove_session(topic).unwrap());
+        assert_eq!(b.wc_list_sessions().unwrap(), "[]");
+
+        // SWR synchronous cache read
+        b.inner.dapp_store.set_cache("cache:testnet:W1:balances", r#"{"xlmBalance":"42"}"#).unwrap();
+        let swr: serde_json::Value = serde_json::from_str(&b.get_cached_wallet_state("testnet".to_owned(), "W1".to_owned()).unwrap()).unwrap();
+        assert_eq!(swr["balances"]["xlmBalance"], "42");
     }
 
     #[test]

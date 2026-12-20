@@ -1385,3 +1385,141 @@ pub fn read_soroban_contract_token(
         "balance": balance,
     }))
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2 P2-9: Multi-Node Failover, Dynamic /fee_stats, Fee-Bump Acceleration
+// ---------------------------------------------------------------------------
+
+impl NetworkNodesConfig {
+    /// Ordered candidate Horizon endpoints: active -> custom -> built-in default (deduped).
+    pub fn candidate_horizons(&self, network: &str) -> Result<Vec<String>, String> {
+        let active = self.active_horizon(network)?.to_owned();
+        let default = default_horizon_for(network)?.to_owned();
+        let custom = self.custom_list(network)?;
+        let mut out = vec![active];
+        for c in custom {
+            if !out.contains(c) {
+                out.push(c.clone());
+            }
+        }
+        if !out.contains(&default) {
+            out.push(default);
+        }
+        Ok(out)
+    }
+}
+
+pub fn is_failover_worthy_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("timeout")
+        || lower.contains("connection")
+        || lower.contains("dns")
+        || lower.contains("unreachable")
+        || lower.contains("502")
+        || lower.contains("503")
+        || lower.contains("504")
+        || lower.contains("429")
+        || lower.contains("io error")
+        || lower.contains("reset")
+}
+
+pub fn is_tx_bad_seq_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("tx_bad_seq")
+}
+
+/// Fetches Horizon `/fee_stats` recommended fee (p60 charged fee), clamped safely `100..=100_000`.
+pub fn fetch_dynamic_fee_stroops(horizon_url: &str, fallback_base_fee: u32) -> u32 {
+    let url = format!("{}/fee_stats", horizon_url.trim_end_matches('/'));
+    let resp = match ureq::get(&url)
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(4)))
+        .build()
+        .call()
+    {
+        Ok(r) => r,
+        Err(_) => return crate::policy::clamp_dynamic_fee_stroops(fallback_base_fee as u64),
+    };
+    let parsed: Value = match resp.into_body().read_json() {
+        Ok(v) => v,
+        Err(_) => return crate::policy::clamp_dynamic_fee_stroops(fallback_base_fee as u64),
+    };
+    let raw = parsed
+        .get("fee_charged")
+        .and_then(|fc| fc.get("p60").or_else(|| fc.get("p50")))
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(fallback_base_fee as u64);
+    crate::policy::clamp_dynamic_fee_stroops(raw.max(fallback_base_fee as u64))
+}
+
+/// Wraps a signed inner `TransactionV1Envelope` inside an unsigned `FeeBumpTransactionEnvelope`.
+pub fn build_fee_bump_envelope(
+    inner_tx_xdr_b64: &str,
+    fee_source_addr: &str,
+    outer_fee_stroops: i64,
+) -> Result<Vec<u8>, String> {
+    use stellar_xdr::{
+        FeeBumpTransaction, FeeBumpTransactionEnvelope, FeeBumpTransactionExt,
+        FeeBumpTransactionInnerTx, Limits, MuxedAccount, ReadXdr, TransactionEnvelope, WriteXdr,
+    };
+    if outer_fee_stroops < 200 || outer_fee_stroops > 50_000_000 {
+        return Err("outer fee must be between 200 and 50,000,000 stroops".to_owned());
+    }
+    let inner_bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        inner_tx_xdr_b64.trim(),
+    )
+    .map_err(|e| format!("invalid inner tx base64: {e}"))?;
+    let env = TransactionEnvelope::from_xdr(
+        &inner_bytes,
+        Limits {
+            depth: 500,
+            len: inner_bytes.len(),
+        },
+    )
+    .map_err(|e| format!("invalid inner TransactionEnvelope XDR: {e}"))?;
+    let inner_v1 = match env {
+        TransactionEnvelope::Tx(v1) => v1,
+        _ => return Err("fee-bump only wraps TransactionV1 envelopes".to_owned()),
+    };
+    if outer_fee_stroops <= inner_v1.tx.fee as i64 {
+        return Err(format!(
+            "outer fee ({outer_fee_stroops}) must exceed inner fee ({})",
+            inner_v1.tx.fee
+        ));
+    }
+    let pk = stellar_strkey::ed25519::PublicKey::from_string(fee_source_addr.trim())
+        .map_err(|_| "invalid fee source G... address".to_owned())?;
+    let fb = TransactionEnvelope::TxFeeBump(FeeBumpTransactionEnvelope {
+        tx: FeeBumpTransaction {
+            fee_source: MuxedAccount::Ed25519(stellar_xdr::Uint256(pk.0)),
+            fee: outer_fee_stroops,
+            inner_tx: FeeBumpTransactionInnerTx::Tx(inner_v1),
+            ext: FeeBumpTransactionExt::V0,
+        },
+        signatures: stellar_xdr::VecM::default(),
+    });
+    fb.to_xdr(Limits::none()).map_err(|e| e.to_string())
+}
+
+/// Replaces the sequence number on an unsigned `TransactionV1Envelope` with `fresh_seq + 1`
+/// (used for single auto-retry when Horizon rejects submission with `tx_bad_seq`).
+pub fn bump_envelope_sequence(unsigned_xdr: &[u8], fresh_seq: i64) -> Result<Vec<u8>, String> {
+    use stellar_xdr::{Limits, ReadXdr, SequenceNumber, TransactionEnvelope, WriteXdr};
+    let mut env = TransactionEnvelope::from_xdr(
+        unsigned_xdr,
+        Limits {
+            depth: 500,
+            len: unsigned_xdr.len(),
+        },
+    )
+    .map_err(|e| format!("invalid envelope XDR for seq bump: {e}"))?;
+    match &mut env {
+        TransactionEnvelope::Tx(v1) => {
+            v1.tx.seq_num = SequenceNumber(fresh_seq.saturating_add(1));
+        }
+        _ => return Err("sequence bump only supported for TransactionV1 envelopes".to_owned()),
+    }
+    env.to_xdr(Limits::none()).map_err(|e| e.to_string())
+}

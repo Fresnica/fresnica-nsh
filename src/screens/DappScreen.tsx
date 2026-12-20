@@ -14,6 +14,16 @@ import {
 import { Share } from "nsh-extra";
 import { BackHandler } from "nsh/mobile";
 import { t } from "../i18n";
+import { pendingWcPairUri } from "../state/deepLink";
+import {
+  approveWcProposal,
+  pairWalletConnectUri,
+  rejectWcProposal,
+  respondWcSignRequest,
+  wcConnecting,
+  wcPendingProposal,
+  wcPendingSign,
+} from "../state/walletConnect";
 import {
   buildBridgeReplyJs,
   buildNshFreighterInjectionScript,
@@ -48,7 +58,14 @@ import {
   grantDapp,
   inspectAuthEntryXdr,
   inspectExternalXdr,
+  prepareAuthEntryReview,
+  prepareDappTxReview,
   preflightDappTx,
+  signReviewedAuthEntry,
+  signReviewedAuthEntryWithBiometrics,
+  signReviewedExternalXdr,
+  signReviewedExternalXdrWithBiometrics,
+  type DappTxReviewPacket,
   isDappOriginGranted,
   network,
   recentDappUrls,
@@ -265,6 +282,12 @@ export function DappDiscoverScreen() {
   const scannerOpen = signal(false);
   const originInput = signal("https://app.stellar.org");
   const originError = signal<string | null>(null);
+  const wcOpen = signal(false);
+  const wcUriInput = signal("");
+  const wcError = signal<string | null>(null);
+  const wcSignPasscode = signal("");
+  const wcSignError = signal<string | null>(null);
+  const wcSignReview = signal<DappTxReviewPacket | null>(null);
   const dirBusy = signal(false);
   const menuTarget = signal<{
     name: string;
@@ -286,6 +309,30 @@ export function DappDiscoverScreen() {
       dirBusy.set(false);
     }
   };
+
+  effect(() => {
+    const req = wcPendingSign();
+    if (!req) return;
+    queueMicrotask(() => {
+      wcSignPasscode.set("");
+      wcSignError.set(null);
+      wcSignReview.set(null);
+      void prepareDappTxReview(req.xdr, req.peerUrl || req.peerName)
+        .then((pkt) => wcSignReview.set(pkt))
+        .catch((err) => wcSignError.set(err instanceof Error ? err.message : String(err)));
+    });
+  });
+
+  effect(() => {
+    const incomingWc = pendingWcPairUri();
+    if (!incomingWc) return;
+    queueMicrotask(() => {
+      pendingWcPairUri.set(null);
+      wcUriInput.set(incomingWc);
+      wcError.set(null);
+      wcOpen.set(true);
+    });
+  });
 
   effect(() => {
     const net = network();
@@ -631,6 +678,165 @@ export function DappDiscoverScreen() {
             />
           </View>
         </View>
+        <FresnicaButton
+          label={t("wc.pairButton")}
+          variant="secondary"
+          icon="link2"
+          onPress={() => {
+            addOpen.set(false);
+            wcError.set(null);
+            wcOpen.set(true);
+          }}
+        />
+      </BottomSheet>
+
+      <BottomSheet open={wcOpen()} title={t("wc.title")} onClose={() => wcOpen.set(false)}>
+        <FieldInput
+          label={t("wc.pairUriLabel")}
+          placeholder={t("wc.pairPlaceholder")}
+          value={wcUriInput()}
+          onChange={(v) => { wcUriInput.set(v); if (wcError()) wcError.set(null); }}
+        />
+        <If when={wcError()}>
+          {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
+        </If>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <FresnicaButton
+              label={wcConnecting() ? t("wc.pairing") : t("wc.pairAction")}
+              disabled={wcConnecting()}
+              onPress={() => {
+                void pairWalletConnectUri(wcUriInput())
+                  .then(() => { wcOpen.set(false); wcUriInput.set(""); })
+                  .catch(() => wcError.set(t("wc.invalidUri")));
+              }}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <FresnicaButton
+              label={t("wc.pairScanQr")}
+              variant="secondary"
+              icon="scanLine"
+              onPress={() => { wcOpen.set(false); scannerOpen.set(true); }}
+            />
+          </View>
+        </View>
+      </BottomSheet>
+
+      <BottomSheet
+        open={wcPendingProposal() !== null}
+        title={t("wc.proposalTitle")}
+        onClose={() => {
+          const prop = wcPendingProposal();
+          if (prop) rejectWcProposal(prop);
+        }}
+      >
+        <If when={wcPendingProposal()}>
+          {(prop) => (
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                {prop().peerName}
+              </Text>
+              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                {prop().peerUrl || prop().requiredChains.join(", ")}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton label={t("wc.reject")} variant="secondary" onPress={() => rejectWcProposal(prop())} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton label={t("wc.approve")} onPress={() => approveWcProposal(prop())} />
+                </View>
+              </View>
+            </View>
+          )}
+        </If>
+      </BottomSheet>
+
+      <BottomSheet
+        open={wcPendingSign() !== null}
+        title={t("dapps.sign.txTitle")}
+        onClose={() => {
+          const req = wcPendingSign();
+          wcSignPasscode.set("");
+          wcSignReview.set(null);
+          if (req) respondWcSignRequest(req, null);
+        }}
+      >
+        <If when={wcPendingSign()}>
+          {(req) => (
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                {req().peerName}
+              </Text>
+              <If when={wcSignReview()}>
+                {(pkt) => (
+                  <View style={{ gap: 4 }}>
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: pkt().riskLevel === "critical" || pkt().riskLevel === "high" ? appTheme().colors.negative : appTheme().colors.textSecondary }}>
+                      {`${t("dapps.sign.riskTitle")}: ${t(`risk.level.${pkt().riskLevel}`)}`}
+                    </Text>
+                    <Each of={pkt().riskCodes} key={(c) => c}>
+                      {(code) => (
+                        <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
+                          {t(`risk.${code()}`)}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                )}
+              </If>
+              <FieldInput
+                label={t("dapps.sign.passcode")}
+                placeholder={t("common.enterWalletPasscode")}
+                value={wcSignPasscode()}
+                masked={true}
+                onChange={(v) => wcSignPasscode.set(v)}
+              />
+              <If when={wcSignError()}>
+                {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
+              </If>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton
+                    label={t("dapps.permission.reject")}
+                    variant="secondary"
+                    onPress={() => {
+                      wcSignPasscode.set("");
+                      wcSignReview.set(null);
+                      respondWcSignRequest(req(), null);
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <FresnicaButton
+                    label={t("dapps.sign.approve")}
+                    onPress={() => {
+                      const pkt = wcSignReview();
+                      if (!pkt?.reviewId) {
+                        wcSignError.set(t("dapps.sign.reviewExpired"));
+                        return;
+                      }
+                      const pass = wcSignPasscode();
+                      if (!pass.trim()) {
+                        wcSignError.set(t("common.enterWalletPasscode"));
+                        return;
+                      }
+                      try {
+                        const signed = signReviewedExternalXdr(pkt.reviewId, pass, req().xdr).signedXdr;
+                        wcSignPasscode.set("");
+                        wcSignReview.set(null);
+                        respondWcSignRequest(req(), signed);
+                      } catch (err) {
+                        wcSignPasscode.set("");
+                        wcSignError.set(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                  />
+                </View>
+              </View>
+            </View>
+          )}
+        </If>
       </BottomSheet>
 
       {/* Official-style DappDetailSheet */}
@@ -775,6 +981,7 @@ export function DappBrowserScreen() {
   const pendingSign = signal<PendingSignUi | null>(null);
   const dappPasscode = signal("");
   const txPreflightWarnings = signal<string[]>([]);
+  const txReviewPacket = signal<DappTxReviewPacket | null>(null);
   const txPreflightNote = signal<string>("");
   const signError = signal<string | null>(null);
   const signBusy = signal(false);
@@ -856,14 +1063,24 @@ export function DappBrowserScreen() {
       dappPasscode.set("");
       txPreflightWarnings.set([]);
       txPreflightNote.set("");
-      void preflightDappTx(decision.transactionXdrBase64).then((pf) => {
-        if (!pf) return;
-        txPreflightWarnings.set(pf.warnings ?? []);
-        if (pf.cancelOfferCount > 0) {
-          txPreflightNote.set(t("dapps.preflightCancel", { verified: pf.verifiedCancelOfferIds.length, total: pf.cancelOfferCount }));
-        } else if (pf.memoType && pf.memoType !== "none") {
-          txPreflightNote.set(t("dapps.preflightMemo", { memoType: pf.memoType }));
+      txReviewPacket.set(null);
+      void prepareDappTxReview(decision.transactionXdrBase64, decision.origin).then((pkt) => {
+        txReviewPacket.set(pkt);
+        const mappedWarnings = (pkt.riskCodes ?? []).map((code) => t(`risk.${code}`));
+        if (pkt.simulation?.status === "ok") {
+          mappedWarnings.push(t("dapps.sign.simulationOk", { events: pkt.simulation.eventsCount ?? 0, auth: pkt.simulation.authCount ?? 0 }));
+        } else if (pkt.simulation?.status && pkt.simulation.error) {
+          mappedWarnings.push(t("dapps.sign.simulationFailed", { reason: pkt.simulation.error }));
         }
+        txPreflightWarnings.set(mappedWarnings);
+        if (pkt.cancelOfferCount > 0) {
+          txPreflightNote.set(t("dapps.preflightCancel", { verified: pkt.verifiedCancelOfferIds.length, total: pkt.cancelOfferCount }));
+        }
+      }).catch(() => {
+        void preflightDappTx(decision.transactionXdrBase64).then((pf) => {
+          if (!pf) return;
+          txPreflightWarnings.set(pf.warnings ?? []);
+        });
       });
       try {
         const info = inspectExternalXdr(decision.transactionXdrBase64);
@@ -902,6 +1119,15 @@ export function DappBrowserScreen() {
     if (decision.kind === "sign-authorization") {
       signError.set(null);
       dappPasscode.set("");
+      txReviewPacket.set(null);
+      txPreflightWarnings.set([]);
+      try {
+        const pkt = prepareAuthEntryReview(decision.preimage, decision.origin);
+        txReviewPacket.set(pkt);
+        txPreflightWarnings.set((pkt.riskCodes ?? []).map((code) => t(`risk.${code}`)));
+      } catch {
+        // Fallback info inspection continues below
+      }
       try {
         const authInfo = inspectAuthEntryXdr(decision.preimage);
         pendingSign.set({
@@ -1047,8 +1273,12 @@ export function DappBrowserScreen() {
     signError.set(null);
     try {
       if (req.kind === "transaction" && req.transactionXdr) {
-        const summary = req.decoded?.operations.join(", ") || req.origin;
-        const signedXdr = signExternalXdr(req.transactionXdr, pass, summary);
+        const pkt = txReviewPacket();
+        if (!pkt?.reviewId) {
+          signError.set(t("dapps.sign.reviewExpired"));
+          return;
+        }
+        const signedXdr = signReviewedExternalXdr(pkt.reviewId, pass, req.transactionXdr).signedXdr;
         const reply = session?.finishSign({
           status: "signed",
           signedTransaction: signedXdr,
@@ -1059,10 +1289,12 @@ export function DappBrowserScreen() {
         const res = signSep53Message(req.message, pass);
         completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
       } else if (req.kind === "authorization" && req.authEntryXdr) {
-        const summary = req.authDecoded?.functionName
-          ? `Auth ${req.authDecoded.functionName}`
-          : req.origin;
-        const res = signAuthEntry(req.authEntryXdr, pass, summary);
+        const pkt = txReviewPacket();
+        if (!pkt?.reviewId) {
+          signError.set(t("dapps.sign.reviewExpired"));
+          return;
+        }
+        const res = signReviewedAuthEntry(pkt.reviewId, pass, req.authEntryXdr);
         const reply = session?.finishSign({
           status: "authorization-signed",
           signature: res.signature,
@@ -1087,8 +1319,13 @@ export function DappBrowserScreen() {
     signError.set(null);
     try {
       if (req.kind === "transaction" && req.transactionXdr) {
+        const pkt = txReviewPacket();
+        if (!pkt?.reviewId) {
+          signError.set(t("dapps.sign.reviewExpired"));
+          return;
+        }
         const summary = req.decoded?.operations.join(", ") || req.origin;
-        const signedXdr = await signExternalXdrWithBiometrics(req.transactionXdr, summary);
+        const signedXdr = (await signReviewedExternalXdrWithBiometrics(pkt.reviewId, req.transactionXdr, summary)).signedXdr;
         const reply = session?.finishSign({
           status: "signed",
           signedTransaction: signedXdr,
@@ -1099,10 +1336,15 @@ export function DappBrowserScreen() {
         const res = await signSep53WithBiometrics(req.message);
         completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
       } else if (req.kind === "authorization" && req.authEntryXdr) {
+        const pkt = txReviewPacket();
+        if (!pkt?.reviewId) {
+          signError.set(t("dapps.sign.reviewExpired"));
+          return;
+        }
         const summary = req.authDecoded?.functionName
           ? `Auth ${req.authDecoded.functionName}`
           : req.origin;
-        const res = await signAuthEntryWithBiometrics(req.authEntryXdr, summary);
+        const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary);
         const reply = session?.finishSign({
           status: "authorization-signed",
           signature: res.signature,

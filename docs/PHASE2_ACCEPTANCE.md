@@ -1,0 +1,65 @@
+# Fresnica NSH Phase 2 验收文档（`0.20.0` / build `21`）
+
+> 自动化验证结果：`scripts/check_i18n.py` **0 违规**（`ref=1850`, `DICT=744×3`）、`nsh check .` **0 错误**、`nsh test .` **`286/286` 通过**（`0` 条 `signal written in an effect` 告警）、单架构 **`arm64-v8a` APK = `19,809,076` B（`18.89 MB`）**（SHA-256 `a869593e43c790cb63aec18fb6a55eb11c36cc61210b7133c4013f42dfee3a33`）、双架构 E2E APK = **`40,317,814` B**（SHA-256 `d6f3f68fa1fab017addeeeda9731b926ad78835f82fbb49f2977dc28373095f2`）、Android 35 E2E **`ANDROID_E2E_PASS cold_ms=251 relaunch_ms=275 live_submitted=False fatals=0`**（模拟器当次网络闪断 `os error 101`，其余全部 `I18N_SCREEN_OK leaked=0` / `ZHTW_RELAUNCH_PERSIST_OK` / `FLAG_SECURE` / 生物识别保留均通过）。
+
+---
+
+## P2-1：NSH 高价值能力与性能
+
+- [x] `nsh.json` 启用 `"android": { "allowBackup": false }`
+- [x] `nsh.json` 配置 `localizedNames`（`zh-Hans` / `zh-Hant`）与 `schemes: ["web+stellar", "fresnica", "wc"]`
+- [x] `App.tsx` 接入 `nsh/mobile` `BackHandler.on("press", ...)` 统一接管 Android 返回键
+- [x] `HomeScreen.tsx` 与 `ActivityScreen.tsx` `<Scroll>` 接入原生下拉刷新（`refreshing` + `onRefresh` 强制同步）
+- [ ] `ActivityScreen.tsx` 虚拟化 `<List>`（注：为避免 `<List>` 嵌套在 `<Scroll>` 内破坏手势与布局，当前保留 `<Scroll>` + 原生下拉刷新，后续历史条目 > 200 时再重构为单一外层 `<List>`）
+- [x] 消除 `App.test.tsx` 中全部 `signal written in an effect` 调试告警（实测 **0 条**）
+
+## P2-2：默认编译精简与自动化发布脚本
+
+- [x] `ext/fresnica-native/Cargo.toml` 与 `ext/nsh-privacy-shield/Cargo.toml` 添加 `[profile.release]`（`opt-level = "z"`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`）
+- [x] 提供 `scripts/build_release.sh`（自动跑 `check_i18n.py` → `nsh check .` → `nsh test .` → 单 ABI `arm64-v8a` APK / `--aab` / `--e2e` 双架构包）
+- [x] 单架构 `arm64-v8a` 安装包体积 **`18.89 MB`**（< 20 MB 目标）
+
+## P2-3：dApp 身份暴露（为 Stellar Wallets Kit PR 做准备）
+
+- [x] `src/core/dappBridgeScript.ts` 保留 `window.freighter = true` / `window.stellar.wallet = "fresnica"` 兼容，同时暴露独立 `window.fresnica`（`isFresnica: true`, `name: "Fresnica"`, `version: "0.20.0"`, `protocolVersion: "1"` 及全部方法含 `signAuthEntry`）
+- [x] 提交 `@creit.tech/stellar-wallets-kit` `FresnicaModule` PR 已记录到 `docs/MANUAL_TEST_CHECKLIST.md` TODO
+
+## P2-4：Rust 防盲签硬门禁（安全核心）
+
+- [x] 新增 `ext/fresnica-native/src/blind_sign.rs`
+- [x] `prepare_dapp_tx_review`：有界 XDR 解析、SEP-0029 Memo 检查、撤单挂单核验、Soroban `InvokeHostFunction` RPC `simulateTransaction` 预演（失败显式标 `RISK_UNSIMULATED_CONTRACT`）、结构化风险评级与 `riskCodes`
+- [x] 单次有效、120s TTL 的 Rust `review_id` 票据绑定 `(kind, network, wallet, xdr_b64, tx_hash)`；`sign_reviewed_external_xdr*` 与 `sign_reviewed_auth_entry*` 校验并消费票据
+- [x] `DappSignSheet` 与 WalletConnect `wcPendingSign` 弹窗均展示风险标签并仅通过 `review_id` 签名
+
+## P2-5：关键状态机下沉 Rust
+
+- [x] **Session Lock 硬门禁**：Rust `BridgeInner.lock_gate` 在锁定态硬拒绝签名、导出、改密、HD 衍生等敏感操作（`ERR_SESSION_LOCKED`，已单测验证）
+- [x] **`quote_policy` & `offer_policy`（`policy.rs`）**：整数 `i64` stroops 最优报价、30s 单调/墙钟双过期、`0..=1000` bps 滑点边界（已单测验证）
+- [x] **`claimable_policy`（`policy.rs`）**：按账本时间评估 `ClaimPredicate`（已单测验证）
+
+## P2-6：`zeroize` 审计与 TSX 侧安全加固
+
+- [x] Rust 侧所有密码/私钥/助记词/WC 对称密钥与共享密钥统一使用 `Zeroizing`
+- [x] TSX 侧敏感 signal（`unlockInput`、`wcSignPasscode` 等）在提交/关闭/切后台时清空
+- [x] `AccountDetailsScreen.tsx` 复制私钥/助记词后 30 秒自动清空剪贴板，切后台立即清空
+- [x] QuickJS/JS 内存边界已完整记录于 `docs/ARCHITECTURE_CHANGES.md`
+
+## P2-7：WalletConnect v2 Sign 协议
+
+- [x] 新增 `ext/fresnica-native/src/wc.rs`（纯 Rust `X25519` + `HKDF-SHA256` + `ChaCha20Poly1305` + `did:key` Ed25519 JWT + `redb` `wc_sessions`）
+- [x] 新增 `src/state/walletConnect.ts`（NSH 原生 `WebSocket` Relay 客户端 + Mock 传输测试工厂，Test 47 通过）
+- [x] 入站 `stellar_signXDR` / `stellar_signAndSubmitXDR` 强制经由 `prepare_dapp_tx_review`（`review_id`）
+- [x] `DappScreen` 提供 WC 配对/提案批准/签名确认 UI；`Settings -> Connected dApps` 支持列出与断开 WC 会话
+
+## P2-8：系统级 Deeplink（`web+stellar:` / `fresnica:` / `wc:`）
+
+- [x] `sep7.rs` 新增 `web+stellar:tx?...` 解析（拒绝不安全 `callback`，已 Rust 单测验证）
+- [x] 新增 `src/state/deepLink.ts` 并接入 `UrlScheme.on("open")` + `UrlScheme.url()` + 锁屏暂存队列（Test 46 `app.openWithUrl` 通过）
+
+## P2-9：真 SWR 缓存 + 多节点 Failover + 交易补救
+
+- [x] **真 SWR**：`get_cached_wallet_state` 同步直读 `redb`，后台并行拉取 `balances` + `history`，15s 前台节流（下拉刷新/交易后 `force: true`）
+- [x] **多节点 Failover**：`fetch_balances` / `fetch_history` 按「当前 → 自定义 → 默认」自动故障转移
+- [x] **动态手续费 `/fee_stats`**：15s 缓存，安全钳位 `100..=100_000` stroops（接入 `prepare_claim_balance` 与 `fetch_recommended_fee`）
+- [x] **`tx_bad_seq` 自动重试**：`submit_prepared_custom_tx` 遇 `tx_bad_seq` 时重拉序列号、重建签名并重试一次
+- [ ] **Fee-Bump 加速 UI**：Rust `build_fee_bump_envelope` / `prepare_fee_bump` 及 TS wrapper 已完成并单测通过；待待确认交易持久化保存原始 `unsigned_xdr` 后在 `ActivityScreen` 挂接一键加速按钮

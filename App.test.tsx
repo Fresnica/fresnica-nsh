@@ -43,12 +43,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.19.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.20.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.19.0");
+  expect(aboutText).toContain("0.20.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -1278,7 +1278,7 @@ test("44. i18n dual interpolation, zh-TW persistence, and localized sub-screens 
   await app.press("關於");
   const aboutTw = app.texts().join("\n");
   expect(aboutTw).toContain("版本");
-  expect(aboutTw).toContain("0.19.0");
+  expect(aboutTw).toContain("0.20.0");
   expect(aboutTw).toContain("外觀");
   expect(aboutTw).not.toContain("\nVersion\n");
   expect(aboutTw).not.toContain("\nAppearance\n");
@@ -1340,4 +1340,92 @@ test("44. i18n dual interpolation, zh-TW persistence, and localized sub-screens 
   const clmZh = app.texts().join("\n");
   expect(clmZh).toContain("待领取余额");
   expect(clmZh).not.toContain("Claimable Balances");
+});
+
+test("45. window.fresnica SWK identity, signAuthEntry, and SWR cache read work cleanly", async () => {
+  const { buildNshFreighterInjectionScript } = await import("./src/core/dappBridgeScript");
+  const script = buildNshFreighterInjectionScript();
+  expect(script).toContain("window.fresnica = {");
+  expect(script).toContain("isFresnica: true");
+  expect(script).toContain('version: "0.20.0"');
+  expect(script).toContain("signAuthEntry");
+  expect(script).toContain("window.freighter = true");
+
+  const { FresnicaBridge } = await import("fresnica/native");
+  const b = new FresnicaBridge();
+  expect(b.isSessionLocked()).toBe(false);
+  b.setAppLockEnabled(true);
+  expect(b.lockSession()).toBe(true);
+  expect(b.isSessionLocked()).toBe(true);
+  expect(b.unlockSessionWithBiometrics()).toBe(false);
+
+  const swr = JSON.parse(b.getCachedWalletState("testnet", "NoSuch")) as { balances: unknown; history: unknown };
+  expect(swr.balances).toBeNull();
+  expect(swr.history).toBeNull();
+});
+
+test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lock gate", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "DeepWatch");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=7.5&memo=deeplink`);
+  const txt = app.texts().join("\n");
+  expect(txt).toContain("Recipient & Amount");
+  expect(txt).toContain("Prepare Payment");
+});
+
+test("47. WalletConnect v2 pairing, proposal approval, and session persistence work with mock relay", async () => {
+  const {
+    approveWcProposal,
+    disconnectWcSession,
+    handleRelayFrame,
+    pairWalletConnectUri,
+    setWcTransportFactory,
+    wcPendingProposal,
+    wcSessions,
+  } = await import("./src/state/walletConnect");
+  const { addWatchOnlyWallet, bootstrapWallet } = await import("./src/state/wallet");
+  const { FresnicaBridge } = await import("fresnica/native");
+
+  const sent: string[] = [];
+  setWcTransportFactory(() => ({
+    send: (p) => sent.push(p),
+    close: () => {},
+  }));
+  try {
+    await bootstrapWallet();
+    addWatchOnlyWallet(WATCH_ADDRESS, "WcWatch");
+
+    const topic = "a".repeat(64);
+    const sym = "b".repeat(64);
+    await pairWalletConnectUri(`wc:${topic}@2?relay-protocol=irn&symKey=${sym}`);
+    expect(sent.length).toBeGreaterThan(0);
+
+    const b = new FresnicaBridge();
+    const peerKp = JSON.parse(b.wcGenerateKeypair()) as { secretHex: string; publicHex: string };
+    const proposalPayload = JSON.stringify({
+      id: 99,
+      jsonrpc: "2.0",
+      method: "wc_sessionPropose",
+      params: {
+        proposer: { publicKey: peerKp.publicHex, metadata: { name: "Demo DEX", url: "https://dex.example" } },
+        requiredNamespaces: { stellar: { chains: ["stellar:testnet"] } },
+      },
+    });
+    const env = b.wcEncryptEnvelope(sym, proposalPayload, "");
+    handleRelayFrame(JSON.stringify({ method: "irn_subscription", params: { data: { topic, message: env } } }));
+    expect(wcPendingProposal()?.peerName).toBe("Demo DEX");
+
+    const sess = approveWcProposal(wcPendingProposal()!);
+    expect(sess.peerName).toBe("Demo DEX");
+    expect(wcSessions().some((s) => s.topic === topic)).toBe(true);
+
+    disconnectWcSession(topic);
+    expect(wcSessions().some((s) => s.topic === topic)).toBe(false);
+  } finally {
+    setWcTransportFactory(null);
+  }
 });

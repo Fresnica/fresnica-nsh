@@ -1,6 +1,6 @@
 # Fresnica NSH 手工测试与发布前验收清单
 
-> 对应版本：`0.19.0`（build `20`）
+> 对应版本：`0.20.0`（build `21`）
 > 自动化基线：`scripts/check_i18n.py` 0 违规、`nsh check .` 0 错误、`nsh test .` 270/270 通过（Rust + `App.test.tsx` + 19 个原版 `ref-mobile` 纯 TS 单测）、Android 35 模拟器 E2E 全绿（`fatals=0`，含 `zh`/`zh-TW` 12 页零英文泄漏与重启持久化）。
 > 本文档仅列出模拟器/无头测试无法完全替代的**真机手测、实网复杂协议场景与发布门槛**。
 
@@ -42,6 +42,9 @@
 
 ## E. TODO 与已知 NSH `0.10.1` 平台缺口
 
+- [ ] **TODO — 向 `@creit.tech/stellar-wallets-kit` 提交 `FresnicaModule` PR**：基于 `window.fresnica`（`isFresnica: true`）与 `window.stellar.wallet === "fresnica"` 探测提交官方支持。
+- [ ] **TODO — WalletConnect v2 外部 dApp 真机配对验收**：使用桌面浏览器 Stellar 测试 dApp 扫描/粘贴 `wc:` URI，确认提案、防盲签风险提示、`stellar_signXDR` 回传与断开会话。
+- [ ] **TODO — 系统级 Deeplink 真机拉起验收**：通过 `adb shell am start -a android.intent.action.VIEW -d "web+stellar:pay?..."` 与 `wc:` / `fresnica://` 验证冷启动、后台唤醒与锁屏暂存解锁后投递。
 - [ ] **TODO — Android `<Sheet>` 独立 `Dialog` 窗口 `FLAG_SECURE`**：主 `Activity` 窗口已拦截为黑屏，但 NSH `<Sheet>` 挂在独立 Android `Dialog` 窗口上，当前 E2E 弹窗截图仍可见内容，后续在 `ext/nsh-privacy-shield` 补齐对 `Dialog` 窗口的 `FLAG_SECURE` 覆盖。
 - **系统级防截屏/录屏**：Android 主窗口已由独立模块 `ext/nsh-privacy-shield` 实现真实 `FLAG_SECURE`（需真机确认录屏/任务切换缩略图行为）；iOS / 桌面端后端待对应平台构建时补齐。
 - **剪贴板敏感标记**：Android 13+ 已由 `ext/nsh-privacy-shield` 实现 `EXTRA_IS_SENSITIVE`（需真机确认 Gboard/系统剪贴板弹窗隐藏明文）；其他平台待补齐。

@@ -1,10 +1,13 @@
 //! Minimal NSH bridge over `fresnica-client` + `fresnica-sdk` + `redb` mobile dApp store + pure-Rust ops & QR codec.
 
+mod blind_sign;
 mod bridge;
 mod ops;
+mod policy;
 mod qr;
 mod sep7;
 mod store;
+mod wc;
 
 use nsh_core::prelude::*;
 

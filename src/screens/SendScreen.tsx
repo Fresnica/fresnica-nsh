@@ -125,18 +125,22 @@ export function SendScreen() {
 
   effect(() => {
     const preAsset = sendPrefillAsset();
-    if (preAsset) {
-      sendPrefillAsset.set(null);
-      paymentAsset.set(preAsset);
-    }
     const pre = sendPrefillUri();
-    if (!pre) return;
-    sendPrefillUri.set(null);
-    try {
-      applySep7OrAddress(pre);
-    } catch (err) {
-      reviewError.set(err instanceof Error ? err.message : String(err));
-    }
+    if (!preAsset && !pre) return;
+    queueMicrotask(() => {
+      if (preAsset) {
+        sendPrefillAsset.set(null);
+        paymentAsset.set(preAsset);
+      }
+      if (pre) {
+        sendPrefillUri.set(null);
+        try {
+          applySep7OrAddress(pre);
+        } catch (err) {
+          reviewError.set(err instanceof Error ? err.message : String(err));
+        }
+      }
+    });
   });
 
   const handlePreparePayment = async () => {
