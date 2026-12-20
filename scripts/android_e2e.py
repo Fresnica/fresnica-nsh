@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.13.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.14.0)."""
 import os
 import pathlib
 import re
@@ -191,7 +191,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.13.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.14.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -242,7 +242,7 @@ def main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.13.0", timeout=15)
+    wait_for_text("0.14.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -301,7 +301,7 @@ def main():
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
 
-    print("=== 5b. 0.13.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
+    print("=== 5b. 0.14.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)
     tap_label("Advanced", exact=True, scroll=False)
     wait_for_text("Developer Mode", timeout=15)
@@ -382,17 +382,35 @@ def main():
     time.sleep(3.5)
     screenshot("09_dapps_light")
 
-    tap_label("Open custom URL", exact=True, scroll=False)
-    tap_label("Grant origin", exact=True, scroll=False)
+    # Open Blend directly without pre-granting (0.14.0 Freighter WebView flow)
+    tap_label("Blend", exact=True, scroll=False)
+    wait_for_text("https://mainnet.blend.capital", timeout=15)
+    time.sleep(6.0)
+    screenshot("09b_dapp_browser_loaded")
+
+    # Open compact Browser Menu sheet
+    tap_label("Browser menu", exact=True, scroll=False)
+    wait_for_text("Reload", timeout=10)
+    wait_for_text("Not connected", timeout=10)
+    time.sleep(0.5)
+    screenshot("09c_dapp_browser_menu")
+
+    # Dismiss menu and close browser
+    shell("input", "keyevent", "4")
+    time.sleep(0.4)
+    tap_label("Close browser", exact=True, scroll=False)
+    wait_for_text("Discover", timeout=10)
+
+    # Confirm no pre-grant happened in My Apps
     tap_label("My Apps", exact=True, scroll=False)
-    wait_for_text("app.stellar.org", timeout=15)
+    wait_for_text("No connected dApps yet", timeout=10)
 
     print("=== 8. Cold relaunch persistence ===", flush=True)
     relaunch_ms = launch(cold=True)
     wait_for_text("E2EWallet", timeout=20)
     tap_label("dApps", exact=True, scroll=False)
-    tap_label("My Apps", exact=True, scroll=False)
-    wait_for_text("app.stellar.org", timeout=15)
+    tap_label("Recent", exact=True, scroll=False)
+    wait_for_text("Blend", timeout=15)
 
     print("=== 9. Receive QR ===", flush=True)
     tap_label("Home", exact=True, scroll=False)

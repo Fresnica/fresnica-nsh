@@ -1,0 +1,139 @@
+// Adapted directly from ref-mobile/src/platform/dapp-browser/freighterInjection.ts
+// for NSH WebView's `window.nsh.postMessage` + `injectJavaScript` channel.
+import {
+  MAX_BRIDGE_MESSAGE_LENGTH,
+  type BridgeResponse,
+  type DappNotificationResponse,
+} from "./ref/freighterSession";
+
+/** Extracts strict `https://host[:port]` origin (no path/query/credentials) required by NSH `<WebView allowOrigin>`. */
+export function extractStrictHttpsOrigin(rawUrl: string): string | null {
+  try {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Normalizes a user-entered dApp URL to a valid HTTPS URL (adds `https://` if scheme omitted). */
+export function normalizeDappLaunchUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Safely serializes a Freighter bridge response for injection back into the WebView page. */
+export function buildBridgeReplyJs(
+  response: BridgeResponse | DappNotificationResponse,
+): string {
+  const encoded = JSON.stringify(JSON.stringify(response));
+  return `window.__fresnicaDeliverBridgeResponse&&window.__fresnicaDeliverBridgeResponse(${encoded});true;`;
+}
+
+/**
+ * Injected before page scripts so `@stellar/freighter-api`, Stellar Wallets Kit,
+ * Blend, Cross Mesh, Soroswap, and legacy `window.freighterApi` callers all detect
+ * Freighter and route through the single verbatim `createFreighterSession` engine.
+ */
+export function buildNshFreighterInjectionScript(): string {
+  return [
+    "(function() {",
+    '  if (window.top !== window.self || !window.location || window.location.protocol !== "https:") return true;',
+    "  if (window.__fresnicaBridgeDoc === window.document) return true;",
+    '  var nativeBridge = window.nsh;',
+    '  if (!nativeBridge || typeof nativeBridge.postMessage !== "function") return true;',
+    "  window.__fresnicaBridgeDoc = window.document;",
+    "  var doc = window.document;",
+    "  window.__fresnicaDeliverBridgeResponse = function(data) {",
+    "    try {",
+    "      if (window.document !== doc) return;",
+    "      var reply = typeof data === \"string\" ? JSON.parse(data) : data;",
+    '      if (reply && (reply.source === "FREIGHTER_EXTERNAL_MSG_RESPONSE" || reply.source === "FRESNICA_DAPP_MSG_RESPONSE")) {',
+    "        window.postMessage(reply, window.location.origin);",
+    "      }",
+    "    } catch (_error) {}",
+    "  };",
+    // Exact Freighter detection markers expected by @stellar/freighter-api & Stellar Wallets Kit
+    "  window.freighter = true;",
+    '  var stellar = window.stellar && typeof window.stellar === "object" ? window.stellar : {};',
+    '  stellar.provider = "freighter";',
+    '  stellar.platform = "desktop";',
+    '  stellar.wallet = "fresnica";',
+    '  stellar.bridgeVersion = "1";',
+    "  window.stellar = stellar;",
+    // Forward Freighter postMessage envelopes to NSH native host
+    '  window.addEventListener("message", function(event) {',
+    "    try {",
+    "      if (event.source !== window || event.origin !== window.location.origin) return;",
+    "      var payload = event.data;",
+    '      if (!payload || (payload.source !== "FREIGHTER_EXTERNAL_MSG_REQUEST" && payload.source !== "FRESNICA_DAPP_MSG_REQUEST")) return;',
+    "      var serialized = JSON.stringify(payload);",
+    `      if (!serialized || serialized.length > ${String(MAX_BRIDGE_MESSAGE_LENGTH)}) return;`,
+    "      nativeBridge.postMessage(serialized);",
+    "    } catch (_error) {}",
+    "  });",
+    // Compatibility shim on `window.freighterApi` forwarding into the SAME Freighter postMessage pipeline
+    "  var seq = 1;",
+    "  var pending = new Map();",
+    '  window.addEventListener("message", function(event) {',
+    "    try {",
+    "      if (event.source !== window || event.origin !== window.location.origin) return;",
+    "      var data = event.data;",
+    '      if (!data || data.source !== "FREIGHTER_EXTERNAL_MSG_RESPONSE") return;',
+    "      var key = String(data.messagedId);",
+    "      var entry = pending.get(key);",
+    "      if (!entry) return;",
+    "      pending.delete(key);",
+    "      entry.resolve(data);",
+    "    } catch (_error) {}",
+    "  });",
+    "  function sendFreighter(type, extra) {",
+    "    var messageId = seq++;",
+    "    return new Promise(function(resolve) {",
+    "      pending.set(String(messageId), { resolve: resolve });",
+    '      var msg = Object.assign({ source: "FREIGHTER_EXTERNAL_MSG_REQUEST", messageId: messageId, type: type }, extra || {});',
+    "      window.postMessage(msg, window.location.origin);",
+    "    });",
+    "  }",
+    "  window.freighterApi = {",
+    '    isConnected: function() { return sendFreighter("REQUEST_CONNECTION_STATUS").then(function(r) { return { isConnected: Boolean(r.isConnected), error: r.apiError || r.error }; }); },',
+    '    isAllowed: function() { return sendFreighter("REQUEST_ALLOWED_STATUS").then(function(r) { return { isAllowed: Boolean(r.isAllowed), error: r.apiError || r.error }; }); },',
+    '    setAllowed: function() { return sendFreighter("SET_ALLOWED_STATUS").then(function(r) { return { isAllowed: Boolean(r.isAllowed), error: r.apiError || r.error }; }); },',
+    '    requestAccess: function() { return sendFreighter("REQUEST_ACCESS").then(function(r) { return { address: r.publicKey || "", error: r.apiError || r.error }; }); },',
+    '    getAddress: function() { return sendFreighter("REQUEST_PUBLIC_KEY").then(function(r) { return { address: r.publicKey || "", error: r.apiError || r.error }; }); },',
+    '    getPublicKey: function() { return sendFreighter("REQUEST_PUBLIC_KEY").then(function(r) { return r.publicKey || ""; }); },',
+    '    getNetwork: function() { return sendFreighter("REQUEST_NETWORK").then(function(r) { return { network: r.network || "", networkPassphrase: r.networkDetails ? r.networkDetails.networkPassphrase : "", error: r.apiError || r.error }; }); },',
+    '    getNetworkDetails: function() { return sendFreighter("REQUEST_NETWORK_DETAILS").then(function(r) { return Object.assign({}, r.networkDetails || {}, r.apiError || r.error ? { error: r.apiError || r.error } : {}); }); },',
+    '    signTransaction: function(xdr, opts) {',
+    "      var extra = { transactionXdr: String(xdr || \"\") };",
+    "      if (opts && opts.networkPassphrase) extra.networkPassphrase = String(opts.networkPassphrase);",
+    "      if (opts && opts.address) extra.address = String(opts.address);",
+    '      return sendFreighter("SUBMIT_TRANSACTION", extra).then(function(r) { return { signedTxXdr: r.signedTransaction || "", signerAddress: r.signerAddress || "", error: r.apiError || r.error }; });',
+    "    },",
+    '    signMessage: function(message, opts) {',
+    "      var extra = { blob: String(message || \"\"), apiVersion: \"5.0.0\" };",
+    "      if (opts && opts.networkPassphrase) extra.networkPassphrase = String(opts.networkPassphrase);",
+    "      if (opts && opts.address) extra.address = String(opts.address);",
+    '      return sendFreighter("SUBMIT_BLOB", extra).then(function(r) { return { signedMessage: r.signedBlob || "", signerAddress: r.signerAddress || "", error: r.apiError || r.error }; });',
+    "    }",
+    "  };",
+    "  return true;",
+    "})();",
+    "true;",
+  ].join("\n");
+}
