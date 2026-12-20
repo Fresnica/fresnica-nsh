@@ -30,7 +30,10 @@ import {
 import { NETWORKS } from "../core/ref/networkPreferences";
 import {
   activeDappUrl,
+  FEX_BROWSER_URL,
+  activeTab,
   dappsStack,
+  fexReturnTab,
   openDappInBrowser,
 } from "../state/navigation";
 import {
@@ -760,6 +763,7 @@ interface PendingSignUi {
 export function DappBrowserScreen() {
   const launchUrl = activeDappUrl() ?? "";
   const strictOrigin = extractStrictHttpsOrigin(launchUrl) ?? "";
+  const isFexPage = launchUrl === FEX_BROWSER_URL;
   const currentUrl = signal(launchUrl);
   const pageTitle = signal("");
   const navLoading = signal(true);
@@ -950,7 +954,12 @@ export function DappBrowserScreen() {
     pendingPermission.set(null);
     pendingSign.set(null);
     menuOpen.set(false);
+    const ret = fexReturnTab();
+    fexReturnTab.set(null);
     dappsStack.pop();
+    if (isFexPage && ret && ret !== "dapps") {
+      activeTab.set(ret);
+    }
   };
 
   effect(() => {
@@ -1242,7 +1251,7 @@ export function DappBrowserScreen() {
           }}
           src={launchUrl}
           allowOrigin={strictOrigin}
-          incognito={true}
+          incognito={!isFexPage}
           injectedJavaScriptBeforeContentLoaded={FREIGHTER_BRIDGE_JS}
           injectedJavaScript={FREIGHTER_BRIDGE_JS}
           onLoadStart={(e) => {

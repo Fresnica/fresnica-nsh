@@ -44,6 +44,9 @@ export const activeDappUrl = signal<string | null>(null);
 export const globalScannerOpen = signal<boolean>(false);
 export const actionsSheetOpen = signal<boolean>(false);
 export const networkSheetOpen = signal<boolean>(false);
+export const fexReturnTab = signal<TabId | null>(null);
+export const FEX_ORIGIN = "https://fex.fresnica.com";
+export const FEX_BROWSER_URL = "https://fex.fresnica.com/";
 
 export function isOnRootRoute(tab: TabId): boolean {
   if (tab === "home") return homeStack.routes().length <= 1;
@@ -69,7 +72,17 @@ export function navigateToSend(prefill?: string): void {
 }
 
 export function openDappInBrowser(origin: string): void {
+  fexReturnTab.set(null);
   activeDappUrl.set(origin.trim());
+  actionsSheetOpen.set(false);
+  activeTab.set("dapps");
+  dappsStack.setRoutes(["dapps", "dapp-browser"]);
+}
+
+export function openFexShortcut(): void {
+  const cur = activeTab();
+  fexReturnTab.set(cur === "dapps" ? null : cur);
+  activeDappUrl.set(FEX_BROWSER_URL);
   actionsSheetOpen.set(false);
   activeTab.set("dapps");
   dappsStack.setRoutes(["dapps", "dapp-browser"]);

@@ -1,7 +1,7 @@
 # Fresnica NSH 手工测试与发布前验收清单
 
-> 对应版本：`0.17.0`（build `18`）
-> 自动化基线：`nsh check .` 0 错误、`nsh test .` 266/266 通过（Rust + `App.test.tsx` + 19 个原版 `ref-mobile` 纯 TS 单测）、Android 35 模拟器 E2E 全绿（`fatals=0`）。
+> 对应版本：`0.18.0`（build `19`）
+> 自动化基线：`nsh check .` 0 错误、`nsh test .` 269/269 通过（Rust + `App.test.tsx` + 19 个原版 `ref-mobile` 纯 TS 单测）、Android 35 模拟器 E2E 全绿（`fatals=0`）。
 > 本文档仅列出模拟器/无头测试无法完全替代的**真机手测、实网复杂协议场景与发布门槛**。
 
 ---
@@ -42,5 +42,5 @@
 
 ## E. 已知 NSH `0.10.1` 平台缺口（非 Bug，保留说明）
 
-- **系统级防截屏/录屏**（Android `FLAG_SECURE` / iOS secure view）：NSH `0.10.1` 暂未暴露原生 API；当前已提供切后台隐私遮罩层，并在 `Privacy` 页标注 `Partial`。
-- **剪贴板敏感标记**（Android 13+ `EXTRA_IS_SENSITIVE`）：NSH `0.10.1` 暂未暴露原生 API。
+- **系统级防截屏/录屏**：Android 主窗口已由独立模块 `ext/nsh-privacy-shield` 实现真实 `FLAG_SECURE`（需真机确认录屏/任务切换缩略图与 `Sheet` 弹窗窗口行为）；iOS / 桌面端后端待对应平台构建时补齐。
+- **剪贴板敏感标记**：Android 13+ 已由 `ext/nsh-privacy-shield` 实现 `EXTRA_IS_SENSITIVE`（需真机确认 Gboard/系统剪贴板弹窗隐藏明文）；其他平台待补齐。

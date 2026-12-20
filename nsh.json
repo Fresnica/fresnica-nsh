@@ -1,8 +1,8 @@
 {
   "name": "Fresnica",
   "id": "com.fresnica.app",
-  "version": "0.17.0",
-  "build": 18,
+  "version": "0.18.0",
+  "build": 19,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -83,7 +83,9 @@
       ]
     },
     "webview": {
-      "hosts": [],
+      "hosts": [
+        "fex.fresnica.com"
+      ],
       "runtimeOrigin": true
     },
     "picker": true,
@@ -100,7 +102,10 @@
     },
     "nsh-biometrics": "0.3.0",
     "nsh-secure-storage": "0.3.0",
-    "nsh-scanner": "0.2.0"
+    "nsh-scanner": "0.2.0",
+    "nsh-privacy-shield": {
+      "path": "ext/nsh-privacy-shield"
+    }
   },
   "theme": {
     "cssVars": {

@@ -35,6 +35,7 @@ import {
   homeStack,
   isOnRootRoute,
   navigateToSend,
+  openFexShortcut,
   networkSheetOpen,
   openDappInBrowser,
   openSettingsRoute,
@@ -56,6 +57,7 @@ import {
   selectHorizonNode,
   selectWallet,
   selectedWallet,
+  showFexTab,
   setNetwork,
   recordAppBackground,
   resumeAppFromBackground,
@@ -440,7 +442,38 @@ function FresnicaApp() {
                     }}
                   >
                     <TabButton id="home" icon="house" label={t("tab.home")} />
-                    <TabButton id="activity" icon="history" label={t("tab.activity")} />
+                    <If
+                      when={showFexTab()}
+                      else={<TabButton id="activity" icon="history" label={t("tab.activity")} />}
+                    >
+                      <Button
+                        accessibilityLabel={t("nav.fex")}
+                        onPress={() => {
+                          hapticLight();
+                          openFexShortcut();
+                        }}
+                        style={{
+                          flex: 1,
+                          minHeight: 54,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 4,
+                          paddingVertical: 4,
+                        }}
+                      >
+                        <AppIcon name="arrowLeftRight" size={21} color={appTheme().colors.textSecondary} strokeWidth={1.75} />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            lineHeight: 13,
+                            fontWeight: "500",
+                            color: appTheme().colors.textSecondary,
+                          }}
+                        >
+                          {t("nav.fex")}
+                        </Text>
+                      </Button>
+                    </If>
 
                     <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
                       <Button
@@ -548,6 +581,18 @@ function FresnicaApp() {
                         }}
                       />
                     </View>
+                    <If when={showFexTab()}>
+                      <View style={{ flexDirection: "row", gap: 10 }}>
+                        <ActionTile
+                          icon="history"
+                          label={t("tab.activity")}
+                          onPress={() => {
+                            actionsSheetOpen.set(false);
+                            activeTab.set("activity");
+                          }}
+                        />
+                      </View>
+                    </If>
                     <View style={{ flexDirection: "row", gap: 10 }}>
                       <ActionTile
                         icon="clock"

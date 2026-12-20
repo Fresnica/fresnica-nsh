@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.17.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.18.0)."""
 import os
 import pathlib
 import re
@@ -196,7 +196,7 @@ def dump_failure_diagnostics():
         (EVIDENCE_DIR / "logcat.txt").write_text(logs)
         interesting = [
             l for l in logs.splitlines()
-            if any(k in l for k in ("FATAL EXCEPTION", "NSH error", "AndroidRuntime", "Claimable", "js:", "ReactNativeJS"))
+            if any(k in l for k in ("FATAL EXCEPTION", "NSH error", "AndroidRuntime", "FresnicaPrivacy", "FLAG_SECURE", "Claimable", "js:", "ReactNativeJS"))
         ]
         print(f"--- logcat interesting ({len(interesting)} lines) ---", flush=True)
         for l in interesting[-40:]:
@@ -218,7 +218,7 @@ def _run_main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.17.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.18.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -227,6 +227,11 @@ def _run_main():
     cold_ms = launch(cold=True)
     wait_for_text("Create new wallet", timeout=20)
     time.sleep(1.0)
+    boot_win = shell("dumpsys", "window", "windows")
+    if "FLAG_SECURE" in boot_win:
+        print("ANDROID_FLAG_SECURE_DEFAULT_ON_OK", flush=True)
+    else:
+        print("WARN_FLAG_SECURE_NOT_SET_AT_LAUNCH", flush=True)
     screenshot("01_onboarding")
 
     print("=== 2. Settings Light (Home, General, About, zh) ===", flush=True)
@@ -253,6 +258,16 @@ def _run_main():
     # Switch back to English
     tap_label("通用", exact=True, scroll=False)
     tap_label("语言", exact=True, scroll=False)
+    tap_label("繁體中文", exact=True, scroll=False)
+    wait_for_text("繁體中文", timeout=10)
+    tap_label("返回", exact=True, scroll=False)
+    wait_for_text("設定", timeout=10)
+    time.sleep(0.5)
+    screenshot("15b_settings_home_zhtw")
+    tap_label("一般", exact=True, scroll=False)
+    wait_for_text("語言", timeout=10)
+    tap_label("語言", exact=True, scroll=False)
+    wait_for_text("English", timeout=10)
     tap_label("English", exact=True, scroll=False)
     tap_label("Back", exact=True, scroll=False)
 
@@ -269,7 +284,7 @@ def _run_main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.17.0", timeout=15)
+    wait_for_text("0.18.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -346,7 +361,7 @@ def _run_main():
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
 
-    print("=== 5b. 0.17.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
+    print("=== 5b. 0.18.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)
     tap_label("Advanced", exact=True, scroll=False)
     wait_for_text("Developer Mode", timeout=15)
@@ -404,6 +419,11 @@ def _run_main():
     wait_for_text("Screen capture protection", timeout=10)
     time.sleep(0.4)
     screenshot("06b_settings_privacy_light")
+    win_dump = shell("dumpsys", "window", "windows")
+    if "FLAG_SECURE" in win_dump:
+        print("ANDROID_FLAG_SECURE_ACTIVE_OK", flush=True)
+    else:
+        print("WARN_FLAG_SECURE_NOT_FOUND_IN_DUMPSYS", flush=True)
     tap_label("Back", exact=True, scroll=False)
     tap_label("Security", exact=True, scroll=False)
     wait_for_text("App Lock", timeout=15)
@@ -439,7 +459,7 @@ def _run_main():
     time.sleep(3.5)
     screenshot("09_dapps_light")
 
-    # Open Blend directly without pre-granting (0.17.0 Freighter WebView flow)
+    # Open Blend directly without pre-granting (0.18.0 Freighter WebView flow)
     tap_label("Blend", exact=True, scroll=False)
     wait_for_text("https://mainnet.blend.capital", timeout=15)
     time.sleep(6.0)
@@ -589,6 +609,9 @@ def _run_main():
     fatals = [l for l in logs.splitlines() if "FATAL EXCEPTION" in l or "NSH error:" in l]
     assert not fatals, f"Found fatal/NSH errors in logcat: {fatals[:5]}"
 
+    for l in logs.splitlines():
+        if "FresnicaPrivacy" in l:
+            print(l, flush=True)
     print(
         f"ANDROID_E2E_PASS cold_ms={cold_ms} relaunch_ms={relaunch_ms} live_submitted={live_submitted} fatals=0",
         flush=True,
