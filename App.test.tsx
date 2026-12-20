@@ -1,5 +1,15 @@
 import { decodeStellarPublicKeyBytes, identiconDataUri, sep0033IdenticonSvg, sep0033Matrix } from "./src/ui/icons";
 import { isDustOperation } from "./src/screens/ActivityScreen";
+import { isDustHistory, isNormallyHiddenHistory } from "./src/core/historyDisplayVisibility";
+import { filterHomeAssetBalances } from "./src/core/homeAssetFilters";
+import { computeMaxSpendableAmount, projectNativeBalanceBreakdown } from "./src/core/nativeBalanceBreakdown";
+import {
+  completeVerifiedSessionUnlock,
+  createSessionLockState,
+  markSessionLocked,
+  recordSessionBackground,
+  resumeSession,
+} from "./src/core/sessionLockState";
 import { appLockEnabled, formatDisplayAmount, shouldAutoLockOnResume, useSystemSeparators, wallets } from "./src/state/wallet";
 import { expect, open, test } from "nsh/test";
 import {
@@ -14,12 +24,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.12.1, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.13.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.12.1");
+  expect(aboutText).toContain("0.13.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -710,4 +720,89 @@ test("26. Swap screen opens searchable Asset Picker sheet with XLM and custom in
   const sheetText = app.texts().join("\n");
   expect(sheetText).toContain("Custom asset (CODE:ISSUER)");
   expect(sheetText).toContain("Stellar Lumens");
+});
+
+test("27. Ported ref-mobile sessionLockState & nativeBalanceBreakdown match exact BigInt rules", () => {
+  // sessionLockState
+  const policy = { enabled: true, backgroundTimeoutMs: 30_000 };
+  expect(createSessionLockState(policy)).toEqual({ status: "locked", reason: "cold-start" });
+  const unlocked = completeVerifiedSessionUnlock();
+  const bg = recordSessionBackground(unlocked, 1_000);
+  expect(resumeSession(bg, policy, 30_999)).toEqual({ status: "unlocked" });
+  expect(resumeSession(bg, policy, 31_000)).toEqual({ status: "locked", reason: "background-timeout" });
+  expect(resumeSession(unlocked, policy, 999_999)).toEqual({ status: "unlocked" });
+  expect(markSessionLocked("manual")).toEqual({ status: "locked", reason: "manual" });
+
+  // nativeBalanceBreakdown (base=1.0, subentry=2, sponsoring=1, sponsored=1, selling=3.5)
+  const bd = projectNativeBalanceBreakdown({
+    xlmBalance: "100.0000000",
+    sellingLiabilities: "3.5000000",
+    subentryCount: 2,
+    numSponsoring: 1,
+    numSponsored: 1,
+  });
+  expect(bd.accountMinimum).toBe("1.0000000");
+  expect(bd.grossEntryReserve).toBe("1.5000000");
+  expect(bd.sponsorshipOffset).toBe("0.5000000");
+  expect(bd.reserved).toBe("2.0000000");
+  expect(bd.available).toBe("94.5000000");
+
+  // Send -> Max BigInt precision (no float drift)
+  expect(computeMaxSpendableAmount("XLM", "100.0000000", "3.5000000", 2, 1, 1)).toBe("94.4999");
+  expect(computeMaxSpendableAmount("USDC:GABC", "50.1234567", "10.0000000", 0)).toBe("40.1234567");
+});
+
+test("28. Ported ref-mobile historyDisplayVisibility never hides BTC dust & filters technical ops", () => {
+  const smallXlmIn = {
+    operationId: "1",
+    type: "payment",
+    txHash: "aa",
+    createdAt: "2026-12-20T00:00:00Z",
+    from: CONTACT_ADDRESS,
+    to: WATCH_ADDRESS,
+    amount: "0.1000000",
+    asset: "XLM",
+    summary: "Payment 0.1 XLM",
+  };
+  const realXlmIn = { ...smallXlmIn, operationId: "2", amount: "0.1000001" };
+  const smallBtcIn = {
+    ...smallXlmIn,
+    operationId: "3",
+    amount: "0.0005000",
+    asset: `BTC:${CONTACT_ADDRESS}`,
+  };
+  const manageData = { ...smallXlmIn, operationId: "4", type: "manage_data", amount: undefined };
+  expect(isDustHistory(smallXlmIn, WATCH_ADDRESS)).toBe(true);
+  expect(isDustHistory(realXlmIn, WATCH_ADDRESS)).toBe(false);
+  expect(isDustHistory(smallBtcIn, WATCH_ADDRESS)).toBe(false);
+  expect(isNormallyHiddenHistory(manageData, WATCH_ADDRESS)).toBe(true);
+  expect(isNormallyHiddenHistory(realXlmIn, WATCH_ADDRESS)).toBe(false);
+});
+
+test("29. Ported ref-mobile homeAssetFilters and Home Asset Filters sheet work cleanly", async () => {
+  const balances = [
+    { identity: "XLM", balance: "100.0000000" },
+    { identity: `USDC:${CONTACT_ADDRESS}`, balance: "25.0000000" },
+    { identity: `ZERO:${CONTACT_ADDRESS}`, balance: "0.0000000" },
+  ];
+  expect(
+    filterHomeAssetBalances(balances, { starredOnly: false, hideZero: true }, []).map((b) => b.identity),
+  ).toEqual(["XLM", `USDC:${CONTACT_ADDRESS}`]);
+  expect(
+    filterHomeAssetBalances(balances, { starredOnly: true, hideZero: false }, [`USDC:${CONTACT_ADDRESS}`]).map(
+      (b) => b.identity,
+    ),
+  ).toEqual(["XLM", `USDC:${CONTACT_ADDRESS}`]);
+
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "FilterWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Asset filters");
+  const texts = app.texts().join("\n");
+  expect(texts).toContain("Starred only");
+  expect(texts).toContain("Hide zero balances");
+  expect(texts).toContain("Manage assets");
 });

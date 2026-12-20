@@ -8,14 +8,18 @@ import {
   sendPrefillAsset,
   swapPrefillAsset,
 } from "../state/navigation";
+import { filterHomeAssetBalances } from "../core/homeAssetFilters";
 import {
   accountPickerOpen,
   appTheme,
+  balanceLoading,
+  balanceSnapshot,
   biometricsAvailable,
   claimableBalances,
   deferPendingBackup,
   discreetMode,
   estimateFiat,
+  favoriteAssetKeys,
   fetchClaimableBalances,
   fetchLiquidityPools,
   fetchOpenOffers,
@@ -23,11 +27,12 @@ import {
   formatDisplayAmount,
   formatFiatDisplay,
   fundSelectedTestnetAccount,
-  balanceSnapshot,
+  homeAssetFilters,
   isWalletBackupDeferred,
   isWalletBiometricEnrolled,
   lastCreatedMnemonic,
   liquidityPools,
+  nativeBalanceBreakdown,
   network,
   openOffers,
   pendingBackupChallenge,
@@ -37,12 +42,14 @@ import {
   refreshHorizon,
   selectedWallet,
   setDiscreet,
+  setHomeAssetFilters,
   shortAddress,
   statusBanner,
   submitCustomTxOp,
   submitCustomTxWithBiometrics,
   submitOfferOp,
   submitOfferWithBiometrics,
+  toggleFavoriteAsset,
   verifyPendingBackup,
   walletDisplayName,
   xlmQuote,
@@ -130,6 +137,7 @@ function QuickActionCard(props: {
 export function HomeScreen() {
   const category = signal<HomeCategory>("assets");
   const categorySheetOpen = signal(false);
+  const filtersSheetOpen = signal(false);
   const backupSheetOpen = signal(false);
   const backupWordA = signal("");
   const backupWordB = signal("");
@@ -163,7 +171,11 @@ export function HomeScreen() {
   const nonNativeBalances = computed(() => {
     const snap = balanceSnapshot();
     if (!snap || !snap.exists) return [];
-    return snap.assets.filter((b) => b.identity !== "XLM");
+    const base = snap.assets.filter((b) => b.identity !== "XLM");
+    const activeFilters = discreetMode()
+      ? { ...homeAssetFilters(), hideZero: false }
+      : homeAssetFilters();
+    return filterHomeAssetBalances(base, activeFilters, favoriteAssetKeys());
   });
 
   const nativeFiatText = computed(() => {
@@ -524,15 +536,38 @@ export function HomeScreen() {
                     <IconButton
                       icon="listFilter"
                       size={20}
-                      color={appTheme().colors.textPrimary}
-                      accessibilityLabel={t("home.manageAssets")}
-                      onPress={() => homeStack.push("manage-assets")}
+                      color={
+                        homeAssetFilters().starredOnly || homeAssetFilters().hideZero
+                          ? appTheme().colors.actionPrimary
+                          : appTheme().colors.textPrimary
+                      }
+                      accessibilityLabel={t("home.assetFilters")}
+                      onPress={() => filtersSheetOpen.set(true)}
                     />
                   </View>
                 </View>
 
+                {/* Syncing account card (avoid flashing "not activated" while loading) */}
+                <If when={category() === "assets" && !isActivated() && balanceLoading()}>
+                  <View
+                    style={{
+                      backgroundColor: appTheme().colors.surface,
+                      borderRadius: 16,
+                      borderWidth: 1,
+                      borderColor: appTheme().colors.separatorSubtle,
+                      paddingHorizontal: 20,
+                      paddingVertical: 22,
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text style={{ fontSize: 15, fontWeight: "600", color: appTheme().colors.textSecondary }}>
+                      {t("home.syncingAccount")}
+                    </Text>
+                  </View>
+                </If>
+
                 {/* Unactivated account card */}
-                <If when={category() === "assets" && !isActivated()}>
+                <If when={category() === "assets" && !isActivated() && !balanceLoading()}>
                   <View
                     style={{
                       backgroundColor: appTheme().colors.actionPrimarySubtle,
@@ -914,11 +949,22 @@ export function HomeScreen() {
             const bal = isNative
               ? (snap?.xlmBalance ?? "0")
               : (snap?.assets.find((a) => a.identity === id())?.balance ?? "0");
-            const totalNum = parseFloat(bal) || 0;
-            const subentries = snap?.subentryCount ?? 0;
-            const baseReserve = 1.0;
-            const subentryReserve = subentries * 0.5;
-            const availableXlm = Math.max(0, totalNum - baseReserve - subentryReserve);
+            const bd = isNative ? nativeBalanceBreakdown() : null;
+            const isStarred = !isNative && favoriteAssetKeys().includes(id());
+            const reserveRows = bd
+              ? [
+                  { label: t("asset.totalBalance"), value: discreetMode() ? "••••" : `${formatDisplayAmount(bd.total)} XLM` },
+                  { label: t("asset.baseReserve"), value: `${formatDisplayAmount(bd.accountMinimum)} XLM` },
+                  { label: `${t("asset.subentryReserve")} (${bd.subentryCount + bd.numSponsoring} × 0.5)`, value: `${formatDisplayAmount(bd.grossEntryReserve)} XLM` },
+                  ...(bd.numSponsored > 0
+                    ? [{ label: `${t("asset.sponsorshipOffset")} (${bd.numSponsored} × 0.5)`, value: `-${formatDisplayAmount(bd.sponsorshipOffset)} XLM` }]
+                    : []),
+                  ...(bd.sellingLiabilities !== "0.0000000"
+                    ? [{ label: t("asset.sellingLiabilities"), value: `${formatDisplayAmount(bd.sellingLiabilities)} XLM` }]
+                    : []),
+                  { label: t("asset.availableToSpend"), value: discreetMode() ? "••••" : `${formatDisplayAmount(bd.available)} XLM` },
+                ]
+              : [];
             return (
               <View style={{ gap: 14 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -931,17 +977,21 @@ export function HomeScreen() {
                       {discreetMode() ? "••••" : `${formatDisplayAmount(bal)} ${code}`}
                     </Text>
                   </View>
+                  <If when={!isNative}>
+                    <IconButton
+                      icon="star"
+                      size={20}
+                      color={isStarred ? appTheme().colors.warning : appTheme().colors.textTertiary}
+                      accessibilityLabel={isStarred ? t("asset.unstar") : t("asset.star")}
+                      onPress={() => void toggleFavoriteAsset(id())}
+                    />
+                  </If>
                 </View>
 
-                <If when={isNative && snap}>
+                <If when={isNative && bd}>
                   <ReviewDetails
                     title={t("asset.reserveBreakdown")}
-                    rows={[
-                      { label: t("asset.totalBalance"), value: discreetMode() ? "••••" : `${formatDisplayAmount(bal)} XLM` },
-                      { label: t("asset.baseReserve"), value: "1.0 XLM" },
-                      { label: `${t("asset.subentryReserve")} (${subentries} × 0.5)`, value: `${subentryReserve.toFixed(1)} XLM` },
-                      { label: t("asset.availableToSpend"), value: discreetMode() ? "••••" : `${formatDisplayAmount(availableXlm)} XLM` },
-                    ]}
+                    rows={reserveRows}
                   />
                 </If>
 
@@ -1024,6 +1074,47 @@ export function HomeScreen() {
             );
           }}
         </If>
+      </BottomSheet>
+
+      {/* Home Asset Filters Sheet (aligned with official HomeAssetFiltersSheet) */}
+      <BottomSheet
+        open={filtersSheetOpen()}
+        title={t("home.assetFilters")}
+        onClose={() => filtersSheetOpen.set(false)}
+      >
+        <GroupedCard>
+          <ListRow
+            title={t("home.starredOnly")}
+            selected={homeAssetFilters().starredOnly}
+            trailing={
+              <If when={homeAssetFilters().starredOnly}>
+                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+              </If>
+            }
+            onPress={() => void setHomeAssetFilters({ starredOnly: !homeAssetFilters().starredOnly })}
+          />
+          <ListRow
+            title={t("home.hideZero")}
+            selected={homeAssetFilters().hideZero}
+            last={true}
+            trailing={
+              <If when={homeAssetFilters().hideZero}>
+                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+              </If>
+            }
+            onPress={() => void setHomeAssetFilters({ hideZero: !homeAssetFilters().hideZero })}
+          />
+        </GroupedCard>
+        <FresnicaButton
+          label={t("home.manageAssets")}
+          variant="secondary"
+          icon="layers"
+          onPress={() => {
+            filtersSheetOpen.set(false);
+            homeStack.push("manage-assets");
+          }}
+        />
+        <FresnicaButton label={t("common.done")} onPress={() => filtersSheetOpen.set(false)} />
       </BottomSheet>
 
       {/* Prepared Action Review Sheet */}

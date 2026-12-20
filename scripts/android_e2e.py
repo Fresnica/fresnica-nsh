@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.12.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.13.0)."""
 import os
 import pathlib
 import re
@@ -191,7 +191,7 @@ def main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.12.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.13.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -242,7 +242,7 @@ def main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.12.0", timeout=15)
+    wait_for_text("0.13.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -301,7 +301,7 @@ def main():
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
 
-    print("=== 5b. 0.12.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
+    print("=== 5b. 0.13.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)
     tap_label("Advanced", exact=True, scroll=False)
     wait_for_text("Developer Mode", timeout=15)

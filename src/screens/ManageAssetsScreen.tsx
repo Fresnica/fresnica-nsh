@@ -8,6 +8,7 @@ import {
   fetchAssetCatalog,
   network,
   prepareTrustlineOp,
+  selectedWallet,
   submitTrustlineOp,
   submitTrustlineWithBiometrics,
 } from "../state/wallet";
@@ -35,7 +36,7 @@ export function ManageAssetsScreen() {
   const errMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
 
-  const isMainnetLocked = () => false;
+  const isMainnetLocked = () => !selectedWallet()?.protected;
 
   const handleLoadCatalog = async () => {
     errMsg.set(null);

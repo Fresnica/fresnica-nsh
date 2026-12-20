@@ -1194,6 +1194,8 @@ impl FresnicaBridge {
                         "fromCache": false,
                         "sequence": acct_snap.account.sequence.to_string(),
                         "subentryCount": acct_snap.account.subentry_count,
+                        "numSponsoring": acct_snap.account.num_sponsoring,
+                        "numSponsored": acct_snap.account.num_sponsored,
                         "homeDomain": acct_snap.account.home_domain,
                         "thresholds": {
                             "low": acct_snap.account.thresholds.low,

@@ -10,6 +10,7 @@ import {
   selectedWallet,
   shortAddress,
   statusBanner,
+  walletDisplayName,
 } from "../state/wallet";
 import {
   CopyAddressButton,
@@ -61,7 +62,7 @@ export function ReceiveScreen() {
               <FresnicaCard gap={14}>
                 <View style={{ alignItems: "center", gap: 2 }}>
                   <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                    {w().name}
+                    {walletDisplayName(w())}
                   </Text>
                   <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
                     {network() === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull")}

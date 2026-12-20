@@ -5,6 +5,25 @@ import { SecureStorage } from "nsh-secure-storage";
 import { rustBackend } from "nsh-secure-storage/rust";
 import { locale, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
+import {
+  formatHomeAmount,
+} from "../core/formatHomeAmount";
+import {
+  defaultHomeAssetFilters,
+  type HomeAssetFilters,
+} from "../core/homeAssetFilters";
+import {
+  projectNativeBalanceBreakdown,
+  type NativeBalanceBreakdown,
+} from "../core/nativeBalanceBreakdown";
+import {
+  completeVerifiedSessionUnlock,
+  createSessionLockState,
+  markSessionLocked,
+  recordSessionBackground,
+  resumeSession,
+  type SessionLockState,
+} from "../core/sessionLockState";
 import { logEvent } from "./logger";
 import { activeTab, dappsStack, homeStack, resetAllStacks, activeDappUrl } from "./navigation";
 
@@ -131,6 +150,19 @@ export function walletDisplayName(w: WalletSummary | null | undefined): string {
 }
 
 export const balanceSnapshot = signal<BalanceSnapshot | null>(null);
+export const balanceLoading = signal<boolean>(false);
+export const nativeBalanceBreakdown = computed<NativeBalanceBreakdown | null>(() => {
+  const snap = balanceSnapshot();
+  if (!snap || !snap.exists) return null;
+  const nativeAsset = snap.assets.find((a) => a.identity === "XLM");
+  return projectNativeBalanceBreakdown({
+    xlmBalance: snap.xlmBalance,
+    sellingLiabilities: nativeAsset?.sellingLiabilities,
+    subentryCount: snap.subentryCount,
+    numSponsoring: snap.numSponsoring,
+    numSponsored: snap.numSponsored,
+  });
+});
 export const historyOps = signal<HistoryOperation[]>([]);
 export const openOffers = signal<OpenOfferRecord[]>([]);
 export const claimableBalances = signal<ClaimableBalanceRecord[]>([]);
@@ -159,34 +191,56 @@ export const hapticsEnabled = signal<boolean>(true);
 export const useSystemSeparators = signal<boolean>(true);
 export const showReserveValue = signal<boolean>(true);
 export const dustFiltered = signal<boolean>(true);
+export const showTechnicalActivity = signal<boolean>(false);
+export const favoriteAssetKeys = signal<string[]>([]);
+export const homeAssetFilters = signal<HomeAssetFilters>(defaultHomeAssetFilters);
 export const recentDappUrls = signal<string[]>([]);
 export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
-/** Returns true when resuming from background should trigger App Lock based on `autoLockTimeoutSec`. */
+let lockState: SessionLockState = { status: "unlocked" };
+
+function syncLockState(next: SessionLockState): void {
+  lockState = next;
+  const locked = next.status === "locked";
+  if (appLocked() !== locked) {
+    appLocked.set(locked);
+  }
+}
+
+function currentLockPolicy() {
+  return {
+    enabled: appLockEnabled() && wallets().some((w) => w.protected),
+    backgroundTimeoutMs: Math.max(0, autoLockTimeoutSec()) * 1000,
+  };
+}
+
+export function recordAppBackground(atMs: number = Date.now()): void {
+  syncLockState(recordSessionBackground(lockState, atMs));
+}
+
+export function resumeAppFromBackground(atMs: number = Date.now()): void {
+  if (lockState.status === "locked" || lockState.backgroundedAt === undefined) return;
+  const prevStatus = lockState.status;
+  const next = resumeSession(lockState, currentLockPolicy(), atMs);
+  syncLockState(next);
+  if (prevStatus === "unlocked" && next.status === "locked") {
+    logEvent("security", `App auto-locked after ${autoLockTimeoutSec()}s in background`);
+  }
+}
+
+/** Pure helper delegating to official `ref-mobile` `sessionLockState` reducer. */
 export function shouldAutoLockOnResume(
   backgroundedAtMs: number | null,
   nowMs: number = Date.now(),
 ): boolean {
   if (backgroundedAtMs === null) return false;
-  if (!appLockEnabled()) return false;
-  if (!wallets().some((w) => w.protected)) return false;
-  const timeoutSec = Math.max(0, autoLockTimeoutSec());
-  if (timeoutSec === 0) return true;
-  return nowMs - backgroundedAtMs >= timeoutSec * 1000;
+  const started = recordSessionBackground({ status: "unlocked" }, backgroundedAtMs);
+  return resumeSession(started, currentLockPolicy(), nowMs).status === "locked";
 }
 
-export function formatDisplayAmount(raw: string | number, maxDecimals = 7): string {
-  const s = typeof raw === "number" ? (Number.isFinite(raw) ? raw.toFixed(maxDecimals) : "0") : String(raw ?? "0").trim();
-  const neg = s.startsWith("-");
-  const clean = neg ? s.slice(1) : s;
-  const [intPartRaw = "0", fracRaw = ""] = clean.split(".");
-  const intPart = intPartRaw.replace(/^0+(?=\d)/, "") || "0";
-  const fracTrimmed = fracRaw.slice(0, maxDecimals).replace(/0+$/, "");
-  const intFmt = useSystemSeparators()
-    ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
-    : intPart;
-  return `${neg ? "-" : ""}${intFmt}${fracTrimmed ? `.${fracTrimmed}` : ""}`;
+export function formatDisplayAmount(raw: string | number, _maxDecimals = 7): string {
+  return formatHomeAmount(raw, useSystemSeparators());
 }
 
 export function nodeProbeKey(net: NetworkId, endpoint: string): string {
@@ -254,6 +308,9 @@ async function savePrefs(): Promise<void> {
         useSystemSeparators: useSystemSeparators(),
         showReserveValue: showReserveValue(),
         dustFiltered: dustFiltered(),
+        showTechnicalActivity: showTechnicalActivity(),
+        favoriteAssetKeys: favoriteAssetKeys(),
+        homeAssetFilters: homeAssetFilters(),
         autoLockTimeoutSec: autoLockTimeoutSec(),
         recentDappUrls: recentDappUrls(),
         deferredBackups: deferredBackupWalletNames(),
@@ -406,6 +463,9 @@ export async function bootstrapWallet(): Promise<void> {
         useSystemSeparators?: boolean;
         showReserveValue?: boolean;
         dustFiltered?: boolean;
+        showTechnicalActivity?: boolean;
+        favoriteAssetKeys?: string[];
+        homeAssetFilters?: Partial<HomeAssetFilters>;
         autoLockTimeoutSec?: number;
         recentDappUrls?: string[];
         deferredBackups?: string[];
@@ -448,6 +508,20 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.dustFiltered === "boolean") {
         dustFiltered.set(parsed.dustFiltered);
       }
+      if (typeof parsed.showTechnicalActivity === "boolean") {
+        showTechnicalActivity.set(parsed.showTechnicalActivity);
+      }
+      if (Array.isArray(parsed.favoriteAssetKeys)) {
+        favoriteAssetKeys.set(
+          parsed.favoriteAssetKeys.filter((x): x is string => typeof x === "string"),
+        );
+      }
+      if (parsed.homeAssetFilters && typeof parsed.homeAssetFilters === "object") {
+        homeAssetFilters.set({
+          starredOnly: parsed.homeAssetFilters.starredOnly === true,
+          hideZero: parsed.homeAssetFilters.hideZero === true,
+        });
+      }
       if (typeof parsed.autoLockTimeoutSec === "number" && Number.isFinite(parsed.autoLockTimeoutSec) && parsed.autoLockTimeoutSec >= 0) {
         autoLockTimeoutSec.set(parsed.autoLockTimeoutSec);
       }
@@ -467,13 +541,14 @@ export async function bootstrapWallet(): Promise<void> {
   refreshNetworkConfig();
   contacts.set(JSON.parse(b.listContacts()) as ContactRecord[]);
   reloadWalletScopedState();
-  if (appLockEnabled() && wallets().some((w) => w.protected)) {
-    appLocked.set(true);
-  }
+  syncLockState(createSessionLockState(currentLockPolicy()));
   void refreshBiometricsCapability();
   void refreshBiometricEnrollments();
   if (b.persistent || hasCustomXlmQuoteFetcher()) {
     void refreshXlmQuote(false);
+  }
+  if (b.persistent && selectedWallet()) {
+    void refreshHorizon();
   }
   logEvent("boot", `Initialized ${network()} (persistent=${b.persistent})`);
 }
@@ -547,7 +622,7 @@ export async function unlockAppWithBiometrics(): Promise<boolean> {
       options: { biometricOnly: false },
     });
     if (ok) {
-      appLocked.set(false);
+      syncLockState(completeVerifiedSessionUnlock());
       logEvent("security", "Unlocked app via system biometrics");
     }
     return ok;
@@ -745,6 +820,9 @@ export function selectWallet(name: string): void {
   liquidityPools.set([]);
   reloadWalletScopedState();
   void savePrefs();
+  if (storagePersistent()) {
+    void refreshHorizon();
+  }
   logEvent("wallet", `Selected wallet ${name}`);
 }
 
@@ -824,6 +902,25 @@ export async function setDustFiltered(next: boolean): Promise<void> {
   await savePrefs();
 }
 
+export async function setShowTechnicalActivity(next: boolean): Promise<void> {
+  showTechnicalActivity.set(next);
+  await savePrefs();
+}
+
+export async function toggleFavoriteAsset(identity: string): Promise<void> {
+  const clean = identity.trim();
+  if (!clean || clean === "XLM") return;
+  const cur = favoriteAssetKeys();
+  const next = cur.includes(clean) ? cur.filter((x) => x !== clean) : [...cur, clean];
+  favoriteAssetKeys.set(next);
+  await savePrefs();
+}
+
+export async function setHomeAssetFilters(patch: Partial<HomeAssetFilters>): Promise<void> {
+  homeAssetFilters.set({ ...homeAssetFilters(), ...patch });
+  await savePrefs();
+}
+
 export async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
   autoLockTimeoutSec.set(Math.max(0, Math.floor(seconds)));
   await savePrefs();
@@ -855,14 +952,14 @@ export function setWalletHidden(name: string, hidden: boolean): WalletSummary {
 
 export async function setAppLockEnabled(next: boolean): Promise<void> {
   appLockEnabled.set(next);
-  if (!next) appLocked.set(false);
+  if (!next) syncLockState(completeVerifiedSessionUnlock());
   logEvent("security", `App Lock -> ${next}`);
   await savePrefs();
 }
 
 export function lockAppNow(): void {
   if (wallets().some((w) => w.protected)) {
-    appLocked.set(true);
+    syncLockState(markSessionLocked("manual"));
     logEvent("security", "App locked manually");
   } else {
     errorBanner.set("Create or import a protected wallet before locking");
@@ -877,7 +974,7 @@ export function unlockAppWithPasscode(passcode: string): boolean {
   for (const w of candidates) {
     try {
       if (getBridge().verifyWalletPasscode(network(), w.name, passcode)) {
-        appLocked.set(false);
+        syncLockState(completeVerifiedSessionUnlock());
         logEvent("security", `Unlocked app via ${w.name}`);
         return true;
       }
@@ -965,8 +1062,11 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
       getBridge().addWatchWallet(network(), label, addressInput.trim()),
     ) as WalletSummary;
     selectedWalletName.set(saved.name);
+    balanceSnapshot.set(null);
+    historyOps.set([]);
     reloadWalletScopedState();
     void savePrefs();
+    if (storagePersistent()) void refreshHorizon();
     statusBanner.set(`Added watch-only wallet ${saved.name} (${shortAddress(saved.address)})`);
     logEvent("wallet", `Added watch-only ${saved.name}`);
     return true;
@@ -1072,8 +1172,11 @@ export function importMnemonicWallet(
       getBridge().importMnemonicWallet(network(), label, phrase.trim(), passcode),
     ) as WalletSummary;
     selectedWalletName.set(saved.name);
+    balanceSnapshot.set(null);
+    historyOps.set([]);
     reloadWalletScopedState();
     void savePrefs();
+    if (storagePersistent()) void refreshHorizon();
     statusBanner.set(`Imported protected wallet ${saved.name}`);
     logEvent("wallet", `Imported mnemonic wallet ${saved.name}`);
     return true;
@@ -1096,8 +1199,11 @@ export function importSecretWallet(
       getBridge().importSecretWallet(network(), label, secret.trim(), passcode),
     ) as WalletSummary;
     selectedWalletName.set(saved.name);
+    balanceSnapshot.set(null);
+    historyOps.set([]);
     reloadWalletScopedState();
     void savePrefs();
+    if (storagePersistent()) void refreshHorizon();
     statusBanner.set(`Imported protected wallet ${saved.name}`);
     logEvent("wallet", `Imported secret wallet ${saved.name}`);
     return true;
@@ -1227,6 +1333,7 @@ export async function refreshHorizon(): Promise<void> {
   const reqNet = network();
   const reqName = w.name;
   errorBanner.set(null);
+  balanceLoading.set(true);
   statusBanner.set(`Syncing ${reqName} on ${reqNet}...`);
   const b = getBridge();
   try {
@@ -1265,6 +1372,7 @@ export async function refreshHorizon(): Promise<void> {
       errorBanner.set(msg);
       statusBanner.set(null);
       logEvent("horizon", msg, "error");
+      if (reqEpoch === scopeEpoch) balanceLoading.set(false);
       return;
     }
   }
@@ -1283,6 +1391,7 @@ export async function refreshHorizon(): Promise<void> {
   }
   if (reqEpoch === scopeEpoch && network() === reqNet) {
     pendingTxs.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
+    balanceLoading.set(false);
   }
 }
 

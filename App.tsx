@@ -56,8 +56,9 @@ import {
   selectWallet,
   selectedWallet,
   setNetwork,
+  recordAppBackground,
+  resumeAppFromBackground,
   shortAddress,
-  shouldAutoLockOnResume,
   statusBanner,
   themeMode,
   unlockAppWithBiometrics,
@@ -175,19 +176,14 @@ function FresnicaApp() {
   void bootstrapWallet();
   const unlockInput = signal("");
   const unlockError = signal<string | null>(null);
-  let backgroundedAt: number | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   effect(() => {
     const st = lifecycle();
     if (st === "background") {
-      if (backgroundedAt === null) backgroundedAt = Date.now();
-    } else if (st === "active" && backgroundedAt !== null) {
-      const leftAt = backgroundedAt;
-      backgroundedAt = null;
-      if (shouldAutoLockOnResume(leftAt)) {
-        appLocked.set(true);
-      }
+      recordAppBackground();
+    } else if (st === "active") {
+      resumeAppFromBackground();
     }
   });
 

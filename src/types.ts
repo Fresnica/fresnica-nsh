@@ -75,6 +75,8 @@ export interface BalanceSnapshot {
   fromCache: boolean;
   sequence: string;
   subentryCount: number;
+  numSponsoring?: number;
+  numSponsored?: number;
   homeDomain?: string | null;
   thresholds?: AccountThresholdsInfo;
   signers?: LedgerSignerInfo[];

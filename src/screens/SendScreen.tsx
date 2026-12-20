@@ -1,5 +1,6 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
 import { t } from "../i18n";
+import { computeMaxSpendableAmount } from "../core/nativeBalanceBreakdown";
 import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
@@ -18,6 +19,7 @@ import {
   shortAddress,
   submitPaymentOp,
   submitPaymentWithBiometrics,
+  walletDisplayName,
 } from "../state/wallet";
 import type { PaymentMemoType, PaymentReview, SubmitResult } from "../types";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
@@ -53,15 +55,16 @@ export function SendScreen() {
     const snap = balanceSnapshot();
     if (!snap) return "0";
     const id = paymentAsset().trim();
-    if (id.toUpperCase() === "XLM") {
-      const total = parseFloat(snap.xlmBalance) || 0;
-      const reserve = (2 + snap.subentryCount) * 0.5;
-      const feeBuffer = 0.0001;
-      const max = Math.max(0, total - reserve - feeBuffer);
-      return max.toFixed(7).replace(/\.?0+$/, "") || "0";
-    }
-    const hit = snap.assets.find((a) => a.identity === id);
-    return hit?.balance ?? "0";
+    const assetEntry = snap.assets.find((a) => a.identity === id);
+    const bal = id.toUpperCase() === "XLM" ? snap.xlmBalance : (assetEntry?.balance ?? "0");
+    return computeMaxSpendableAmount(
+      id,
+      bal,
+      assetEntry?.sellingLiabilities,
+      snap.subentryCount,
+      snap.numSponsoring,
+      snap.numSponsored,
+    );
   };
 
   const memoHint = (kind: PaymentMemoType): string => {
@@ -197,7 +200,7 @@ export function SendScreen() {
         title="Send"
         subtitle={
           selectedWallet()
-            ? `${selectedWallet()!.name} · ${shortAddress(selectedWallet()!.address)}`
+            ? `${walletDisplayName(selectedWallet()!)} · ${shortAddress(selectedWallet()!.address)}`
             : undefined
         }
         onBack={() => homeStack.pop()}
@@ -233,7 +236,7 @@ export function SendScreen() {
                   <AccountAvatar address={w().address} size={34} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                      {w().name}
+                      {walletDisplayName(w())}
                     </Text>
                     <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
                       {shortAddress(w().address)}
@@ -460,10 +463,15 @@ export function SendScreen() {
                     masked={true}
                     onChange={(v) => passcode.set(v)}
                   />
+                  <If when={!selectedWallet()?.protected}>
+                    <Text style={{ fontSize: 12, color: appTheme().colors.warning }}>
+                      {t("common.readOnlyCannotSign")}
+                    </Text>
+                  </If>
                   <FresnicaButton
                     label={network() === "mainnet" ? "Sign & Submit (Mainnet)" : "Sign & Submit (Testnet)"}
                     icon="shieldCheck"
-                    disabled={busy()}
+                    disabled={busy() || !selectedWallet()?.protected}
                     onPress={() => void handleSubmitPayment()}
                   />
                   <If when={canUseBiometricTxSigning()}>

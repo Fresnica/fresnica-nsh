@@ -11,6 +11,7 @@ import {
   network,
   prepareSwapOp,
   quoteSwapOp,
+  selectedWallet,
   shortAddress,
   submitCustomTxOp,
   submitCustomTxWithBiometrics,
@@ -362,7 +363,7 @@ export function SwapScreen() {
                   <FresnicaButton
                     label="Sign & Submit Swap"
                     icon="shieldCheck"
-                    disabled={busy()}
+                    disabled={busy() || !selectedWallet()?.protected}
                     onPress={() => void handleSubmit()}
                   />
                   <If when={canUseBiometricTxSigning()}>

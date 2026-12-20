@@ -1,5 +1,6 @@
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { t } from "../i18n";
+import { isDustHistory, isNormallyHiddenHistory } from "../core/historyDisplayVisibility";
 import {
   appTheme,
   dustFiltered,
@@ -11,7 +12,9 @@ import {
   selectedWallet,
   sessionSubmissions,
   setDustFiltered,
+  setShowTechnicalActivity,
   shortAddress,
+  showTechnicalActivity,
   statusBanner,
 } from "../state/wallet";
 import type { HistoryOperation } from "../types";
@@ -31,16 +34,7 @@ import {
 type ActivityFilter = "all" | "payment" | "claimable" | "trustline" | "offer";
 
 export function isDustOperation(op: HistoryOperation, accountAddress?: string): boolean {
-  const kind = op.type.toLowerCase();
-  if (kind !== "payment" && kind !== "create_claimable_balance") return false;
-  if (!op.amount) return false;
-  const val = parseFloat(op.amount);
-  if (!Number.isFinite(val) || val <= 0) return false;
-  // Never filter outgoing operations
-  if (accountAddress && op.from === accountAddress && op.to !== accountAddress) return false;
-  if (accountAddress && op.to && op.to !== accountAddress) return false;
-  const isNative = !op.asset || op.asset === "XLM";
-  return isNative ? val < 0.01 : val < 0.001;
+  return isDustHistory(op, accountAddress);
 }
 
 export function ActivityScreen() {
@@ -52,7 +46,7 @@ export function ActivityScreen() {
   const dustHiddenCount = computed(() => {
     const addr = selectedWallet()?.address;
     if (!dustFiltered()) return 0;
-    return historyOps().filter((op) => isDustOperation(op, addr)).length;
+    return historyOps().filter((op) => isDustHistory(op, addr)).length;
   });
 
   const filteredOps = computed(() => {
@@ -60,9 +54,11 @@ export function ActivityScreen() {
     const f = filter();
     const q = query().trim().toLowerCase();
     const hideDust = dustFiltered();
+    const showTech = showTechnicalActivity();
     const addr = selectedWallet()?.address;
     return list.filter((op) => {
-      if (hideDust && isDustOperation(op, addr)) return false;
+      if (!showTech && isNormallyHiddenHistory(op, addr)) return false;
+      if (hideDust && isDustHistory(op, addr)) return false;
       const kind = op.type.toLowerCase();
       if (f === "payment" && !kind.includes("payment") && !kind.includes("create_account")) return false;
       if (f === "claimable" && !kind.includes("claim")) return false;
@@ -262,6 +258,11 @@ export function ActivityScreen() {
           label={dustFiltered() ? "Show dust transactions" : "Hide dust transactions"}
           variant="secondary"
           onPress={() => void setDustFiltered(!dustFiltered())}
+        />
+        <FresnicaButton
+          label={showTechnicalActivity() ? `Hide: ${t("activity.showTechnical")}` : t("activity.showTechnical")}
+          variant="secondary"
+          onPress={() => void setShowTechnicalActivity(!showTechnicalActivity())}
         />
         <FresnicaButton label={t("common.done")} onPress={() => filtersOpen.set(false)} />
       </BottomSheet>
