@@ -208,6 +208,13 @@ export const activityFexShortcut = signal<boolean | undefined>(undefined);
 export const screenCaptureProtectionEnabled = signal<boolean>(true);
 export const privacyShieldCaps = signal(getPrivacyShieldCapabilities());
 export const showFexTab = computed(() => Boolean(selectedWallet()) && prefersActivityFexShortcut(locale(), activityFexShortcut()));
+
+/** Only expose network badges when Developer Mode is enabled or actively on Testnet. */
+export const showNetworkBadge = computed(() => developerMode() || network() !== "mainnet");
+
+export function networkBadgeLabel(): string {
+  return network() === "mainnet" ? t("network.mainnet") : t("network.testnet");
+}
 export const hapticsEnabled = signal<boolean>(true);
 export const useSystemSeparators = signal<boolean>(true);
 export const showReserveValue = signal<boolean>(true);

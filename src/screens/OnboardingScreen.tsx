@@ -7,6 +7,8 @@ import {
   importMnemonicWallet,
   importSecretWallet,
   network,
+  showNetworkBadge,
+  networkBadgeLabel,
 } from "../state/wallet";
 import {
   AppBrandMark,
@@ -103,10 +105,12 @@ export function OnboardingScreen(props: {
                       subtitle={t("onboarding.createSubtitle")}
                     />
                   </View>
-                  <StatusPill
-                    label={network().toUpperCase()}
-                    tone={network() === "mainnet" ? "warning" : "primary"}
-                  />
+                  <If when={showNetworkBadge()}>
+                    <StatusPill
+                      label={networkBadgeLabel()}
+                      tone={network() === "mainnet" ? "warning" : "primary"}
+                    />
+                  </If>
                 </View>
                 <FieldInput
                   label={t("onboarding.walletName")}
@@ -145,10 +149,12 @@ export function OnboardingScreen(props: {
                       subtitle={t("onboarding.importPhraseSubtitle")}
                     />
                   </View>
-                  <StatusPill
-                    label={network().toUpperCase()}
-                    tone={network() === "mainnet" ? "warning" : "primary"}
-                  />
+                  <If when={showNetworkBadge()}>
+                    <StatusPill
+                      label={networkBadgeLabel()}
+                      tone={network() === "mainnet" ? "warning" : "primary"}
+                    />
+                  </If>
                 </View>
                 <FieldInput
                   label={t("onboarding.walletName")}
@@ -194,10 +200,12 @@ export function OnboardingScreen(props: {
                       subtitle={t("onboarding.importSecretSubtitle")}
                     />
                   </View>
-                  <StatusPill
-                    label={network().toUpperCase()}
-                    tone={network() === "mainnet" ? "warning" : "primary"}
-                  />
+                  <If when={showNetworkBadge()}>
+                    <StatusPill
+                      label={networkBadgeLabel()}
+                      tone={network() === "mainnet" ? "warning" : "primary"}
+                    />
+                  </If>
                 </View>
                 <FieldInput
                   label={t("onboarding.walletName")}
@@ -298,10 +306,12 @@ export function OnboardingScreen(props: {
                 {t("onboarding.subtitle")}
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                <StatusPill
-                  label={network().toUpperCase()}
-                  tone={network() === "mainnet" ? "warning" : "primary"}
-                />
+                <If when={showNetworkBadge()}>
+                  <StatusPill
+                    label={networkBadgeLabel()}
+                    tone={network() === "mainnet" ? "warning" : "primary"}
+                  />
+                </If>
                 <StatusPill label={t("onboarding.pillSelfCustody")} tone="neutral" />
                 <StatusPill label={t("onboarding.pillLocalEnc")} tone="neutral" />
               </View>
@@ -368,7 +378,7 @@ export function OnboardingScreen(props: {
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title={methodTitle()}
-        subtitle={method() === null ? network().toUpperCase() : undefined}
+        subtitle={method() === null && showNetworkBadge() ? networkBadgeLabel() : undefined}
         onBack={() => {
           if (method() !== null) {
             method.set(null);

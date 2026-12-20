@@ -708,6 +708,7 @@ const DICT = {
     "onboarding.readOnlyPill": "READ-ONLY",
     "settings.noMatchingContacts": "No matching contacts",
     "onboarding.chooseMethod": "CHOOSE SETUP METHOD",
+    "assets.trackedCountOnly": "{count} tracked",
   },
   zh: {
     "settings.activityFexShortcut": "将活动入口替换为 FEX",
@@ -1410,6 +1411,7 @@ const DICT = {
     "onboarding.readOnlyPill": "只读",
     "settings.noMatchingContacts": "未找到匹配的联系人",
     "onboarding.chooseMethod": "选择创建方式",
+    "assets.trackedCountOnly": "已添加 {count} 个",
   },
   "zh-TW": {
     "tab.home": "首頁",
@@ -2112,6 +2114,7 @@ const DICT = {
     "onboarding.readOnlyPill": "唯讀",
     "settings.noMatchingContacts": "找不到相符的聯絡人",
     "onboarding.chooseMethod": "選擇建立方式",
+    "assets.trackedCountOnly": "已新增 {count} 個",
   },
 } as const;
 

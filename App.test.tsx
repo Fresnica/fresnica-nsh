@@ -230,7 +230,9 @@ test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, an
   await app.type("Account label", "Mainnet Watch");
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
-  expect(app.texts().join("\n")).toContain("Mainnet");
+  const homeTexts = app.texts();
+  expect(homeTexts).not.toContain("MAINNET");
+  expect(homeTexts).not.toContain("Mainnet");
 
   await app.press("Send");
   const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
@@ -636,7 +638,11 @@ test("22. Classic accounts stay shared across Mainnet <-> Testnet and disabling 
   await app.press("Home");
   const backMainnet = app.texts().join("\n");
   expect(backMainnet).toContain("SharedMain");
-  expect(backMainnet).toContain("Mainnet");
+  expect(backMainnet).not.toContain("Testnet");
+  expect(backMainnet).not.toContain("Mainnet");
+  await app.press("Settings");
+  await app.press("Advanced");
+  expect(app.texts().join("\n")).toContain("Mainnet");
 });
 
 test("23. Account Details supports renaming display label and hiding/unhiding account", async () => {

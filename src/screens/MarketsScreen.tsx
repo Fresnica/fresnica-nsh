@@ -16,6 +16,8 @@ import {
   statusBanner,
   submitOfferOp,
   submitOfferWithBiometrics,
+  showNetworkBadge,
+  networkBadgeLabel,
 } from "../state/wallet";
 import type {
   ContractInterfaceInfo,
@@ -190,10 +192,12 @@ export function MarketsScreen() {
         subtitle="SDEX · Soroban · SEP-53"
         onBack={() => homeStack.pop()}
         trailing={
-          <StatusPill
-            label={network().toUpperCase()}
-            tone={network() === "mainnet" ? "warning" : "primary"}
-          />
+          <If when={showNetworkBadge()}>
+            <StatusPill
+              label={networkBadgeLabel()}
+              tone={network() === "mainnet" ? "warning" : "primary"}
+            />
+          </If>
         }
       />
       <Scroll style={{ flex: 1 }}>

@@ -293,7 +293,7 @@ def _run_main():
     time.sleep(1.0)
     shell("am", "start", "-W", "-n", ACTIVITY)
     wait_for_text("設定", timeout=20)
-    assert_localized_screen("i18n_relaunch_zhtw", ["自託管 Stellar 錢包。", "建立新錢包", "選擇建立方式", "設定"], ["Welcome to Fresnica", "Create new wallet", "CHOOSE SETUP METHOD", "Settings"])
+    assert_localized_screen("i18n_relaunch_zhtw", ["自託管 Stellar 錢包。", "建立新錢包", "選擇建立方式", "設定"], ["Welcome to Fresnica", "Create new wallet", "CHOOSE SETUP METHOD", "Settings", "MAINNET", "主網"])
     print("ZHTW_RELAUNCH_PERSIST_OK", flush=True)
 
     # Switch back to English for main E2E flow

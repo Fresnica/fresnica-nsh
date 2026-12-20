@@ -20,6 +20,8 @@ import {
   submitPaymentOp,
   submitPaymentWithBiometrics,
   walletDisplayName,
+  showNetworkBadge,
+  networkBadgeLabel,
 } from "../state/wallet";
 import type { PaymentMemoType, PaymentReview, SubmitResult } from "../types";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
@@ -243,10 +245,12 @@ export function SendScreen() {
                     </Text>
                   </View>
                 </View>
-                <StatusPill
-                  label={network().toUpperCase()}
-                  tone={network() === "mainnet" ? "warning" : "primary"}
-                />
+                <If when={showNetworkBadge()}>
+                  <StatusPill
+                    label={networkBadgeLabel()}
+                    tone={network() === "mainnet" ? "warning" : "primary"}
+                  />
+                </If>
               </View>
             )}
           </If>
@@ -294,7 +298,7 @@ export function SendScreen() {
                   </If>
                 </View>
               </View>
-              <StatusPill label={network().toUpperCase()} tone={network() === "mainnet" ? "warning" : "primary"} />
+              <If when={showNetworkBadge()}><StatusPill label={networkBadgeLabel()} tone={network() === "mainnet" ? "warning" : "primary"} /></If>
             </View>
 
             <If when={(balanceSnapshot()?.assets.length ?? 0) > 0}>

@@ -23,6 +23,8 @@ import {
   submitTrustlineOp,
   submitTrustlineWithBiometrics,
   trackContractToken,
+  showNetworkBadge,
+  networkBadgeLabel,
 } from "../state/wallet";
 import type { AnchorDiscoveryInfo, SubmitResult, TrustlineReview } from "../types";
 import {
@@ -331,7 +333,7 @@ export function ManageAssetsScreen() {
               <FresnicaCard gap={8}>
                 <SectionTitle
                   title={t("assets.contractTokens")}
-                  subtitle={t("assets.trackedSummary", { net: network().toUpperCase(), count: contractTokens().length })}
+                  subtitle={showNetworkBadge() ? t("assets.trackedSummary", { net: networkBadgeLabel(), count: contractTokens().length }) : t("assets.trackedCountOnly", { count: contractTokens().length })}
                 />
                 <If
                   when={contractTokens().length > 0}

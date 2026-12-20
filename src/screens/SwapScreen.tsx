@@ -16,6 +16,8 @@ import {
   shortAddress,
   submitCustomTxOp,
   submitCustomTxWithBiometrics,
+  showNetworkBadge,
+  networkBadgeLabel,
 } from "../state/wallet";
 import type { CustomTxReview, SubmitResult, SwapQuoteResult } from "../types";
 import {
@@ -166,10 +168,12 @@ export function SwapScreen() {
         subtitle={t("swap.subtitle")}
         onBack={() => homeStack.pop()}
         trailing={
-          <StatusPill
-            label={network().toUpperCase()}
-            tone={network() === "mainnet" ? "warning" : "primary"}
-          />
+          <If when={showNetworkBadge()}>
+            <StatusPill
+              label={networkBadgeLabel()}
+              tone={network() === "mainnet" ? "warning" : "primary"}
+            />
+          </If>
         }
       />
       <Scroll style={{ flex: 1 }}>
