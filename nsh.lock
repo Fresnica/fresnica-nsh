@@ -23,6 +23,15 @@
       "module": "nsh-extra"
     },
     {
+      "name": "nsh-privacy-shield",
+      "version": "0.1.0",
+      "path": "ext/nsh-privacy-shield",
+      "module": "nsh-privacy-shield/native",
+      "exports": {
+        "nsh-privacy-shield": "tsx/index.ts"
+      }
+    },
+    {
       "name": "nsh-scanner",
       "version": "0.2.0",
       "source": "crates.io",

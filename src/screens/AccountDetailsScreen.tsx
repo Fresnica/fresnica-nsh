@@ -1,4 +1,5 @@
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
+import { copySensitiveText } from "nsh-privacy-shield";
 import { t } from "../i18n";
 import { homeStack, settingsStack, activeTab } from "../state/navigation";
 import {
@@ -414,7 +415,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                 variant="secondary"
                 icon="copy"
                 onPress={() => {
-                  if (r().secret) void Clipboard.writeText(r().secret!);
+                  if (r().secret) { if (!copySensitiveText(r().secret!)) void Clipboard.writeText(r().secret!); }
                   statusBanner.set("Copied secret key");
                 }}
               />

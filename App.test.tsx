@@ -43,12 +43,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.17.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.18.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.17.0");
+  expect(aboutText).toContain("0.18.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -1117,7 +1117,7 @@ test("36. ActivityFiltersSheet exposes verbatim direction/amount filters and Pri
   await app.press("Privacy");
   const pText = app.texts().join("\n");
   expect(pText).toContain("Screen capture protection");
-  expect(pText).toContain("FLAG_SECURE");
+  expect(pText).toContain("Sensitive clipboard flag");
 });
 
 test("37. ClaimableScreen is reachable from Actions sheet and renders empty state cleanly", async () => {
@@ -1200,4 +1200,40 @@ test("41. redb app_prefs roundtrip and token icon cache lookup work through Fres
   expect(got.locale).toBe("zh");
   expect(got.accentTheme).toBe("ocean");
   expect(b.getCachedTokenIcon("https://example.com/missing.png")).toBe("");
+});
+
+test("42. Full 3-language packs (zh-TW) and showFexTab shortcut replacing Activity work verbatim", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "FexWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Settings");
+  await app.press("General");
+  await app.press("Language");
+  await app.press("繁體中文");
+  await app.press("返回");
+  expect(app.texts().join("\n")).toContain("設定");
+  expect(app.texts().join("\n")).toContain("fex");
+
+  await app.press("操作");
+  expect(app.texts().join("\n")).toContain("活動");
+  await app.press("Dismiss");
+
+  await app.press("一般");
+  await app.press("將活動入口替換為 FEX");
+  await app.press("返回");
+  expect(app.texts().join("\n")).toContain("活動");
+  expect(app.texts().join("\n")).not.toContain("\nfex\n");
+});
+
+test("43. Standalone nsh-privacy-shield module reports capabilities safely", async () => {
+  const { getPrivacyShieldCapabilities, setScreenCaptureProtected, copySensitiveText } = await import("nsh-privacy-shield");
+  const caps = getPrivacyShieldCapabilities();
+  expect(typeof caps.platform).toBe("string");
+  expect(typeof caps.screenCaptureSupported).toBe("boolean");
+  expect(typeof caps.sensitiveClipboardSupported).toBe("boolean");
+  expect(typeof setScreenCaptureProtected(true)).toBe("boolean");
+  expect(typeof copySensitiveText("secret")).toBe("boolean");
 });

@@ -1,5 +1,7 @@
 import { Storage, computed, setColorScheme, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
+import { getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
+import { prefersActivityFexShortcut } from "../core/ref/generalPreferences";
 import { LocalAuth } from "nsh-biometrics";
 import { SecureStorage } from "nsh-secure-storage";
 import { rustBackend } from "nsh-secure-storage/rust";
@@ -202,6 +204,10 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
 
 export const biometricTxSigningEnabled = signal<boolean>(true);
 export const remoteDappIconsEnabled = signal<boolean>(true);
+export const activityFexShortcut = signal<boolean | undefined>(undefined);
+export const screenCaptureProtectionEnabled = signal<boolean>(true);
+export const privacyShieldCaps = signal(getPrivacyShieldCapabilities());
+export const showFexTab = computed(() => Boolean(selectedWallet()) && prefersActivityFexShortcut(locale(), activityFexShortcut()));
 export const hapticsEnabled = signal<boolean>(true);
 export const useSystemSeparators = signal<boolean>(true);
 export const showReserveValue = signal<boolean>(true);
@@ -317,6 +323,8 @@ async function savePrefs(): Promise<void> {
         fiatCurrency: fiatCurrency(),
         biometricTxSigningEnabled: biometricTxSigningEnabled(),
         remoteDappIconsEnabled: remoteDappIconsEnabled(),
+        activityFexShortcut: activityFexShortcut(),
+        screenCaptureProtectionEnabled: screenCaptureProtectionEnabled(),
         hapticsEnabled: hapticsEnabled(),
         useSystemSeparators: useSystemSeparators(),
         showReserveValue: showReserveValue(),
@@ -516,6 +524,8 @@ export async function bootstrapWallet(): Promise<void> {
         fiatCurrency?: FiatCurrency;
         biometricTxSigningEnabled?: boolean;
         remoteDappIconsEnabled?: boolean;
+        activityFexShortcut?: boolean;
+        screenCaptureProtectionEnabled?: boolean;
         hapticsEnabled?: boolean;
         useSystemSeparators?: boolean;
         showReserveValue?: boolean;
@@ -595,6 +605,10 @@ export async function bootstrapWallet(): Promise<void> {
     // Ignore corrupt prefs
   }
   syncNshTheme();
+  privacyShieldCaps.set(getPrivacyShieldCapabilities());
+  if (privacyShieldCaps().screenCaptureSupported) {
+    setScreenCaptureProtected(screenCaptureProtectionEnabled());
+  }
   refreshNetworkConfig();
   contacts.set(JSON.parse(b.listContacts()) as ContactRecord[]);
   reloadWalletScopedState();
@@ -2139,4 +2153,23 @@ export async function preflightDappTx(xdrBase64: string): Promise<DappTxPrefligh
   } catch {
     return null;
   }
+}
+
+export async function setActivityFexShortcut(enabled: boolean): Promise<void> {
+  activityFexShortcut.set(enabled);
+  await savePrefs();
+}
+
+export async function setScreenCaptureProtection(enabled: boolean): Promise<void> {
+  if (!enabled && !developerMode()) {
+    errorBanner.set("Enable Developer Mode to turn off screen capture protection.");
+    return;
+  }
+  screenCaptureProtectionEnabled.set(enabled);
+  const caps = getPrivacyShieldCapabilities();
+  privacyShieldCaps.set(caps);
+  if (caps.screenCaptureSupported) {
+    setScreenCaptureProtected(enabled);
+  }
+  await savePrefs();
 }

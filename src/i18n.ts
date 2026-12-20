@@ -1,11 +1,23 @@
+// Backed by verbatim ref-mobile 1,852-line en/zh/zh-TW translation packs in src/core/ref/locale/
 import { signal } from "nsh";
+import { createLocalization, type LocalizationRuntime, type TranslationParams } from "./core/ref/locale/localization";
 
-export type LocaleId = "en" | "zh";
+export type LocaleId = "en" | "zh" | "zh-TW";
 
 export const locale = signal<LocaleId>("en");
 
 const DICT = {
   en: {
+    "settings.activityFexShortcut": "Use Activity tab as FEX shortcut",
+    "tab.fex": "fex",
+    "privacy.screenCapture": "Screen capture protection",
+    "privacy.screenCaptureOn": "OS-level FLAG_SECURE blocking and background privacy cover are active.",
+    "privacy.screenCaptureOff": "OS-level FLAG_SECURE is disabled; background privacy cover stays active.",
+    "privacy.screenCaptureUnsupported": "Background privacy cover is active. OS-level screenshot blocking is unavailable on {platform}.",
+    "privacy.sensitiveClipboard": "Sensitive clipboard flag",
+    "privacy.sensitiveClipboardOn": "Android 13+ marks copied recovery phrases and secret keys as IS_SENSITIVE.",
+    "privacy.sensitiveClipboardUnsupported": "OS-level clipboard sensitivity flags are unavailable on {platform}.",
+
     "tab.home": "Home",
     "tab.activity": "Activity",
     "tab.actions": "Actions",
@@ -256,6 +268,16 @@ const DICT = {
     "claimable.unknown": "Conditional",
   },
   zh: {
+    "settings.activityFexShortcut": "将活动入口替换为 FEX",
+    "tab.fex": "fex",
+    "privacy.screenCapture": "截图与录屏防护",
+    "privacy.screenCaptureOn": "已启用系统级 FLAG_SECURE 防护与后台隐私遮罩。",
+    "privacy.screenCaptureOff": "系统级 FLAG_SECURE 已关闭，仅保留后台隐私遮罩。",
+    "privacy.screenCaptureUnsupported": "后台隐私遮罩已启用。当前平台（{platform}）暂不支持系统级防截屏。",
+    "privacy.sensitiveClipboard": "剪贴板敏感标记",
+    "privacy.sensitiveClipboardOn": "Android 13+ 复制助记词与私钥时自动标记 IS_SENSITIVE。",
+    "privacy.sensitiveClipboardUnsupported": "当前平台（{platform}）暂不支持系统级剪贴板敏感标记。",
+
     "tab.home": "首页",
     "tab.activity": "活动",
     "tab.actions": "操作",
@@ -505,27 +527,219 @@ const DICT = {
     "claimable.expired": "已过期",
     "claimable.unknown": "有条件",
   },
+  "zh-TW": {
+    "tab.home": "首頁",
+    "tab.activity": "活動",
+    "tab.fex": "fex",
+    "tab.actions": "操作",
+    "tab.dapps": "dApps",
+    "tab.settings": "設定",
+    "common.back": "返回",
+    "common.close": "關閉",
+    "common.cancel": "取消",
+    "common.done": "完成",
+    "common.save": "儲存",
+    "common.copy": "複製",
+    "common.copied": "已複製",
+    "common.share": "分享",
+    "common.refresh": "重新整理",
+    "common.delete": "刪除",
+    "common.add": "新增",
+    "common.all": "全部",
+    "common.search": "搜尋",
+    "common.show": "顯示",
+    "common.hide": "隱藏",
+    "common.open": "開啟",
+    "common.readOnly": "唯讀",
+    "common.protected": "受保護簽署帳戶",
+    "common.watchOnly": "觀察帳戶",
+    "common.scanQr": "掃描 QR 碼",
+    "network.testnet": "測試網",
+    "network.mainnet": "主網",
+    "network.mainnetFull": "Stellar 主網",
+    "network.testnetFull": "Stellar 測試網",
+    "network.switchTitle": "選擇網路",
+    "network.mainnetHint": "預設唯讀，請在開發者模式中開啟簽署。",
+    "network.testnetHint": "安全測試網路，支援 Friendbot 領水。",
+    "home.send": "發送",
+    "home.swap": "兌換",
+    "home.receive": "接收",
+    "home.assets": "資產",
+    "home.claimable": "可領取",
+    "home.pools": "流動性池",
+    "home.offers": "掛單",
+    "home.tokens": "資產",
+    "home.nativeBalance": "原生 XLM 餘額",
+    "home.notLoaded": "尚未載入",
+    "home.unfunded": "帳戶尚未啟用",
+    "home.notActivatedTitle": "帳戶尚未啟用",
+    "home.notActivatedDesc": "請向下方地址在目前網路發送 XLM 以啟用帳戶。",
+    "home.refreshAccount": "重新整理帳戶",
+    "home.refresh": "重新整理帳戶",
+    "home.friendbot": "透過 Friendbot 領取測試幣",
+    "home.details": "帳戶詳情",
+    "home.addWallet": "新增帳戶",
+    "home.manageAssets": "管理資產",
+    "home.markets": "市場",
+    "home.xlmName": "Stellar Lumens",
+    "home.reserve": "保留金",
+    "home.available": "可用",
+    "home.fiatUnavailable": "法幣報價暫不可用",
+    "home.pendingBackup": "助記詞待驗證備份",
+    "home.backupNow": "驗證備份",
+    "home.backupLater": "稍後備份",
+    "home.categoryTitle": "選擇檢視",
+    "home.selectWallet": "選擇錢包",
+    "home.noAssets": "無其他資產",
+    "home.noOffers": "暫無掛單",
+    "home.noClaimable": "暫無可領取餘額",
+    "home.noPools": "暫無流動性池",
+    "actions.title": "操作",
+    "actions.quick": "快捷操作",
+    "settings.title": "設定",
+    "settings.accounts": "帳戶管理",
+    "settings.addressBook": "聯絡人",
+    "settings.general": "一般",
+    "settings.generalDetail": "語言與外觀",
+    "settings.advanced": "進階",
+    "settings.advancedDetail": "網路與開發者模式",
+    "settings.security": "安全",
+    "settings.privacy": "隱私",
+    "settings.connectedDapps": "已連線 dApps",
+    "settings.lockNow": "立即鎖定應用",
+    "settings.support": "問題與支援",
+    "settings.terms": "條款與條件",
+    "settings.about": "關於",
+    "settings.theme": "主題",
+    "settings.language": "語言",
+    "settings.displayCurrency": "顯示幣種",
+    "settings.darkTheme": "深色外觀",
+    "settings.light": "淺色",
+    "settings.dark": "深色",
+    "settings.accent": "強調色",
+    "settings.approxXlm": "XLM 約略價格",
+    "settings.approxXlmNote": "1 XLM 的市場參考價，非帳戶總資產估值。",
+    "settings.haptics": "觸覺回饋",
+    "settings.separators": "使用系統數字分隔符",
+    "settings.separatorsNote": "僅影響顯示格式，不改變交易輸入。",
+    "settings.showReserve": "顯示保留金",
+    "settings.discreet": "隱藏餘額",
+    "settings.fiatCurrency": "顯示幣種",
+    "settings.networkAppearance": "網路與外觀",
+    "settings.coreRuntime": "執行環境與版本",
+    "settings.developerMode": "開發者模式",
+    "settings.appLock": "應用鎖",
+    "settings.bioTxSigning": "生物辨識交易簽署",
+    "settings.lockAfter": "離開應用後自動鎖定",
+    "settings.securityHint": "解鎖應用不會授予簽署權限。檢視或匯出助記詞、衍生帳戶或變更密碼均需輸入目前密碼。",
+    "settings.releaseInfo": "版本資訊",
+    "settings.appVersion": "應用版本",
+    "settings.debug": "偵錯",
+    "settings.currentSession": "目前會話",
+    "settings.sessionLogs": "會話日誌",
+    "settings.networkSubtitle": "目前網路、節點與連線狀態",
+    "settings.searchContacts": "搜尋名稱、地址或 Memo",
+    "settings.noContacts": "暫無聯絡人",
+    "settings.noContactsDesc": "新增聯絡人以儲存地址與選填 Memo。",
+    "settings.remoteDappIcons": "遠端 dApp 圖示",
+    "settings.remoteDappIconsDesc": "下載並於本機快取 dApp 圖示",
+    "settings.activityFexShortcut": "將活動入口替換為 FEX",
+    "account.title": "帳戶",
+    "account.editLabel": "編輯標籤",
+    "account.type": "鏈上類型",
+    "account.classic": "經典帳戶",
+    "account.access": "存取權限",
+    "account.network": "網路",
+    "send.max": "最大",
+    "swap.selectAsset": "選擇資產",
+    "swap.customAsset": "自訂資產 (CODE:ISSUER)",
+    "asset.reserveBreakdown": "保留金明細",
+    "asset.totalBalance": "總餘額",
+    "asset.baseReserve": "基礎保留金 (2 × 0.5 XLM)",
+    "asset.subentryReserve": "子項保留金",
+    "asset.availableToSpend": "可用餘額",
+    "asset.manageTrustline": "管理信任線",
+    "contact.edit": "編輯聯絡人",
+    "contact.add": "新增聯絡人",
+    "activity.viewExplorer": "複製瀏覽器連結",
+    "activity.showTechnical": "顯示技術性操作",
+    "home.syncingAccount": "正在同步帳戶…",
+    "home.assetFilters": "資產篩選",
+    "home.starredOnly": "僅顯示收藏",
+    "home.hideZero": "隱藏零餘額",
+    "asset.star": "收藏資產",
+    "asset.unstar": "取消收藏",
+    "asset.sponsorshipOffset": "受贊助抵扣",
+    "asset.sellingLiabilities": "掛單凍結",
+    "common.readOnlyCannotSign": "觀察帳戶無法簽署或提交交易。",
+    "activity.predicate.unconditional": "無條件",
+    "activity.predicate.and": "{first} 且 {second}",
+    "activity.predicate.or": "{first} 或 {second}",
+    "activity.predicate.not": "非（{condition}）",
+    "activity.predicate.relative": "建立後 {time} 秒內",
+    "activity.predicate.absolute": "{time} 之前",
+    "activity.predicate.epoch": "時間戳 {time} 之前",
+    "assets.catalog": "目錄",
+    "assets.classic": "經典資產",
+    "assets.soroban": "Soroban",
+    "assets.contractTokens": "合約代幣",
+    "assets.balanceUnavailable": "暫不可用",
+    "claimable.available": "可領取",
+    "claimable.locked": "未解鎖",
+    "claimable.expired": "已過期",
+    "claimable.unknown": "有條件",
+    "privacy.screenCapture": "截圖與錄影防護",
+    "privacy.screenCaptureOn": "已啟用系統級 FLAG_SECURE 防護與背景隱私遮罩。",
+    "privacy.screenCaptureOff": "系統級 FLAG_SECURE 已關閉，僅保留背景隱私遮罩。",
+    "privacy.screenCaptureUnsupported": "背景隱私遮罩已啟用。目前平台（{platform}）尚不支援系統級防截圖。",
+    "privacy.sensitiveClipboard": "剪貼簿敏感標記",
+    "privacy.sensitiveClipboardOn": "Android 13+ 複製助記詞與私鑰時自動標記 IS_SENSITIVE。",
+    "privacy.sensitiveClipboardUnsupported": "目前平台（{platform}）尚不支援系統級剪貼簿敏感標記。",
+  },
 } as const;
 
-export type TranslationKey = keyof (typeof DICT)["en"];
+const runtimes: Record<LocaleId, LocalizationRuntime> = {
+  en: createLocalization("en"),
+  zh: createLocalization("zh"),
+  "zh-TW": createLocalization("zh-TW"),
+};
 
-export function t(key: TranslationKey): string {
-  return DICT[locale()][key] ?? DICT.en[key];
+export function getLocalization(): LocalizationRuntime {
+  return runtimes[locale()];
+}
+
+export type TranslationKey = keyof (typeof DICT)["en"] | (string & {});
+
+export function t(key: TranslationKey, params?: TranslationParams): string {
+  const loc = locale();
+  const appDict = DICT[loc] as Record<string, string>;
+  const enAppDict = DICT.en as Record<string, string>;
+  // App-specific key dictionary + full verbatim ref-mobile 1,852-line pack fallback
+  let val = appDict[key];
+  if (val === undefined) {
+    const fromRef = runtimes[loc].t(key, params);
+    if (fromRef !== key) return fromRef;
+    val = enAppDict[key] ?? key;
+  }
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      val = val.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return val;
 }
 
 export function tFmt(key: string, params?: Readonly<Record<string, string | number>>): string {
-  const dict = DICT[locale()] as Record<string, string>;
-  const en = DICT.en as Record<string, string>;
-  let out = dict[key] ?? en[key] ?? key;
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      out = out.replaceAll(`{${k}}`, String(v));
-    }
-  }
-  return out;
+  return t(key, params);
+}
+
+export function tRef(key: string, params?: TranslationParams): string {
+  return runtimes[locale()].t(key, params);
 }
 
 export function tAccountCount(count: number): string {
-  if (locale() === "zh") return `${count} 个账户`;
+  const loc = locale();
+  if (loc === "zh") return `${count} 个账户`;
+  if (loc === "zh-TW") return `${count} 個帳戶`;
   return count === 1 ? "1 account" : `${count} accounts`;
 }

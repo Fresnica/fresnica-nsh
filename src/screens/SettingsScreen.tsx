@@ -1,4 +1,5 @@
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
+import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
 import { Button } from "nsh/base";
 import { Share } from "nsh-extra";
 import { locale, t, tAccountCount } from "../i18n";
@@ -6,6 +7,11 @@ import { clearSessionLogs, exportSessionLogsText, sessionId, sessionLogs } from 
 import { settingsStack } from "../state/navigation";
 import {
   accentTheme,
+  activityFexShortcut,
+  privacyShieldCaps,
+  screenCaptureProtectionEnabled,
+  setActivityFexShortcut,
+  setScreenCaptureProtection,
   addContact,
   addHorizonNode,
   appLockEnabled,
@@ -491,10 +497,17 @@ export function GeneralSettingsPage() {
           navigation={true}
           onPress={() => themeSheetOpen.set(true)}
         />
+        <If when={supportsActivityFexShortcut(locale())}>
+          <AppSwitchRow
+            title={t("settings.activityFexShortcut")}
+            checked={activityFexShortcut() ?? true}
+            onChange={(checked) => void setActivityFexShortcut(checked)}
+          />
+        </If>
         <ListRow
           appearance="settings"
           title={t("settings.language")}
-          value={locale() === "zh" ? "简体中文" : "English"}
+          value={locale() === "zh" ? "简体中文" : locale() === "zh-TW" ? "繁體中文" : "English"}
           navigation={true}
           onPress={() => langSheetOpen.set(true)}
         />
@@ -595,9 +608,15 @@ export function GeneralSettingsPage() {
           <ListRow
             title="简体中文"
             selected={locale() === "zh"}
-            last={true}
             trailing={<If when={locale() === "zh"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
             onPress={() => { void setLocale("zh"); langSheetOpen.set(false); }}
+          />
+          <ListRow
+            title="繁體中文"
+            selected={locale() === "zh-TW"}
+            last={true}
+            trailing={<If when={locale() === "zh-TW"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
+            onPress={() => { void setLocale("zh-TW"); langSheetOpen.set(false); }}
           />
         </GroupedCard>
       </BottomSheet>
@@ -982,7 +1001,7 @@ export function AdvancedSettingsPage() {
         <ListRow
           appearance="settings"
           title={t("settings.appVersion")}
-          value="0.17.0"
+          value="0.18.0"
           last={true}
         />
       </GroupedCard>
@@ -1239,12 +1258,41 @@ export function PrivacySettingsPage() {
         </View>
       </GroupedCard>
       <GroupedCard>
+        <If
+          when={privacyShieldCaps().screenCaptureSupported}
+          else={
+            <ListRow
+              appearance="settings"
+              leading={<SettingsIconTile name="shieldCheck" />}
+              title={t("privacy.screenCapture")}
+              subtitle={t("privacy.screenCaptureUnsupported", { platform: privacyShieldCaps().platform })}
+              value="Partial"
+            />
+          }
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14 }}>
+            <SettingsIconTile name="shieldCheck" />
+            <View style={{ flex: 1 }}>
+              <AppSwitchRow
+                title={t("privacy.screenCapture")}
+                subtitle={screenCaptureProtectionEnabled() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
+                checked={screenCaptureProtectionEnabled()}
+                onChange={(checked) => void setScreenCaptureProtection(checked)}
+              />
+            </View>
+          </View>
+        </If>
         <ListRow
           appearance="settings"
-          leading={<SettingsIconTile name="shieldCheck" />}
-          title="Screen capture protection"
-          subtitle="Background privacy cover is active. OS-level screenshot blocking (Android FLAG_SECURE / iOS secure view) is not yet exposed by NSH 0.10.1."
-          value="Partial"
+          leading={<SettingsIconTile name="keyRound" />}
+          title={t("privacy.sensitiveClipboard")}
+          subtitle={
+            privacyShieldCaps().sensitiveClipboardSupported
+              ? t("privacy.sensitiveClipboardOn")
+              : t("privacy.sensitiveClipboardUnsupported", { platform: privacyShieldCaps().platform })
+          }
+          value={privacyShieldCaps().sensitiveClipboardSupported ? "Active" : "N/A"}
+          last={true}
         />
       </GroupedCard>
     </SettingsPageShell>
@@ -1315,7 +1363,7 @@ export function AboutPage() {
   return (
     <SettingsPageShell title={t("settings.about")}>
       <GroupedCard>
-        <ListRow appearance="settings" title="Version" value="0.17.0" />
+        <ListRow appearance="settings" title="Version" value="0.18.0" />
         <ListRow appearance="settings" title="Wallet SDK" value={`v${sdkVersion().sdkApiVersion}`} />
         <ListRow
           appearance="settings"
