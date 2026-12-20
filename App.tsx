@@ -57,9 +57,9 @@ import {
   selectedWallet,
   setNetwork,
   shortAddress,
+  shouldAutoLockOnResume,
   statusBanner,
   themeMode,
-  touchAppActivity,
   unlockAppWithBiometrics,
   unlockAppWithPasscode,
   visibleWallets,
@@ -175,16 +175,17 @@ function FresnicaApp() {
   void bootstrapWallet();
   const unlockInput = signal("");
   const unlockError = signal<string | null>(null);
-  let wasBackground = false;
+  let backgroundedAt: number | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   effect(() => {
     const st = lifecycle();
     if (st === "background") {
-      wasBackground = true;
-    } else if (st === "active" && wasBackground) {
-      wasBackground = false;
-      if (appLockEnabled() && wallets().some((w) => w.protected)) {
+      if (backgroundedAt === null) backgroundedAt = Date.now();
+    } else if (st === "active" && backgroundedAt !== null) {
+      const leftAt = backgroundedAt;
+      backgroundedAt = null;
+      if (shouldAutoLockOnResume(leftAt)) {
         appLocked.set(true);
       }
     }
@@ -572,10 +573,7 @@ function FresnicaApp() {
                           subtitle={`${shortAddress(w().address)} · ${w().protected ? t("common.protected") : t("common.watchOnly")}`}
                           leading={<AccountAvatar address={w().address} size={36} />}
                           selected={selectedWallet()?.name === w().name}
-                          onPress={() => {
-                            touchAppActivity();
-                            selectWallet(w().name);
-                          }}
+                          onPress={() => selectWallet(w().name)}
                         />
                       )}
                     </Each>

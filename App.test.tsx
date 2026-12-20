@@ -1,6 +1,6 @@
 import { decodeStellarPublicKeyBytes, identiconDataUri, sep0033IdenticonSvg, sep0033Matrix } from "./src/ui/icons";
 import { isDustOperation } from "./src/screens/ActivityScreen";
-import { formatDisplayAmount, useSystemSeparators } from "./src/state/wallet";
+import { appLockEnabled, formatDisplayAmount, shouldAutoLockOnResume, useSystemSeparators, wallets } from "./src/state/wallet";
 import { expect, open, test } from "nsh/test";
 import {
   estimateFiat,
@@ -14,12 +14,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.12.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.12.1, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.12.0");
+  expect(aboutText).toContain("0.12.1");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -497,7 +497,7 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   expect(app.texts().join("\n")).toContain("Hide");
 });
 
-test("20. Background lifecycle shows privacy cover and auto-locks on resume when App Lock is enabled", async () => {
+test("20. Background lifecycle shows privacy cover and respects grace period on resume", async () => {
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "PrivacyWallet");
@@ -510,11 +510,38 @@ test("20. Background lifecycle shows privacy cover and auto-locks on resume when
   await app.press("Back");
   await app.press("Home");
 
+  // Pure unit check on grace-period math in test runner module scope
+  const prevLock = appLockEnabled();
+  const prevWallets = wallets();
+  try {
+    appLockEnabled.set(true);
+    wallets.set([{ name: "P", address: WATCH_ADDRESS, walletType: "mnemonic", network: "mainnet", protected: true }]);
+    const now = Date.now();
+    expect(shouldAutoLockOnResume(now - 29_000, now)).toBe(false);
+    expect(shouldAutoLockOnResume(now - 31_000, now)).toBe(true);
+  } finally {
+    appLockEnabled.set(prevLock);
+    wallets.set(prevWallets);
+  }
+
   await app.setLifecycle("background");
   const bgTexts = app.texts().join("\n");
   expect(bgTexts).toContain("Content hidden while app is inactive");
   expect(bgTexts).not.toContain("PrivacyWallet");
 
+  await app.setLifecycle("active");
+  expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).toContain("PrivacyWallet");
+
+  // Switch "Lock after leaving app" to Immediately (0s): background -> active locks
+  await app.press("Settings");
+  await app.press("Security");
+  await app.press("Auto lock 30 seconds");
+  await app.press("Immediately");
+  await app.press("Back");
+  await app.press("Home");
+
+  await app.setLifecycle("background");
   await app.setLifecycle("active");
   expect(app.texts().join("\n")).toContain("Fresnica Locked");
 

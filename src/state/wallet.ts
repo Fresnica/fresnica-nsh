@@ -163,24 +163,17 @@ export const recentDappUrls = signal<string[]>([]);
 export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
-let lastActivityAt = Date.now();
-let autoLockTimer: ReturnType<typeof setInterval> | null = null;
-
-export function touchAppActivity(): void {
-  lastActivityAt = Date.now();
-}
-
-function ensureAutoLockTimer(): void {
-  if (autoLockTimer) return;
-  autoLockTimer = setInterval(() => {
-    const timeout = autoLockTimeoutSec();
-    if (!appLockEnabled() || appLocked() || timeout <= 0) return;
-    if (!wallets().some((w) => w.protected)) return;
-    if (Date.now() - lastActivityAt >= timeout * 1000) {
-      appLocked.set(true);
-      logEvent("security", `App auto-locked after ${timeout}s idle`);
-    }
-  }, 5000);
+/** Returns true when resuming from background should trigger App Lock based on `autoLockTimeoutSec`. */
+export function shouldAutoLockOnResume(
+  backgroundedAtMs: number | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (backgroundedAtMs === null) return false;
+  if (!appLockEnabled()) return false;
+  if (!wallets().some((w) => w.protected)) return false;
+  const timeoutSec = Math.max(0, autoLockTimeoutSec());
+  if (timeoutSec === 0) return true;
+  return nowMs - backgroundedAtMs >= timeoutSec * 1000;
 }
 
 export function formatDisplayAmount(raw: string | number, maxDecimals = 7): string {
@@ -477,7 +470,6 @@ export async function bootstrapWallet(): Promise<void> {
   if (appLockEnabled() && wallets().some((w) => w.protected)) {
     appLocked.set(true);
   }
-  ensureAutoLockTimer();
   void refreshBiometricsCapability();
   void refreshBiometricEnrollments();
   if (b.persistent || hasCustomXlmQuoteFetcher()) {
@@ -834,7 +826,6 @@ export async function setDustFiltered(next: boolean): Promise<void> {
 
 export async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
   autoLockTimeoutSec.set(Math.max(0, Math.floor(seconds)));
-  touchAppActivity();
   await savePrefs();
 }
 
@@ -864,9 +855,7 @@ export function setWalletHidden(name: string, hidden: boolean): WalletSummary {
 
 export async function setAppLockEnabled(next: boolean): Promise<void> {
   appLockEnabled.set(next);
-  touchAppActivity();
   if (!next) appLocked.set(false);
-  else ensureAutoLockTimer();
   logEvent("security", `App Lock -> ${next}`);
   await savePrefs();
 }
