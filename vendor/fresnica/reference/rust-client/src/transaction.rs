@@ -85,7 +85,11 @@ pub(crate) fn resolve_network_wallet(
     network: &str,
     name: Option<&str>,
 ) -> Result<WalletRecord, String> {
-    let record = storage.resolve(name)?;
+    let mut record = storage.resolve(name)?;
+    if record.address.starts_with('G') {
+        record.network = network.to_owned();
+        return Ok(record);
+    }
     if record.network != network {
         return Err(format!(
             "wallet \"{}\" is configured for {}; invoke with --network {}",

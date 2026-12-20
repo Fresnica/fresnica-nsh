@@ -6,7 +6,6 @@ import {
   fetchPairTrades,
   inspectContractAbi,
   loadOrderBook,
-  mainnetWriteEnabled,
   network,
   prepareOfferOp,
   signSep53Message,
@@ -65,7 +64,7 @@ export function MarketsScreen() {
   const outputMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
 
-  const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
+  const isMainnetLocked = () => false;
 
   const handleLoadOrderBook = async () => {
     errMsg.set(null);

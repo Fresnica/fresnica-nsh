@@ -49,11 +49,14 @@ import type {
   LiquidityPoolRecord,
   NetworkConfigInfo,
   NetworkId,
+  NetworkNodesState,
+  NodeProbeResult,
   OfferReview,
   OpenOfferRecord,
   OrderBookSnapshot,
   PairTradesSnapshot,
   ParsedSep7Uri,
+  PaymentMemoType,
   PaymentReview,
   PendingTx,
   RevealedBackup,
@@ -84,20 +87,23 @@ function getSecureStore(): SecureStorage {
   return _secureStore;
 }
 
-function sysAuthKeyName(net: NetworkId, walletName: string): string {
+function sysAuthKeyName(walletName: string): string {
+  return `fresnica:sysauth:v2:${walletName}`;
+}
+
+function legacySysAuthKeyName(net: NetworkId, walletName: string): string {
   return `fresnica:sysauth:${net}:${walletName}`;
 }
 
 const PREFS_KEY = "fresnica:prefs:v4";
 
-
 export const accountPickerOpen = signal<boolean>(false);
-export const network = signal<NetworkId>("testnet");
+export const network = signal<NetworkId>("mainnet");
 export const themeMode = signal<ThemeMode>("light");
 export const accentTheme = signal<ThemeAccentId>("emerald");
 export const discreetMode = signal<boolean>(false);
 export const developerMode = signal<boolean>(false);
-export const mainnetWriteEnabled = signal<boolean>(false);
+export const mainnetWriteEnabled = signal<boolean>(true);
 export const appLockEnabled = signal<boolean>(false);
 export const appLocked = signal<boolean>(false);
 export const biometricsAvailable = signal<boolean>(false);
@@ -105,11 +111,24 @@ export const biometricEnrolledNames = signal<string[]>([]);
 export const appTheme = computed(() => appThemeOf(themeMode(), accentTheme()));
 
 export const networkConfig = signal<NetworkConfigInfo | null>(null);
+export const networkNodes = signal<NetworkNodesState | null>(null);
+export const nodeProbeResults = signal<Record<string, NodeProbeResult>>({});
 export const wallets = signal<WalletSummary[]>([]);
+export const visibleWallets = computed(() => wallets().filter((w) => !w.hidden));
+export const hiddenWallets = computed(() => wallets().filter((w) => !!w.hidden));
 export const selectedWalletName = signal<string | null>(null);
 export const selectedWallet = computed(
-  () => wallets().find((w) => w.name === selectedWalletName()) ?? wallets()[0] ?? null,
+  () =>
+    wallets().find((w) => w.name === selectedWalletName()) ??
+    visibleWallets()[0] ??
+    wallets()[0] ??
+    null,
 );
+
+export function walletDisplayName(w: WalletSummary | null | undefined): string {
+  if (!w) return "";
+  return w.label?.trim() || w.name;
+}
 
 export const balanceSnapshot = signal<BalanceSnapshot | null>(null);
 export const historyOps = signal<HistoryOperation[]>([]);
@@ -136,9 +155,50 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
 
 export const biometricTxSigningEnabled = signal<boolean>(true);
 export const remoteDappIconsEnabled = signal<boolean>(true);
+export const hapticsEnabled = signal<boolean>(true);
+export const useSystemSeparators = signal<boolean>(true);
+export const showReserveValue = signal<boolean>(true);
+export const dustFiltered = signal<boolean>(true);
+export const recentDappUrls = signal<string[]>([]);
 export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
+let lastActivityAt = Date.now();
+let autoLockTimer: ReturnType<typeof setInterval> | null = null;
+
+export function touchAppActivity(): void {
+  lastActivityAt = Date.now();
+}
+
+function ensureAutoLockTimer(): void {
+  if (autoLockTimer) return;
+  autoLockTimer = setInterval(() => {
+    const timeout = autoLockTimeoutSec();
+    if (!appLockEnabled() || appLocked() || timeout <= 0) return;
+    if (!wallets().some((w) => w.protected)) return;
+    if (Date.now() - lastActivityAt >= timeout * 1000) {
+      appLocked.set(true);
+      logEvent("security", `App auto-locked after ${timeout}s idle`);
+    }
+  }, 5000);
+}
+
+export function formatDisplayAmount(raw: string | number, maxDecimals = 7): string {
+  const s = typeof raw === "number" ? (Number.isFinite(raw) ? raw.toFixed(maxDecimals) : "0") : String(raw ?? "0").trim();
+  const neg = s.startsWith("-");
+  const clean = neg ? s.slice(1) : s;
+  const [intPartRaw = "0", fracRaw = ""] = clean.split(".");
+  const intPart = intPartRaw.replace(/^0+(?=\d)/, "") || "0";
+  const fracTrimmed = fracRaw.slice(0, maxDecimals).replace(/0+$/, "");
+  const intFmt = useSystemSeparators()
+    ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+    : intPart;
+  return `${neg ? "-" : ""}${intFmt}${fracTrimmed ? `.${fracTrimmed}` : ""}`;
+}
+
+export function nodeProbeKey(net: NetworkId, endpoint: string): string {
+  return `${net}|${endpoint}`;
+}
 
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
@@ -196,11 +256,27 @@ async function savePrefs(): Promise<void> {
         locale: locale(),
         fiatCurrency: fiatCurrency(),
         biometricTxSigningEnabled: biometricTxSigningEnabled(),
+        remoteDappIconsEnabled: remoteDappIconsEnabled(),
+        hapticsEnabled: hapticsEnabled(),
+        useSystemSeparators: useSystemSeparators(),
+        showReserveValue: showReserveValue(),
+        dustFiltered: dustFiltered(),
+        autoLockTimeoutSec: autoLockTimeoutSec(),
+        recentDappUrls: recentDappUrls(),
         deferredBackups: deferredBackupWalletNames(),
       }),
     );
   } catch {
     // Non-fatal in restricted environments
+  }
+}
+
+export function refreshNetworkNodes(): void {
+  try {
+    const parsed = JSON.parse(getBridge().getNetworkNodes()) as NetworkNodesState;
+    networkNodes.set(parsed);
+  } catch {
+    // Ignore transient node list read failure
   }
 }
 
@@ -212,6 +288,81 @@ export function refreshNetworkConfig(): void {
   } catch {
     // Ignore transient config read failure
   }
+  refreshNetworkNodes();
+}
+
+export async function probeHorizonNode(
+  net: NetworkId,
+  endpoint: string,
+): Promise<NodeProbeResult> {
+  const raw = await getBridge().probeHorizonNode(net, endpoint.trim());
+  const res = JSON.parse(raw) as NodeProbeResult;
+  nodeProbeResults.set({
+    ...nodeProbeResults(),
+    [nodeProbeKey(net, res.endpoint)]: res,
+  });
+  return res;
+}
+
+export async function addHorizonNode(
+  net: NetworkId,
+  endpoint: string,
+): Promise<{ nodes: NetworkNodesState; probe: NodeProbeResult; endpoint: string }> {
+  const raw = await getBridge().addHorizonNode(net, endpoint.trim());
+  const res = JSON.parse(raw) as {
+    nodes: NetworkNodesState;
+    probe: NodeProbeResult;
+    endpoint: string;
+  };
+  networkNodes.set(res.nodes);
+  nodeProbeResults.set({
+    ...nodeProbeResults(),
+    [nodeProbeKey(net, res.endpoint)]: res.probe,
+  });
+  logEvent("network", `Added custom Horizon node for ${net}: ${res.endpoint}`);
+  return res;
+}
+
+export async function selectHorizonNode(net: NetworkId, endpoint: string): Promise<void> {
+  const raw = getBridge().selectHorizonNode(net, endpoint.trim());
+  const updated = JSON.parse(raw) as NetworkNodesState;
+  networkNodes.set(updated);
+  const switchingNetwork = network() !== net;
+  scopeEpoch += 1;
+  network.set(net);
+  if (switchingNetwork) {
+    activeDappUrl.set(null);
+    dappsStack.popToRoot();
+    balanceSnapshot.set(null);
+    historyOps.set([]);
+    openOffers.set([]);
+    claimableBalances.set([]);
+    liquidityPools.set([]);
+  } else {
+    balanceSnapshot.set(null);
+    historyOps.set([]);
+    openOffers.set([]);
+    claimableBalances.set([]);
+    liquidityPools.set([]);
+  }
+  refreshNetworkConfig();
+  reloadWalletScopedState();
+  errorBanner.set(null);
+  statusBanner.set(`Switched to ${net} (${endpoint.replace(/^https:\/\//, "")})`);
+  logEvent("network", `Selected ${net} Horizon node: ${endpoint}`);
+  await savePrefs();
+  if (selectedWallet()) {
+    void refreshHorizon();
+  }
+}
+
+export function removeHorizonNode(net: NetworkId, endpoint: string): NetworkNodesState {
+  const raw = getBridge().removeHorizonNode(net, endpoint.trim());
+  const updated = JSON.parse(raw) as NetworkNodesState;
+  networkNodes.set(updated);
+  refreshNetworkConfig();
+  logEvent("network", `Removed custom Horizon node for ${net}: ${endpoint}`);
+  return updated;
 }
 
 export function reloadWalletScopedState(): void {
@@ -219,7 +370,11 @@ export function reloadWalletScopedState(): void {
   const net = network();
   const list = JSON.parse(b.listWallets(net)) as WalletSummary[];
   wallets.set(list);
-  const current = list.find((w) => w.name === selectedWalletName()) ?? list[0] ?? null;
+  const current =
+    list.find((w) => w.name === selectedWalletName()) ??
+    list.find((w) => !w.hidden) ??
+    list[0] ??
+    null;
   selectedWalletName.set(current ? current.name : null);
 
   pendingTxs.set(JSON.parse(b.listPendingTransactions(net)) as PendingTx[]);
@@ -253,9 +408,18 @@ export async function bootstrapWallet(): Promise<void> {
         locale?: LocaleId;
         fiatCurrency?: FiatCurrency;
         biometricTxSigningEnabled?: boolean;
+        remoteDappIconsEnabled?: boolean;
+        hapticsEnabled?: boolean;
+        useSystemSeparators?: boolean;
+        showReserveValue?: boolean;
+        dustFiltered?: boolean;
+        autoLockTimeoutSec?: number;
+        recentDappUrls?: string[];
         deferredBackups?: string[];
       };
-      if (parsed.network === "testnet" || parsed.network === "mainnet") network.set(parsed.network);
+      if (parsed.network === "testnet" || parsed.network === "mainnet") {
+        network.set(parsed.developerMode ? parsed.network : "mainnet");
+      }
       if (parsed.themeMode === "light" || parsed.themeMode === "dark") themeMode.set(parsed.themeMode);
       if (
         parsed.accentTheme === "emerald" ||
@@ -276,6 +440,27 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.biometricTxSigningEnabled === "boolean") {
         biometricTxSigningEnabled.set(parsed.biometricTxSigningEnabled);
       }
+      if (typeof parsed.remoteDappIconsEnabled === "boolean") {
+        remoteDappIconsEnabled.set(parsed.remoteDappIconsEnabled);
+      }
+      if (typeof parsed.hapticsEnabled === "boolean") {
+        hapticsEnabled.set(parsed.hapticsEnabled);
+      }
+      if (typeof parsed.useSystemSeparators === "boolean") {
+        useSystemSeparators.set(parsed.useSystemSeparators);
+      }
+      if (typeof parsed.showReserveValue === "boolean") {
+        showReserveValue.set(parsed.showReserveValue);
+      }
+      if (typeof parsed.dustFiltered === "boolean") {
+        dustFiltered.set(parsed.dustFiltered);
+      }
+      if (typeof parsed.autoLockTimeoutSec === "number" && Number.isFinite(parsed.autoLockTimeoutSec) && parsed.autoLockTimeoutSec >= 0) {
+        autoLockTimeoutSec.set(parsed.autoLockTimeoutSec);
+      }
+      if (Array.isArray(parsed.recentDappUrls)) {
+        recentDappUrls.set(parsed.recentDappUrls.filter((x): x is string => typeof x === "string").slice(0, 15));
+      }
       if (Array.isArray(parsed.deferredBackups)) {
         deferredBackupWalletNames.set(
           parsed.deferredBackups.filter((x): x is string => typeof x === "string"),
@@ -292,6 +477,7 @@ export async function bootstrapWallet(): Promise<void> {
   if (appLockEnabled() && wallets().some((w) => w.protected)) {
     appLocked.set(true);
   }
+  ensureAutoLockTimer();
   void refreshBiometricsCapability();
   void refreshBiometricEnrollments();
   if (b.persistent || hasCustomXlmQuoteFetcher()) {
@@ -316,7 +502,12 @@ export async function refreshBiometricEnrollments(): Promise<void> {
   for (const w of list) {
     if (!w.protected) continue;
     try {
-      if (await getSecureStore().containsKey({ key: sysAuthKeyName(net, w.name) })) {
+      const store = getSecureStore();
+      if (
+        (await store.containsKey({ key: sysAuthKeyName(w.name) })) ||
+        (await store.containsKey({ key: legacySysAuthKeyName(net, w.name) })) ||
+        (await store.containsKey({ key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name) }))
+      ) {
         enrolled.push(w.name);
       }
     } catch {
@@ -330,7 +521,7 @@ export async function enrollWalletBiometrics(passcode: string): Promise<void> {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
   const raw = getBridge().prepareSystemAuthKey(network(), w.name, passcode);
-  await getSecureStore().write({ key: sysAuthKeyName(network(), w.name), value: raw });
+  await getSecureStore().write({ key: sysAuthKeyName(w.name), value: raw });
   await refreshBiometricEnrollments();
   statusBanner.set(`Enabled biometric signing for ${w.name}`);
   logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
@@ -340,7 +531,10 @@ export async function revokeWalletBiometrics(walletName?: string): Promise<void>
   const target = walletName ?? selectedWallet()?.name;
   if (!target) return;
   try {
-    await getSecureStore().delete({ key: sysAuthKeyName(network(), target) });
+    const store = getSecureStore();
+    await store.delete({ key: sysAuthKeyName(target) }).catch(() => {});
+    await store.delete({ key: legacySysAuthKeyName("testnet", target) }).catch(() => {});
+    await store.delete({ key: legacySysAuthKeyName("mainnet", target) }).catch(() => {});
   } catch {
     // Best-effort cleanup
   }
@@ -390,7 +584,16 @@ async function releaseBiometricUnlockKey(
     options: { sensitiveTransaction: true },
   });
   if (!ok) throw new Error("Biometric authentication cancelled");
-  const stored = await getSecureStore().read({ key: sysAuthKeyName(network(), w.name) });
+  const store = getSecureStore();
+  let stored = await store.read({ key: sysAuthKeyName(w.name) });
+  if (!stored) {
+    stored = await store.read({ key: legacySysAuthKeyName(network(), w.name) });
+  }
+  if (!stored) {
+    stored = await store.read({
+      key: legacySysAuthKeyName(network() === "mainnet" ? "testnet" : "mainnet", w.name),
+    });
+  }
   if (!stored) throw new Error("Biometric signing key not enrolled for this wallet");
   const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
   return { walletName: w.name, unlockKeyB64 };
@@ -557,8 +760,6 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   if (network() === next) return;
   scopeEpoch += 1;
   network.set(next);
-  selectedWalletName.set(null);
-  homeStack.popToRoot();
   dappsStack.popToRoot();
   activeDappUrl.set(null);
   balanceSnapshot.set(null);
@@ -572,6 +773,9 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   reloadWalletScopedState();
   logEvent("network", `Switched network to ${next}`);
   await savePrefs();
+  if (selectedWallet()) {
+    void refreshHorizon();
+  }
 }
 
 export async function setThemeMode(next: ThemeMode): Promise<void> {
@@ -595,12 +799,74 @@ export async function setDiscreet(next: boolean): Promise<void> {
 export async function setDeveloperMode(next: boolean): Promise<void> {
   developerMode.set(next);
   logEvent("settings", `Developer mode -> ${next}`);
+  if (!next && network() === "testnet") {
+    await setNetwork("mainnet");
+    return;
+  }
   await savePrefs();
+}
+
+export async function setRemoteDappIconsEnabled(next: boolean): Promise<void> {
+  remoteDappIconsEnabled.set(next);
+  logEvent("privacy", `Remote dApp icons -> ${next}`);
+  await savePrefs();
+}
+
+export async function setHapticsEnabled(next: boolean): Promise<void> {
+  hapticsEnabled.set(next);
+  await savePrefs();
+}
+
+export async function setUseSystemSeparators(next: boolean): Promise<void> {
+  useSystemSeparators.set(next);
+  await savePrefs();
+}
+
+export async function setShowReserveValue(next: boolean): Promise<void> {
+  showReserveValue.set(next);
+  await savePrefs();
+}
+
+export async function setDustFiltered(next: boolean): Promise<void> {
+  dustFiltered.set(next);
+  await savePrefs();
+}
+
+export async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
+  autoLockTimeoutSec.set(Math.max(0, Math.floor(seconds)));
+  touchAppActivity();
+  await savePrefs();
+}
+
+export async function recordRecentDapp(origin: string): Promise<void> {
+  const clean = origin.trim();
+  if (!clean) return;
+  const next = [clean, ...recentDappUrls().filter((u) => u !== clean)].slice(0, 15);
+  recentDappUrls.set(next);
+  await savePrefs();
+}
+
+export function renameWallet(name: string, label: string): WalletSummary {
+  const updated = JSON.parse(getBridge().renameWallet(name, label)) as WalletSummary;
+  reloadWalletScopedState();
+  statusBanner.set(`Updated label for ${walletDisplayName(updated)}`);
+  logEvent("wallet", `Renamed wallet ${name} -> ${label}`);
+  return updated;
+}
+
+export function setWalletHidden(name: string, hidden: boolean): WalletSummary {
+  const updated = JSON.parse(getBridge().setWalletHidden(name, hidden)) as WalletSummary;
+  reloadWalletScopedState();
+  statusBanner.set(hidden ? `Hidden ${walletDisplayName(updated)}` : `Restored ${walletDisplayName(updated)}`);
+  logEvent("wallet", `Set wallet ${name} hidden=${hidden}`);
+  return updated;
 }
 
 export async function setAppLockEnabled(next: boolean): Promise<void> {
   appLockEnabled.set(next);
+  touchAppActivity();
   if (!next) appLocked.set(false);
+  else ensureAutoLockTimer();
   logEvent("security", `App Lock -> ${next}`);
   await savePrefs();
 }
@@ -914,7 +1180,7 @@ export function reprotectWalletPasscode(
       try {
         const raw = getBridge().prepareSystemAuthKey(net, w.name, newPasscode);
         void getSecureStore()
-          .write({ key: sysAuthKeyName(net, w.name), value: raw })
+          .write({ key: sysAuthKeyName(w.name), value: raw })
           .then(() => refreshBiometricEnrollments())
           .then(() => {
             logEvent("security", `Preserved biometric signing across passcode change for ${w.name}`);
@@ -1119,17 +1385,28 @@ export async function preparePaymentOp(
   destination: string,
   amount: string,
   asset: string,
-  memo: string,
+  memoTypeOrValue: PaymentMemoType | string,
+  memoValue?: string,
 ): Promise<{ prepId: string; review: PaymentReview }> {
   const w = selectedWallet();
   if (!w) throw new Error("No wallet selected");
+  let mType: string;
+  let mVal: string;
+  if (memoValue === undefined) {
+    mType = memoTypeOrValue.trim() ? "text" : "none";
+    mVal = memoTypeOrValue.trim();
+  } else {
+    mType = memoTypeOrValue.trim() || "none";
+    mVal = memoValue.trim();
+  }
   const raw = await getBridge().preparePayment(
     network(),
     w.name,
     destination.trim(),
     amount.trim(),
     asset.trim() || "XLM",
-    memo.trim(),
+    mType,
+    mVal,
   );
   return JSON.parse(raw) as { prepId: string; review: PaymentReview };
 }
@@ -1529,6 +1806,31 @@ export function addContact(name: string, addressInput: string, memoValue: string
     ) as ContactRecord;
     contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
     statusBanner.set(`Saved contact ${saved.name}`);
+    return true;
+  } catch (err) {
+    errorBanner.set(err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+export function updateContact(
+  oldName: string,
+  newName: string,
+  addressInput: string,
+  memoValue: string,
+): boolean {
+  errorBanner.set(null);
+  try {
+    const saved = JSON.parse(
+      getBridge().updateContact(
+        oldName.trim(),
+        newName.trim(),
+        addressInput.trim(),
+        memoValue.trim(),
+      ),
+    ) as ContactRecord;
+    contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
+    statusBanner.set(`Updated contact ${saved.name}`);
     return true;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));

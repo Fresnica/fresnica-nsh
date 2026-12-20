@@ -13,11 +13,11 @@ use fresnica_client::wallet::{
 };
 use fresnica_client::{
     build_single_operation_envelope, format_stroops, prepare_system_auth_enrollment,
-    sign_sep53_message_with_system_auth, FresnicaClient, HistoryOperation, HistoryOperationKind,
-    HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails, OfferSide, PaymentRequest,
-    PreparedOffer, PreparedPayment, PreparedTrustline, SystemAuthRelease,
-    SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord, WalletStorage,
-    sign_transaction_xdr_with_passcode, sign_transaction_xdr_with_unlock_key,
+    resolve_destination, sign_sep53_message_with_system_auth, FresnicaClient, HistoryOperation,
+    HistoryOperationKind, HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails,
+    OfferSide, PaymentMemo, PreparedOffer, PreparedPayment, PreparedTrustline,
+    SystemAuthRelease, SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord,
+    WalletStorage, sign_transaction_xdr_with_passcode, sign_transaction_xdr_with_unlock_key,
 };
 use stellar_xdr::{Limits, WriteXdr};
 use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
@@ -65,7 +65,7 @@ struct BridgeInner {
     home: PathBuf,
     persistent: bool,
     dapp_store: DappStore,
-    custom_endpoints: Mutex<HashMap<String, (Option<String>, Option<String>)>>,
+    network_nodes: Mutex<ops::NetworkNodesConfig>,
     mainnet_write_enabled: AtomicBool,
     prepared: Mutex<HashMap<String, PreparedOp>>,
     prep_seq: AtomicU64,
@@ -96,23 +96,44 @@ impl BridgeInner {
                 (home.clone(), false, dapp_store, TempHomeGuard(Some(home)))
             }
         };
-        let endpoints: HashMap<String, (Option<String>, Option<String>)> = dapp_store
-            .get_cache("config:endpoints")
+        let mut network_nodes: ops::NetworkNodesConfig = dapp_store
+            .get_cache("config:network_nodes_v1")
             .ok()
             .flatten()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        // Migrate legacy single-override endpoints if present
+        if let Ok(Some(legacy_raw)) = dapp_store.get_cache("config:endpoints") {
+            if let Ok(legacy_map) =
+                serde_json::from_str::<HashMap<String, (Option<String>, Option<String>)>>(&legacy_raw)
+            {
+                for (net, (h_opt, r_opt)) in legacy_map {
+                    if let Some(h) = h_opt {
+                        if let Ok(norm) = ops::normalize_horizon_endpoint(&h) {
+                            let _ = network_nodes.add_custom_node(&net, &norm);
+                            let _ = network_nodes.select_node(&net, &norm);
+                        }
+                    }
+                    if let Some(r) = r_opt {
+                        if r.starts_with("https://") {
+                            let _ = network_nodes.set_rpc_url(&net, Some(r));
+                        }
+                    }
+                }
+            }
+        }
+        network_nodes.sanitize();
         let mainnet_write = dapp_store
             .get_cache("config:mainnet_write")
             .ok()
             .flatten()
-            .map(|s| s == "true")
-            .unwrap_or(false);
+            .map(|s| s != "false")
+            .unwrap_or(true);
         Ok(Self {
             home,
             persistent,
             dapp_store,
-            custom_endpoints: Mutex::new(endpoints),
+            network_nodes: Mutex::new(network_nodes),
             mainnet_write_enabled: AtomicBool::new(mainnet_write),
             prepared: Mutex::new(HashMap::new()),
             prep_seq: AtomicU64::new(1),
@@ -120,16 +141,19 @@ impl BridgeInner {
         })
     }
 
+    fn persist_network_nodes(&self, cfg: &ops::NetworkNodesConfig) -> Result<(), String> {
+        let encoded = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
+        self.dapp_store.set_cache("config:network_nodes_v1", &encoded)
+    }
+
     fn build_client(&self, network: &str) -> Result<FresnicaClient, String> {
         let mut profile = NetworkProfile::for_network(network)?;
-        if let Ok(map) = self.custom_endpoints.lock() {
-            if let Some((h, r)) = map.get(network) {
-                if let Some(hz) = h.as_deref() {
-                    profile = profile.with_horizon_url(hz)?;
-                }
-                if let Some(rpc) = r.as_deref() {
-                    profile = profile.with_rpc_url(rpc)?;
-                }
+        if let Ok(nodes) = self.network_nodes.lock() {
+            if let Ok(hz) = nodes.active_horizon(network) {
+                profile = profile.with_horizon_url(hz)?;
+            }
+            if let Some(rpc) = nodes.rpc_url(network) {
+                profile = profile.with_rpc_url(rpc)?;
             }
         }
         FresnicaClient::from_profile(&self.home, profile)
@@ -139,7 +163,7 @@ impl BridgeInner {
         if network == "testnet" || self.mainnet_write_enabled.load(Ordering::Relaxed) {
             Ok(())
         } else {
-            Err("Mainnet submission is locked in preview builds".to_owned())
+            Err("Mainnet submission is disabled".to_owned())
         }
     }
 
@@ -202,8 +226,21 @@ fn decode_unlock_key_b64(unlock_key_b64: &str) -> Result<Zeroizing<Vec<u8>>, Str
 }
 
 fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
+    let label = w
+        .metadata
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let hidden = w
+        .metadata
+        .get("hidden")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     json!({
         "name": w.name,
+        "label": label,
+        "hidden": hidden,
         "address": w.address,
         "walletType": w.wallet_type,
         "network": w.network,
@@ -283,11 +320,46 @@ fn format_history_op(op: &HistoryOperation) -> serde_json::Value {
         ),
         other => other.operation_type().to_owned(),
     };
+    let (from, to, amount, asset) = match &op.kind {
+        HistoryOperationKind::Payment {
+            from,
+            to,
+            amount,
+            asset,
+        } => (
+            from.clone(),
+            to.clone(),
+            amount.clone(),
+            asset.as_ref().map(|a| a.identity()),
+        ),
+        HistoryOperationKind::CreateAccount {
+            funder,
+            account,
+            starting_balance,
+        } => (
+            funder.clone(),
+            account.clone(),
+            starting_balance.clone(),
+            Some("XLM".to_owned()),
+        ),
+        HistoryOperationKind::AccountMerge { into } => (
+            op.source_account.clone(),
+            into.clone(),
+            None,
+            Some("XLM".to_owned()),
+        ),
+        _ => (op.source_account.clone(), None, None, None),
+    };
     json!({
         "operationId": op.operation_id,
         "type": op.kind.operation_type(),
         "txHash": op.transaction_hash,
         "createdAt": op.created_at,
+        "sourceAccount": op.source_account,
+        "from": from,
+        "to": to,
+        "amount": amount,
+        "asset": asset,
         "summary": summary,
     })
 }
@@ -553,11 +625,43 @@ impl FresnicaBridge {
         Ok(true)
     }
 
-    /// Deletes a wallet from `WalletStorage` and atomically clears its `redb` dApp grants & cache.
+    /// Updates a wallet's user-facing display label in `WalletRecord.metadata`.
+    pub fn rename_wallet(&self, name: String, label: String) -> Result<String, String> {
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let mut record = storage.load(name.trim())?;
+        let clean = label.trim();
+        if clean.chars().count() > 48 {
+            return Err("Account label must be 48 characters or fewer".to_owned());
+        }
+        if clean.is_empty() {
+            record.metadata.remove("label");
+        } else {
+            record
+                .metadata
+                .insert("label".to_owned(), serde_json::Value::String(clean.to_owned()));
+        }
+        storage.save(&record, true)?;
+        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+    }
+
+    /// Marks a wallet as hidden or visible in `WalletRecord.metadata`.
+    pub fn set_wallet_hidden(&self, name: String, hidden: bool) -> Result<String, String> {
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let mut record = storage.load(name.trim())?;
+        record
+            .metadata
+            .insert("hidden".to_owned(), serde_json::Value::Bool(hidden));
+        storage.save(&record, true)?;
+        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+    }
+
+    /// Deletes a wallet from `WalletStorage` and atomically clears its `redb` dApp grants & cache across networks.
     pub fn remove_wallet(&self, network: String, name: String) -> Result<bool, String> {
         let storage = WalletStorage::new(&self.inner.home)?;
         storage.delete(name.trim())?;
-        self.inner.dapp_store.clear_wallet_scope(&network, name.trim())?;
+        let _ = self.inner.dapp_store.clear_wallet_scope(&network, name.trim());
+        let _ = self.inner.dapp_store.clear_wallet_scope("mainnet", name.trim());
+        let _ = self.inner.dapp_store.clear_wallet_scope("testnet", name.trim());
         Ok(true)
     }
 
@@ -624,6 +728,35 @@ impl FresnicaBridge {
             memo_opt,
         )?;
         serde_json::to_string(&saved).map_err(|e| e.to_string())
+    }
+
+    /// Updates an existing contact (supports renaming, address update, and memo update).
+    pub fn update_contact(
+        &self,
+        old_name: String,
+        new_name: String,
+        address: String,
+        memo: String,
+    ) -> Result<String, String> {
+        let store = ContactStore::for_home(&self.inner.home);
+        let old_trimmed = old_name.trim();
+        let existing = store
+            .find(old_trimmed)?
+            .ok_or_else(|| format!("Contact not found: {old_trimmed}"))?;
+        let memo_opt = (!memo.trim().is_empty()).then(|| memo.trim());
+        store.remove(&existing.name)?;
+        match store.add(new_name.trim(), address.trim(), memo_opt) {
+            Ok(saved) => serde_json::to_string(&saved).map_err(|e| e.to_string()),
+            Err(err) => {
+                // Restore original contact if replacement validation/uniqueness fails.
+                let _ = store.add(
+                    &existing.name,
+                    &existing.address,
+                    existing.memo.as_deref(),
+                );
+                Err(err)
+            }
+        }
     }
 
     /// Removes a contact by name via `ContactStore`.
@@ -1143,7 +1276,7 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
-    /// Prepares a Payment (auto-detecting CreateAccount vs Payment and checking reserves) via `FresnicaClient::prepare_payment`.
+    /// Prepares a Payment (supporting `none`, `text`, `id`, `hash`, `return` memos) via `FresnicaClient`.
     pub async fn prepare_payment(
         this: Instance<FresnicaBridge>,
         network: String,
@@ -1151,6 +1284,7 @@ impl FresnicaBridge {
         destination: String,
         amount: String,
         asset: String,
+        memo_type: String,
         memo: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
@@ -1161,14 +1295,34 @@ impl FresnicaBridge {
             } else {
                 asset.trim().to_owned()
             };
-            let req = PaymentRequest {
-                wallet: Some(wallet_name.trim().to_owned()),
-                amount: amount.trim().to_owned(),
-                asset: chosen_asset,
-                destination: destination.trim().to_owned(),
-                memo: (!memo.trim().is_empty()).then(|| memo.trim().to_owned()),
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let kind_lc = memo_type.trim().to_ascii_lowercase();
+            let resolved = resolve_destination(
+                &ContactStore::for_home(&inner.home),
+                destination.trim(),
+                if kind_lc == "none" || kind_lc.is_empty() {
+                    None
+                } else {
+                    (!memo.trim().is_empty()).then(|| memo.trim())
+                },
+            )?;
+            let payment_memo = if kind_lc == "none" || kind_lc.is_empty() {
+                if let Some(contact_memo) = resolved.memo.as_deref() {
+                    PaymentMemo::from_text(Some(contact_memo))
+                } else {
+                    PaymentMemo::None
+                }
+            } else {
+                PaymentMemo::from_user_fields(&kind_lc, memo.trim())?
             };
-            let prepared = client.prepare_payment(&req)?;
+            let prepared = client.prepare_payment_to_address(
+                &wallet,
+                amount.trim(),
+                &chosen_asset,
+                &resolved.address,
+                resolved.contact_name.as_deref(),
+                payment_memo,
+            )?;
             let review = json!({
                 "operation": prepared.review.operation.label(),
                 "walletName": prepared.review.wallet_name,
@@ -1609,17 +1763,118 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
+    /// Returns built-in, active, and custom Horizon nodes plus optional Soroban RPC overrides for both networks.
+    pub fn get_network_nodes(&self) -> Result<String, String> {
+        let nodes = self
+            .inner
+            .network_nodes
+            .lock()
+            .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+        Ok(nodes.to_json_value().to_string())
+    }
+
+    /// Probes a Horizon server's root endpoint and validates its `network_passphrase` off the UI thread.
+    pub async fn probe_horizon_node(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        endpoint: String,
+    ) -> Result<String, String> {
+        let _ = this;
+        blocking(move || {
+            let res = ops::probe_horizon_node_sync(&network, &endpoint)?;
+            Ok(res.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Validates, probes live, and persists a custom Horizon server URL for `network`.
+    pub async fn add_horizon_node(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        endpoint: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let normalized = ops::normalize_horizon_endpoint(&endpoint)?;
+            {
+                let nodes = inner
+                    .network_nodes
+                    .lock()
+                    .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+                let default = ops::default_horizon_for(&network)?;
+                let list = nodes.custom_list(&network)?;
+                if normalized == default || list.iter().any(|x| x == &normalized) {
+                    return Err("duplicate-node".to_owned());
+                }
+                if list.len() >= ops::MAX_CUSTOM_HORIZON_NODES {
+                    return Err("node-limit".to_owned());
+                }
+            }
+            let probe = ops::probe_horizon_node_sync(&network, &normalized)?;
+            let status = probe.get("status").and_then(|v| v.as_str()).unwrap_or("unavailable");
+            if status == "wrong-network" {
+                return Err("wrong-network".to_owned());
+            }
+            if status != "reachable" {
+                return Err("node-unavailable".to_owned());
+            }
+            let mut nodes = inner
+                .network_nodes
+                .lock()
+                .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+            nodes.add_custom_node(&network, &normalized)?;
+            inner.persist_network_nodes(&nodes)?;
+            Ok(json!({
+                "nodes": nodes.to_json_value(),
+                "probe": probe,
+                "endpoint": normalized,
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Switches the active Horizon server for `network` (must be the built-in default or an added custom node).
+    pub fn select_horizon_node(&self, network: String, endpoint: String) -> Result<String, String> {
+        let mut nodes = self
+            .inner
+            .network_nodes
+            .lock()
+            .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+        nodes.select_node(&network, &endpoint)?;
+        self.inner.persist_network_nodes(&nodes)?;
+        Ok(nodes.to_json_value().to_string())
+    }
+
+    /// Removes a custom Horizon server for `network`; resets active node to default if it was selected.
+    pub fn remove_horizon_node(&self, network: String, endpoint: String) -> Result<String, String> {
+        let mut nodes = self
+            .inner
+            .network_nodes
+            .lock()
+            .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+        nodes.remove_custom_node(&network, &endpoint)?;
+        self.inner.persist_network_nodes(&nodes)?;
+        Ok(nodes.to_json_value().to_string())
+    }
+
     /// Returns active network URLs, optional custom overrides, and Mainnet write gate status.
     pub fn get_network_config(&self, network: String) -> Result<String, String> {
         let client = self.inner.build_client(&network)?;
-        let (custom_h, custom_r) = self
-            .inner
-            .custom_endpoints
-            .lock()
-            .map_err(|_| "endpoints mutex poisoned".to_owned())?
-            .get(&network)
-            .cloned()
-            .unwrap_or((None, None));
+        let default_hz = ops::default_horizon_for(&network)?;
+        let (custom_h, custom_r) = {
+            let nodes = self
+                .inner
+                .network_nodes
+                .lock()
+                .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+            let active = nodes.active_horizon(&network)?;
+            let ch = (active != default_hz).then(|| active.to_owned());
+            let cr = nodes.rpc_url(&network).map(str::to_owned);
+            (ch, cr)
+        };
         Ok(json!({
             "network": network,
             "horizonUrl": client.network_profile().horizon_url(),
@@ -1658,18 +1913,26 @@ impl FresnicaBridge {
             let _ = profile.with_rpc_url(r)?;
         }
         {
-            let mut map = self
+            let mut nodes = self
                 .inner
-                .custom_endpoints
+                .network_nodes
                 .lock()
-                .map_err(|_| "endpoints mutex poisoned".to_owned())?;
-            if h_opt.is_none() && r_opt.is_none() {
-                map.remove(&network);
-            } else {
-                map.insert(network.clone(), (h_opt.clone(), r_opt.clone()));
+                .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+            let default = ops::default_horizon_for(&network)?;
+            match h_opt.as_deref() {
+                Some(h) => {
+                    let norm = ops::normalize_horizon_endpoint(h)?;
+                    if norm != default && !nodes.custom_list(&network)?.contains(&norm) {
+                        nodes.add_custom_node(&network, &norm)?;
+                    }
+                    nodes.select_node(&network, &norm)?;
+                }
+                None => {
+                    nodes.select_node(&network, default)?;
+                }
             }
-            let encoded = serde_json::to_string(&*map).map_err(|e| e.to_string())?;
-            self.inner.dapp_store.set_cache("config:endpoints", &encoded)?;
+            nodes.set_rpc_url(&network, r_opt.clone())?;
+            self.inner.persist_network_nodes(&nodes)?;
         }
         self.get_network_config(network)
     }
@@ -2306,11 +2569,9 @@ mod tests {
 
         let cfg0: serde_json::Value =
             serde_json::from_str(&b.get_network_config("mainnet".to_owned()).unwrap()).unwrap();
-        assert_eq!(cfg0["mainnetWriteEnabled"].as_bool().unwrap(), false);
+        assert_eq!(cfg0["mainnetWriteEnabled"].as_bool().unwrap(), true);
+        assert!(!b.set_mainnet_write_enabled(false).unwrap());
         assert!(b.set_mainnet_write_enabled(true).unwrap());
-        let cfg1: serde_json::Value =
-            serde_json::from_str(&b.get_network_config("mainnet".to_owned()).unwrap()).unwrap();
-        assert_eq!(cfg1["mainnetWriteEnabled"].as_bool().unwrap(), true);
 
         assert!(b
             .set_custom_endpoints("testnet".to_owned(), "http://insecure.local".to_owned(), "".to_owned())
@@ -2318,7 +2579,7 @@ mod tests {
         let custom_cfg: serde_json::Value = serde_json::from_str(
             &b.set_custom_endpoints(
                 "testnet".to_owned(),
-                "https://horizon-testnet.stellar.org".to_owned(),
+                "https://horizon-testnet.example.org/".to_owned(),
                 "".to_owned(),
             )
             .unwrap(),
@@ -2326,7 +2587,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             custom_cfg["customHorizonUrl"].as_str().unwrap(),
-            "https://horizon-testnet.stellar.org"
+            "https://horizon-testnet.example.org"
         );
     }
 
@@ -2497,5 +2758,102 @@ mod tests {
         .unwrap();
         assert_eq!(batch[url].as_str(), Some(sample_uri));
         assert!(batch.get("https://cdn.example.org/missing.png").is_none());
+    }
+
+    #[test]
+    fn classic_wallets_shared_across_networks_and_rename_hide() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+
+        b.create_mnemonic_wallet(
+            "mainnet".to_owned(),
+            "Primary".to_owned(),
+            "pass-shared-123".to_owned(),
+        )
+        .unwrap();
+
+        let mainnet_list: Vec<serde_json::Value> =
+            serde_json::from_str(&b.list_wallets("mainnet".to_owned()).unwrap()).unwrap();
+        let testnet_list: Vec<serde_json::Value> =
+            serde_json::from_str(&b.list_wallets("testnet".to_owned()).unwrap()).unwrap();
+        assert_eq!(mainnet_list.len(), 1);
+        assert_eq!(testnet_list.len(), 1);
+        assert_eq!(mainnet_list[0]["address"], testnet_list[0]["address"]);
+        assert_eq!(testnet_list[0]["network"].as_str().unwrap(), "testnet");
+
+        // Signing / verification works across both networks
+        assert!(b
+            .verify_wallet_passcode("testnet".to_owned(), "Primary".to_owned(), "pass-shared-123".to_owned())
+            .unwrap());
+
+        // Rename & hide persist across networks
+        let renamed: serde_json::Value = serde_json::from_str(
+            &b.rename_wallet("Primary".to_owned(), "Daily Spending".to_owned()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(renamed["label"].as_str().unwrap(), "Daily Spending");
+        let hidden: serde_json::Value = serde_json::from_str(
+            &b.set_wallet_hidden("Primary".to_owned(), true).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(hidden["hidden"].as_bool().unwrap(), true);
+
+        let testnet_after: Vec<serde_json::Value> =
+            serde_json::from_str(&b.list_wallets("testnet".to_owned()).unwrap()).unwrap();
+        assert_eq!(testnet_after[0]["label"].as_str().unwrap(), "Daily Spending");
+        assert_eq!(testnet_after[0]["hidden"].as_bool().unwrap(), true);
+
+        // Contact update
+        b.add_contact("Alice".to_owned(), WATCH_ADDR.to_owned(), "hello".to_owned()).unwrap();
+        let updated: serde_json::Value = serde_json::from_str(
+            &b.update_contact(
+                "Alice".to_owned(),
+                "Alice Work".to_owned(),
+                WATCH_ADDR.to_owned(),
+                "42".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated["name"].as_str().unwrap(), "Alice Work");
+        assert_eq!(updated["memo"].as_str().unwrap(), "42");
+    }
+
+    #[test]
+    fn horizon_nodes_validation_and_lifecycle() {
+        assert_eq!(
+            ops::normalize_horizon_endpoint("https://Horizon.Stellar.org///").unwrap(),
+            "https://horizon.stellar.org"
+        );
+        assert!(ops::normalize_horizon_endpoint("http://horizon.stellar.org").is_err());
+        assert!(ops::normalize_horizon_endpoint("https://user:pass@horizon.stellar.org").is_err());
+        assert!(ops::normalize_horizon_endpoint("https://horizon.stellar.org?foo=1").is_err());
+        assert!(ops::normalize_horizon_endpoint("https://horizon.stellar.org#frag").is_err());
+        assert!(ops::normalize_horizon_endpoint("https://localhost").is_err());
+
+        let mut cfg = ops::NetworkNodesConfig::default();
+        assert!(cfg.add_custom_node("mainnet", ops::DEFAULT_MAINNET_HORIZON).is_err());
+        let added = cfg.add_custom_node("mainnet", "https://h1.example.org/").unwrap();
+        assert_eq!(added, "https://h1.example.org");
+        assert_eq!(cfg.add_custom_node("mainnet", "https://h1.example.org").unwrap_err(), "duplicate-node");
+        assert_eq!(cfg.remove_custom_node("mainnet", ops::DEFAULT_MAINNET_HORIZON).unwrap_err(), "built-in-node");
+        cfg.select_node("mainnet", &added).unwrap();
+        assert_eq!(cfg.active_horizon("mainnet").unwrap(), "https://h1.example.org");
+        cfg.remove_custom_node("mainnet", &added).unwrap();
+        assert_eq!(cfg.active_horizon("mainnet").unwrap(), ops::DEFAULT_MAINNET_HORIZON);
+    }
+
+    #[test]
+    fn payment_memo_user_fields_validation() {
+        assert_eq!(PaymentMemo::from_user_fields("none", "ignored").unwrap(), PaymentMemo::None);
+        assert_eq!(PaymentMemo::from_user_fields("text", "hi").unwrap(), PaymentMemo::Text("hi".to_owned()));
+        assert!(PaymentMemo::from_user_fields("text", &"a".repeat(29)).is_err());
+        assert_eq!(PaymentMemo::from_user_fields("id", "98765").unwrap(), PaymentMemo::Id(98765));
+        assert!(PaymentMemo::from_user_fields("id", "abc").is_err());
+        let hex64 = "01".repeat(32);
+        assert!(matches!(PaymentMemo::from_user_fields("hash", &hex64).unwrap(), PaymentMemo::Hash(_)));
+        assert!(matches!(PaymentMemo::from_user_fields("return", &hex64).unwrap(), PaymentMemo::Return(_)));
+        assert!(PaymentMemo::from_user_fields("hash", "1234").is_err());
+        assert!(PaymentMemo::from_user_fields("return", "zz".repeat(32).as_str()).is_err());
     }
 }

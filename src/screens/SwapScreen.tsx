@@ -1,24 +1,31 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, View, computed, effect, signal } from "nsh";
 import { Button } from "nsh/base";
-import { homeStack } from "../state/navigation";
+import { t } from "../i18n";
+import { homeStack, swapPrefillAsset } from "../state/navigation";
 import {
   appTheme,
+  assetCatalog,
   balanceSnapshot,
   canUseBiometricTxSigning,
-  mainnetWriteEnabled,
+  fetchAssetCatalog,
   network,
   prepareSwapOp,
   quoteSwapOp,
+  shortAddress,
   submitCustomTxOp,
   submitCustomTxWithBiometrics,
 } from "../state/wallet";
 import type { CustomTxReview, SubmitResult, SwapQuoteResult } from "../types";
 import {
   AppIcon,
+  BottomSheet,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
+  GroupedCard,
+  ListRow,
   ReviewDetails,
+  SearchBar,
   SelectableChip,
   StatusPill,
   SubpageHeader,
@@ -37,8 +44,42 @@ export function SwapScreen() {
   const busy = signal(false);
   const errMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
+  const pickerOpen = signal(false);
+  const pickerQuery = signal("");
+  const customInput = signal("");
 
-  const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
+  effect(() => {
+    const pre = swapPrefillAsset();
+    if (pre) {
+      swapPrefillAsset.set(null);
+      sendAsset.set(pre);
+    }
+  });
+
+  const pickerOptions = computed(() => {
+    const q = pickerQuery().trim().toLowerCase();
+    const seen = new Set<string>();
+    const out: Array<{ identity: string; label: string; subtitle: string }> = [];
+    const push = (identity: string, label: string, subtitle: string) => {
+      if (!identity || identity.startsWith("LP:") || seen.has(identity)) return;
+      if (q && !identity.toLowerCase().includes(q) && !label.toLowerCase().includes(q) && !subtitle.toLowerCase().includes(q)) {
+        return;
+      }
+      seen.add(identity);
+      out.push({ identity, label, subtitle });
+    };
+    push("XLM", "XLM", "Stellar Lumens");
+    for (const b of balanceSnapshot()?.assets ?? []) {
+      const code = b.identity.split(":")[0] ?? b.identity;
+      const issuer = b.identity.includes(":") ? shortAddress(b.identity.split(":")[1] ?? "") : "Native";
+      push(b.identity, code, `Held · ${issuer}`);
+    }
+    for (const c of assetCatalog()) {
+      const code = c.identity.split(":")[0] ?? c.identity;
+      push(c.identity, c.name ? `${code} · ${c.name}` : code, c.domain || shortAddress(c.identity.split(":")[1] ?? ""));
+    }
+    return out.slice(0, 40);
+  });
 
   const flipDirection = () => {
     const from = sendAsset().trim();
@@ -69,10 +110,7 @@ export function SwapScreen() {
     if (!q) return;
     errMsg.set(null);
     txResult.set(null);
-    if (isMainnetLocked()) {
-      errMsg.set("Mainnet submission is locked in preview builds");
-      return;
-    }
+    // Mainnet & Testnet submissions both allowed (aligned with official Fresnica Mobile)
     busy.set(true);
     try {
       const best = q.quotes[0];
@@ -241,11 +279,18 @@ export function SwapScreen() {
               </Text>
             </View>
 
-            <FieldInput
-              label="Receive asset (CODE:ISSUER)"
-              placeholder="USDC:G..."
-              value={destAsset()}
-              onChange={(v) => destAsset.set(v)}
+            <FresnicaButton
+              label={destAsset().trim() ? `${destAsset().split(":")[0]} · Change asset` : t("swap.selectAsset")}
+              variant="secondary"
+              icon="layers"
+              onPress={() => {
+                pickerQuery.set("");
+                customInput.set(destAsset());
+                pickerOpen.set(true);
+                if (assetCatalog().length === 0) {
+                  void fetchAssetCatalog(false).catch(() => {});
+                }
+              }}
             />
 
             <View style={{ gap: 6 }}>
@@ -317,7 +362,7 @@ export function SwapScreen() {
                   <FresnicaButton
                     label="Sign & Submit Swap"
                     icon="shieldCheck"
-                    disabled={busy() || isMainnetLocked()}
+                    disabled={busy()}
                     onPress={() => void handleSubmit()}
                   />
                   <If when={canUseBiometricTxSigning()}>
@@ -325,7 +370,7 @@ export function SwapScreen() {
                       label="Sign Swap with Biometrics"
                       icon="fingerprint"
                       variant="secondary"
-                      disabled={busy() || isMainnetLocked()}
+                      disabled={busy()}
                       onPress={() => void handleSubmitBio()}
                     />
                   </If>
@@ -352,6 +397,49 @@ export function SwapScreen() {
           </If>
         </View>
       </Scroll>
+
+      <BottomSheet open={pickerOpen()} title={t("swap.selectAsset")} onClose={() => pickerOpen.set(false)}>
+        <SearchBar
+          value={pickerQuery()}
+          placeholder="Search asset code or issuer"
+          onChange={(v) => pickerQuery.set(v)}
+        />
+        <GroupedCard>
+          <Each of={pickerOptions()} key={(opt) => opt.identity}>
+            {(opt) => (
+              <ListRow
+                leading={<TokenAvatar identity={opt().identity} size={34} />}
+                title={opt().label}
+                subtitle={opt().subtitle}
+                selected={destAsset() === opt().identity}
+                onPress={() => {
+                  destAsset.set(opt().identity);
+                  quote.set(null);
+                  swapPrep.set(null);
+                  pickerOpen.set(false);
+                }}
+              />
+            )}
+          </Each>
+        </GroupedCard>
+        <FieldInput
+          label={t("swap.customAsset")}
+          placeholder="USDC:G..."
+          value={customInput()}
+          onChange={(v) => customInput.set(v)}
+        />
+        <FresnicaButton
+          label={t("common.done")}
+          variant="secondary"
+          disabled={!customInput().trim()}
+          onPress={() => {
+            destAsset.set(customInput().trim());
+            quote.set(null);
+            swapPrep.set(null);
+            pickerOpen.set(false);
+          }}
+        />
+      </BottomSheet>
     </View>
   );
 }

@@ -13,8 +13,38 @@ export interface ParsedAccount {
   publicKey: string;
 }
 
+export type PaymentMemoType = "none" | "text" | "id" | "hash" | "return";
+
+export type NodeProbeStatus = "reachable" | "wrong-network" | "unavailable";
+
+export interface NodeProbeResult {
+  network: NetworkId;
+  endpoint: string;
+  status: NodeProbeStatus;
+  latencyMs: number;
+  checkedAt: number;
+  latestLedger?: number | null;
+  horizonVersion?: string | null;
+  protocolVersion?: number | null;
+  networkPassphrase?: string | null;
+}
+
+export interface NetworkNodeGroup {
+  defaultEndpoint: string;
+  activeEndpoint: string;
+  customNodes: string[];
+  rpcUrl?: string | null;
+}
+
+export interface NetworkNodesState {
+  mainnet: NetworkNodeGroup;
+  testnet: NetworkNodeGroup;
+}
+
 export interface WalletSummary {
   name: string;
+  label?: string | null;
+  hidden?: boolean;
   address: string;
   walletType: string;
   network: NetworkId;
@@ -58,6 +88,11 @@ export interface HistoryOperation {
   type: string;
   txHash: string;
   createdAt: string;
+  sourceAccount?: string | null;
+  from?: string | null;
+  to?: string | null;
+  amount?: string | null;
+  asset?: string | null;
   summary: string;
 }
 

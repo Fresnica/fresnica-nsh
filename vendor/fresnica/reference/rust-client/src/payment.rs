@@ -19,12 +19,36 @@ use crate::{
     LedgerAuthorizationSnapshot, LedgerParameters, TransactionSubmission, WalletRecord,
 };
 
+fn decode_hex_32(input: &str, kind: &str) -> Result<[u8; 32], String> {
+    let trimmed = input.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{kind} memo must be a 64-character hexadecimal string"));
+    }
+    let mut out = [0_u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let pair = &trimmed[i * 2..i * 2 + 2];
+        *slot = u8::from_str_radix(pair, 16)
+            .map_err(|_| format!("{kind} memo must be a valid 64-character hex string"))?;
+    }
+    Ok(out)
+}
+
+fn encode_hex_32(bytes: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaymentMemo {
     None,
     Text(String),
     Id(u64),
     Hash([u8; 32]),
+    Return([u8; 32]),
 }
 
 impl PaymentMemo {
@@ -32,6 +56,34 @@ impl PaymentMemo {
         match value.filter(|value| !value.is_empty()) {
             Some(value) => Self::Text(value.to_owned()),
             None => Self::None,
+        }
+    }
+
+    pub fn from_user_fields(memo_type: &str, value: &str) -> Result<Self, String> {
+        let kind = memo_type.trim().to_ascii_lowercase();
+        let val = value.trim();
+        match kind.as_str() {
+            "" | "none" => Ok(Self::None),
+            "text" => {
+                if val.is_empty() {
+                    return Ok(Self::None);
+                }
+                if val.len() > 28 {
+                    return Err("text memo must be at most 28 bytes".to_owned());
+                }
+                Ok(Self::Text(val.to_owned()))
+            }
+            "id" => {
+                if val.is_empty() {
+                    return Err("ID memo cannot be empty".to_owned());
+                }
+                val.parse::<u64>()
+                    .map(Self::Id)
+                    .map_err(|_| "ID memo must be an unsigned 64-bit integer".to_owned())
+            }
+            "hash" => decode_hex_32(val, "hash").map(Self::Hash),
+            "return" => decode_hex_32(val, "return").map(Self::Return),
+            other => Err(format!("unsupported memo type: {other}")),
         }
     }
 
@@ -69,6 +121,7 @@ impl PaymentMemo {
             )),
             Self::Id(value) => Ok(Memo::Id(*value)),
             Self::Hash(value) => Ok(Memo::Hash(Hash(*value))),
+            Self::Return(value) => Ok(Memo::Return(Hash(*value))),
         }
     }
 
@@ -85,7 +138,11 @@ impl PaymentMemo {
             }),
             Self::Hash(value) => Some(PaymentMemoReview {
                 memo_type: "hash".to_owned(),
-                value: STANDARD.encode(value),
+                value: encode_hex_32(value),
+            }),
+            Self::Return(value) => Some(PaymentMemoReview {
+                memo_type: "return".to_owned(),
+                value: encode_hex_32(value),
             }),
         }
     }

@@ -785,3 +785,306 @@ mod tests {
         assert!(out_img.width() <= 96 && out_img.height() <= 96);
     }
 }
+
+
+pub const DEFAULT_MAINNET_HORIZON: &str = "https://horizon.stellar.org";
+pub const DEFAULT_TESTNET_HORIZON: &str = "https://horizon-testnet.stellar.org";
+pub const MAX_CUSTOM_HORIZON_NODES: usize = 20;
+
+pub fn default_horizon_for(network: &str) -> Result<&'static str, String> {
+    match network {
+        "mainnet" => Ok(DEFAULT_MAINNET_HORIZON),
+        "testnet" => Ok(DEFAULT_TESTNET_HORIZON),
+        other => Err(format!("unsupported network: {other}")),
+    }
+}
+
+pub fn expected_network_passphrase(network: &str) -> Result<&'static str, String> {
+    match network {
+        "mainnet" => Ok("Public Global Stellar Network ; September 2015"),
+        "testnet" => Ok("Test SDF Network ; September 2015"),
+        other => Err(format!("unsupported network: {other}")),
+    }
+}
+
+/// Strict HTTPS Horizon endpoint normalizer (no userinfo, query, fragment, trailing slash).
+pub fn normalize_horizon_endpoint(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("invalid-endpoint".to_owned());
+    }
+    if trimmed.contains(char::is_whitespace) {
+        return Err("invalid-endpoint".to_owned());
+    }
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err("invalid-endpoint".to_owned());
+    };
+    if rest.is_empty() || rest.contains('@') || rest.contains('?') || rest.contains('#') {
+        return Err("invalid-endpoint".to_owned());
+    }
+    let (authority, path_rest) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
+        return Err("invalid-endpoint".to_owned());
+    }
+    let (host, port_opt) = if let Some((h, p)) = authority.rsplit_once(':') {
+        let port: u16 = p.parse().map_err(|_| "invalid-endpoint".to_owned())?;
+        if port == 0 {
+            return Err("invalid-endpoint".to_owned());
+        }
+        (h, if port == 443 { None } else { Some(port) })
+    } else {
+        (authority, None)
+    };
+    let host_lc = host.to_ascii_lowercase();
+    if host_lc.is_empty()
+        || !host_lc.contains('.')
+        || host_lc.contains('[')
+        || host_lc.contains(']')
+        || host_lc.starts_with('.')
+        || host_lc.ends_with('.')
+        || host_lc.contains("..")
+        || !host_lc
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return Err("invalid-endpoint".to_owned());
+    }
+    let path_clean = path_rest.trim_end_matches('/');
+    let mut out = String::from("https://");
+    out.push_str(&host_lc);
+    if let Some(port) = port_opt {
+        out.push(':');
+        out.push_str(&port.to_string());
+    }
+    out.push_str(path_clean);
+    Ok(out)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkNodesConfig {
+    pub mainnet_active: String,
+    pub testnet_active: String,
+    pub mainnet_custom: Vec<String>,
+    pub testnet_custom: Vec<String>,
+    #[serde(default)]
+    pub mainnet_rpc: Option<String>,
+    #[serde(default)]
+    pub testnet_rpc: Option<String>,
+}
+
+impl Default for NetworkNodesConfig {
+    fn default() -> Self {
+        Self {
+            mainnet_active: DEFAULT_MAINNET_HORIZON.to_owned(),
+            testnet_active: DEFAULT_TESTNET_HORIZON.to_owned(),
+            mainnet_custom: Vec::new(),
+            testnet_custom: Vec::new(),
+            mainnet_rpc: None,
+            testnet_rpc: None,
+        }
+    }
+}
+
+impl NetworkNodesConfig {
+    pub fn active_horizon(&self, network: &str) -> Result<&str, String> {
+        match network {
+            "mainnet" => Ok(self.mainnet_active.as_str()),
+            "testnet" => Ok(self.testnet_active.as_str()),
+            other => Err(format!("unsupported network: {other}")),
+        }
+    }
+
+    pub fn rpc_url(&self, network: &str) -> Option<&str> {
+        match network {
+            "mainnet" => self.mainnet_rpc.as_deref(),
+            "testnet" => self.testnet_rpc.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn set_rpc_url(&mut self, network: &str, rpc: Option<String>) -> Result<(), String> {
+        match network {
+            "mainnet" => self.mainnet_rpc = rpc,
+            "testnet" => self.testnet_rpc = rpc,
+            other => return Err(format!("unsupported network: {other}")),
+        }
+        Ok(())
+    }
+
+    pub fn custom_list(&self, network: &str) -> Result<&[String], String> {
+        match network {
+            "mainnet" => Ok(&self.mainnet_custom),
+            "testnet" => Ok(&self.testnet_custom),
+            other => Err(format!("unsupported network: {other}")),
+        }
+    }
+
+    pub fn add_custom_node(&mut self, network: &str, raw_endpoint: &str) -> Result<String, String> {
+        let default = default_horizon_for(network)?;
+        let normalized = normalize_horizon_endpoint(raw_endpoint)?;
+        let list = match network {
+            "mainnet" => &mut self.mainnet_custom,
+            "testnet" => &mut self.testnet_custom,
+            other => return Err(format!("unsupported network: {other}")),
+        };
+        if normalized == default || list.iter().any(|item| item == &normalized) {
+            return Err("duplicate-node".to_owned());
+        }
+        if list.len() >= MAX_CUSTOM_HORIZON_NODES {
+            return Err("node-limit".to_owned());
+        }
+        list.push(normalized.clone());
+        Ok(normalized)
+    }
+
+    pub fn select_node(&mut self, network: &str, raw_endpoint: &str) -> Result<String, String> {
+        let default = default_horizon_for(network)?;
+        let normalized = normalize_horizon_endpoint(raw_endpoint)?;
+        let allowed = normalized == default
+            || self.custom_list(network)?.iter().any(|item| item == &normalized);
+        if !allowed {
+            return Err("unknown-node".to_owned());
+        }
+        match network {
+            "mainnet" => self.mainnet_active = normalized.clone(),
+            "testnet" => self.testnet_active = normalized.clone(),
+            other => return Err(format!("unsupported network: {other}")),
+        }
+        Ok(normalized)
+    }
+
+    pub fn remove_custom_node(&mut self, network: &str, raw_endpoint: &str) -> Result<String, String> {
+        let default = default_horizon_for(network)?;
+        let normalized = normalize_horizon_endpoint(raw_endpoint)?;
+        if normalized == default {
+            return Err("built-in-node".to_owned());
+        }
+        let (list, active) = match network {
+            "mainnet" => (&mut self.mainnet_custom, &mut self.mainnet_active),
+            "testnet" => (&mut self.testnet_custom, &mut self.testnet_active),
+            other => return Err(format!("unsupported network: {other}")),
+        };
+        let before = list.len();
+        list.retain(|item| item != &normalized);
+        if list.len() == before {
+            return Err("unknown-node".to_owned());
+        }
+        if *active == normalized {
+            *active = default.to_owned();
+        }
+        Ok(normalized)
+    }
+
+    pub fn sanitize(&mut self) {
+        if normalize_horizon_endpoint(&self.mainnet_active).is_err() {
+            self.mainnet_active = DEFAULT_MAINNET_HORIZON.to_owned();
+        }
+        if normalize_horizon_endpoint(&self.testnet_active).is_err() {
+            self.testnet_active = DEFAULT_TESTNET_HORIZON.to_owned();
+        }
+        self.mainnet_custom.retain(|u| normalize_horizon_endpoint(u).is_ok() && u != DEFAULT_MAINNET_HORIZON);
+        self.testnet_custom.retain(|u| normalize_horizon_endpoint(u).is_ok() && u != DEFAULT_TESTNET_HORIZON);
+        if self.mainnet_active != DEFAULT_MAINNET_HORIZON
+            && !self.mainnet_custom.contains(&self.mainnet_active)
+        {
+            self.mainnet_active = DEFAULT_MAINNET_HORIZON.to_owned();
+        }
+        if self.testnet_active != DEFAULT_TESTNET_HORIZON
+            && !self.testnet_custom.contains(&self.testnet_active)
+        {
+            self.testnet_active = DEFAULT_TESTNET_HORIZON.to_owned();
+        }
+    }
+
+    pub fn to_json_value(&self) -> Value {
+        json!({
+            "mainnet": {
+                "defaultEndpoint": DEFAULT_MAINNET_HORIZON,
+                "activeEndpoint": self.mainnet_active,
+                "customNodes": self.mainnet_custom,
+                "rpcUrl": self.mainnet_rpc,
+            },
+            "testnet": {
+                "defaultEndpoint": DEFAULT_TESTNET_HORIZON,
+                "activeEndpoint": self.testnet_active,
+                "customNodes": self.testnet_custom,
+                "rpcUrl": self.testnet_rpc,
+            },
+        })
+    }
+}
+
+pub fn probe_horizon_node_sync(network: &str, raw_endpoint: &str) -> Result<Value, String> {
+    let endpoint = normalize_horizon_endpoint(raw_endpoint)?;
+    let expected_pass = expected_network_passphrase(network)?;
+    let url = format!("{endpoint}/");
+    let start = std::time::Instant::now();
+    let checked_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .build()
+        .into();
+    match agent.get(&url).call() {
+        Ok(mut resp) => {
+            let latency_ms = start.elapsed().as_millis() as u64;
+            match resp.body_mut().read_json::<Value>() {
+                Ok(root) => {
+                    let passphrase = root
+                        .get("network_passphrase")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let latest_ledger = root
+                        .get("history_latest_ledger")
+                        .or_else(|| root.get("core_latest_ledger"))
+                        .and_then(Value::as_u64);
+                    let horizon_version = root.get("horizon_version").and_then(Value::as_str);
+                    let protocol_version = root
+                        .get("current_protocol_version")
+                        .and_then(Value::as_u64);
+                    let status = if passphrase == expected_pass {
+                        "reachable"
+                    } else if !passphrase.is_empty() {
+                        "wrong-network"
+                    } else {
+                        "unavailable"
+                    };
+                    Ok(json!({
+                        "network": network,
+                        "endpoint": endpoint,
+                        "status": status,
+                        "latencyMs": latency_ms,
+                        "checkedAt": checked_at,
+                        "latestLedger": latest_ledger,
+                        "horizonVersion": horizon_version,
+                        "protocolVersion": protocol_version,
+                        "networkPassphrase": passphrase,
+                    }))
+                }
+                Err(_) => Ok(json!({
+                    "network": network,
+                    "endpoint": endpoint,
+                    "status": "unavailable",
+                    "latencyMs": latency_ms,
+                    "checkedAt": checked_at,
+                })),
+            }
+        }
+        Err(_) => {
+            let latency_ms = start.elapsed().as_millis() as u64;
+            Ok(json!({
+                "network": network,
+                "endpoint": endpoint,
+                "status": "unavailable",
+                "latencyMs": latency_ms,
+                "checkedAt": checked_at,
+            }))
+        }
+    }
+}

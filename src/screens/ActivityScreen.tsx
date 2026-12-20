@@ -2,11 +2,15 @@ import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { t } from "../i18n";
 import {
   appTheme,
+  dustFiltered,
+  formatDisplayAmount,
   historyOps,
+  network,
   pendingTxs,
   refreshHorizon,
   selectedWallet,
   sessionSubmissions,
+  setDustFiltered,
   shortAddress,
   statusBanner,
 } from "../state/wallet";
@@ -26,18 +30,39 @@ import {
 
 type ActivityFilter = "all" | "payment" | "claimable" | "trustline" | "offer";
 
+export function isDustOperation(op: HistoryOperation, accountAddress?: string): boolean {
+  const kind = op.type.toLowerCase();
+  if (kind !== "payment" && kind !== "create_claimable_balance") return false;
+  if (!op.amount) return false;
+  const val = parseFloat(op.amount);
+  if (!Number.isFinite(val) || val <= 0) return false;
+  // Never filter outgoing operations
+  if (accountAddress && op.from === accountAddress && op.to !== accountAddress) return false;
+  if (accountAddress && op.to && op.to !== accountAddress) return false;
+  const isNative = !op.asset || op.asset === "XLM";
+  return isNative ? val < 0.01 : val < 0.001;
+}
+
 export function ActivityScreen() {
   const filter = signal<ActivityFilter>("all");
   const query = signal("");
-  const dustFiltered = signal(true);
   const filtersOpen = signal(false);
   const selectedOp = signal<HistoryOperation | null>(null);
+
+  const dustHiddenCount = computed(() => {
+    const addr = selectedWallet()?.address;
+    if (!dustFiltered()) return 0;
+    return historyOps().filter((op) => isDustOperation(op, addr)).length;
+  });
 
   const filteredOps = computed(() => {
     const list = historyOps();
     const f = filter();
     const q = query().trim().toLowerCase();
+    const hideDust = dustFiltered();
+    const addr = selectedWallet()?.address;
     return list.filter((op) => {
+      if (hideDust && isDustOperation(op, addr)) return false;
       const kind = op.type.toLowerCase();
       if (f === "payment" && !kind.includes("payment") && !kind.includes("create_account")) return false;
       if (f === "claimable" && !kind.includes("claim")) return false;
@@ -94,10 +119,10 @@ export function ActivityScreen() {
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <If when={dustFiltered()}>
               <SelectableChip
-                label={t("activity.dustFiltered")}
+                label={dustHiddenCount() > 0 ? `${t("activity.dustFiltered")} (${dustHiddenCount()})` : t("activity.dustFiltered")}
                 selected={true}
                 removable={true}
-                onPress={() => dustFiltered.set(false)}
+                onPress={() => void setDustFiltered(false)}
               />
             </If>
             <If when={filter() !== "all"}>
@@ -236,7 +261,7 @@ export function ActivityScreen() {
         <FresnicaButton
           label={dustFiltered() ? "Show dust transactions" : "Hide dust transactions"}
           variant="secondary"
-          onPress={() => dustFiltered.set(!dustFiltered())}
+          onPress={() => void setDustFiltered(!dustFiltered())}
         />
         <FresnicaButton label={t("common.done")} onPress={() => filtersOpen.set(false)} />
       </BottomSheet>
@@ -258,6 +283,21 @@ export function ActivityScreen() {
               <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
                 {`Type: ${op().type} · ${op().createdAt}`}
               </Text>
+              <If when={op().amount}>
+                <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                  {`${formatDisplayAmount(op().amount!)} ${op().asset ?? "XLM"}`}
+                </Text>
+              </If>
+              <If when={op().from}>
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                  {`From: ${shortAddress(op().from!)}`}
+                </Text>
+              </If>
+              <If when={op().to}>
+                <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                  {`To: ${shortAddress(op().to!)}`}
+                </Text>
+              </If>
               <Text style={{ fontSize: 12, color: appTheme().colors.textPrimary }}>
                 {op().txHash}
               </Text>
@@ -268,6 +308,16 @@ export function ActivityScreen() {
                 onPress={() => {
                   void Clipboard.writeText(op().txHash);
                   statusBanner.set("Copied tx hash");
+                }}
+              />
+              <FresnicaButton
+                label={t("activity.viewExplorer")}
+                variant="secondary"
+                icon="globe"
+                onPress={() => {
+                  const netPath = network() === "mainnet" ? "public" : "testnet";
+                  void Clipboard.writeText(`https://stellar.expert/explorer/${netPath}/tx/${op().txHash}`);
+                  statusBanner.set("Copied Stellar Expert link");
                 }}
               />
             </View>
