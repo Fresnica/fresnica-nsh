@@ -347,6 +347,9 @@ pub fn fetch_liquidity_pools(client: &FresnicaClient, wallet_name: &str) -> Resu
                 "poolId": liquidity_pool_id,
                 "shares": bal.balance,
                 "totalShares": pool.get("total_shares").and_then(Value::as_str).unwrap_or("0"),
+                "feeBp": pool.get("fee_bp").and_then(Value::as_u64),
+                "totalTrustlines": pool.get("total_trustlines").and_then(Value::as_u64),
+                "lastModifiedLedger": pool.get("last_modified_ledger").and_then(Value::as_u64),
                 "reserves": reserves,
             }));
         }
@@ -471,6 +474,14 @@ pub fn dapp_icon_cache_key(icon_url: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(icon_url.trim().as_bytes());
     format!("cache:dapp_icon:{}", hex::encode(hasher.finalize()))
+}
+
+/// Deterministic `redb` cache key for a persisted token icon.
+pub fn token_icon_cache_key(icon_url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(icon_url.trim().as_bytes());
+    format!("cache:token_icon:{}", hex::encode(hasher.finalize()))
 }
 
 /// Validates that an icon URL is a public HTTPS URL (rejecting loopback, LAN, and non-HTTPS URLs).

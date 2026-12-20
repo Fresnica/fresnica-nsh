@@ -100,10 +100,10 @@
 - [x] **R1**：升级 `inspect_external_xdr` 支持 `TransactionEnvelope::Tx` / `TxV0` / `TxFeeBump` 及逐条 `operationDetails`（含 Soroban `InvokeHostFunction` 合约 ID 与函数名）
 - [x] **R2**：新增 `inspect_auth_entry_xdr`、`sign_auth_entry`、`sign_auth_entry_with_system_auth_key`，打通 Freighter/Soroban `SUBMIT_AUTH_ENTRY`
 - [x] **R4**：扩展 `rust-client` `balance_state.rs`（`limit`、`is_authorized`、`is_authorized_to_maintain_liabilities`、`is_clawback_enabled`）与 `history_state.rs`（`successful`、`PathPaymentStrictReceive/Send`、`CreateClaimableBalance`、`ClaimClaimableBalance`、`Clawback`），同步 `bridge.rs` JSON 映射
-- [ ] **R5**：复用 `fetch_dapp_icon` 的严格 HTTPS + SVG 消毒 + `redb` 缓存管线支持 Token 图标（dApp 图标管线已就绪，Token 图标接入待补）
+- [x] **R5**（`0.17.0` 已实现）：`rust-client` `AssetCatalogEntry` 透传 `tomlInfo.image`，`bridge.rs` 复用严格 HTTPS + SVG 消毒 + `redb` 缓存管线提供 `get_cached_token_icon` / `fetch_token_icon`，`TokenAvatar` 与 `ManageAssetsScreen` 目录页已接入
 - [x] **R3**（`0.16.0` 已实现）：Soroban SAC 合约代币只读模拟读取（`getNetwork` passphrase 校验 + `simulateTransaction` 无签名/无状态变更/无授权约束）与 `redb` `contract_assets` 持久化（上限 50）
-- [ ] **R6**（后续）：dApp 挂单撤单预检 & LP 池快照查询
-- [ ] **R7**（后续）：更多 `redb` 缓存表替代 `Storage` JSON 散落键（`0.16.0` 已新增 `contract_assets` 表）
+- [x] **R6**（`0.17.0` 已实现）：`sep7.rs` 识别 `ManageSellOffer`/`ManageBuyOffer` 撤单与 `memoType`；`bridge.rs` 新增 `preflight_dapp_tx`（SEP-0029 Memo 需求 + 撤单在链核对）并接入 `DappSignSheet`；`ops.rs` LP 池快照补齐 `feeBp` / `totalTrustlines` / `lastModifiedLedger`
+- [x] **R7**（`0.17.0` 已实现）：新增 `redb` `app_prefs` 表并暴露 `get_app_prefs` / `set_app_prefs`，`wallet.ts` 启动时自动从旧 `Storage` 单次迁移至 `redb` 并后续统一写入 `redb`
 
 ---
 
@@ -134,3 +134,12 @@
 - [x] 升级版 `AddAssetSheet`（以三标签 `ManageAssetsScreen` 实现：`Catalog` 搜索筛选 / `Classic` 信任线与锚点发现 / `Soroban` `C...` 合约代币追踪、刷新与移除，首页同步展示合约代币余额卡片）
 - [x] 升级版 `DappSignSheet`（R1 FeeBump/Soroban 详情 + R2 `SUBMIT_AUTH_ENTRY` 审批与签名）
 - [x] 助记词抽词校验接入 `mnemonicBackupVerificationState.ts`（`0.16.0` 已将 `wallet.ts` 与 `HomeScreen.tsx` 备份校验弹窗切换为 3 位随机抽词状态机）
+
+---
+
+## 五、暂无法由应用层补齐的外部与发布缺口（诚实说明）
+
+- **系统级防截屏/录屏**（Android `FLAG_SECURE` / iOS secure view）：NSH `0.10.1` 暂未暴露原生 API；已实现应用切后台隐私遮罩层并在 Privacy 页诚实标注 `Partial`。
+- **剪贴板敏感标记**（Android 13+ `EXTRA_IS_SENSITIVE`）：NSH `0.10.1` 暂未暴露原生 API。
+- **正式发布签名与多端验收**：当前 APK 为 debug keystore 签名，且仅在 Android 35 模拟器验证；正式替换原 React Native 版前仍需真机手测、Release keystore 签名与 iOS 构建验收。
+- **未在线实测的外部协议路径**：已在线实测 Testnet Friendbot、真实转账、Blend dApp Freighter 连通及原生 XLM SAC 合约代币追踪；FeeBump / Soroban `SUBMIT_AUTH_ENTRY` 真实 dApp 签名与带时间锁 Claimable 领取目前由 Rust/TS 单测覆盖，待有对应测试网场景时补在线实测。

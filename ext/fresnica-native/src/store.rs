@@ -11,6 +11,7 @@ use serde_json::Value;
 const DAPP_GRANTS: TableDefinition<&str, &str> = TableDefinition::new("dapp_grants");
 const CACHE: TableDefinition<&str, &str> = TableDefinition::new("cache");
 const CONTRACT_ASSETS: TableDefinition<&str, &str> = TableDefinition::new("contract_assets");
+const APP_PREFS: TableDefinition<&str, &str> = TableDefinition::new("app_prefs");
 const MAX_CONTRACT_ASSETS: usize = 50;
 
 static DB_POOL: OnceLock<Mutex<HashMap<PathBuf, Arc<Database>>>> = OnceLock::new();
@@ -125,6 +126,7 @@ impl DappStore {
             write_txn.open_table(DAPP_GRANTS).map_err(|e| e.to_string())?;
             write_txn.open_table(CACHE).map_err(|e| e.to_string())?;
             write_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
+            write_txn.open_table(APP_PREFS).map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| format!("init commit: {e}"))?;
         Ok(())
@@ -362,6 +364,28 @@ impl DappStore {
         write_txn.commit().map_err(|e| e.to_string())?;
         Ok(existed)
     }
+
+    pub fn get_pref(&self, key: &str) -> Result<Option<String>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(APP_PREFS).map_err(|e| e.to_string())?;
+        let val = table
+            .get(key)
+            .map_err(|e| e.to_string())?
+            .map(|g| g.value().to_owned());
+        Ok(val)
+    }
+
+    pub fn set_pref(&self, key: &str, value_json: &str) -> Result<(), String> {
+        let _: Value =
+            serde_json::from_str(value_json).map_err(|e| format!("invalid pref json: {e}"))?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(APP_PREFS).map_err(|e| e.to_string())?;
+            table.insert(key, value_json).map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 fn delete_by_prefix(
@@ -467,5 +491,14 @@ mod tests {
         assert!(store.get_contract_asset("testnet", acct, &first_id).unwrap().is_some());
         assert!(store.remove_contract_asset("testnet", acct, &first_id).unwrap());
         assert_eq!(store.list_contract_assets("testnet", acct).unwrap().len(), MAX_CONTRACT_ASSETS - 1);
+    }
+
+    #[test]
+    fn in_memory_app_prefs_roundtrip() {
+        let store = DappStore::open_in_memory().unwrap();
+        assert_eq!(store.get_pref("prefs_v1").unwrap(), None);
+        store.set_pref("prefs_v1", r#"{"themeMode":"dark"}"#).unwrap();
+        assert_eq!(store.get_pref("prefs_v1").unwrap().as_deref(), Some(r#"{"themeMode":"dark"}"#));
+        assert!(store.set_pref("prefs_v1", "not json").is_err());
     }
 }

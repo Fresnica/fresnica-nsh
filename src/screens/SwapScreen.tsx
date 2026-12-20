@@ -1,4 +1,5 @@
 import { Scroll, Text, View, computed, effect, signal } from "nsh";
+import { swapQuoteRate } from "../core/ref/swapDisplay";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
 import { homeStack, swapPrefillAsset } from "../state/navigation";
@@ -321,6 +322,9 @@ export function SwapScreen() {
                   title="Horizon Path Quote"
                   rows={[
                     { label: "Estimated", value: q().quotes[0]?.destinationAmount ?? "N/A" },
+                    ...(q().quotes[0] && swapQuoteRate(sendAmount(), q().quotes[0]!.destinationAmount)
+                      ? [{ label: "Rate", value: `1 = ${swapQuoteRate(sendAmount(), q().quotes[0]!.destinationAmount)!}` }]
+                      : []),
                     {
                       label: `Minimum received (${slippageBps() / 100}%)`,
                       value: q().quotes[0]?.destMin ?? "No swap path available",

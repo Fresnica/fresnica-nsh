@@ -10,6 +10,8 @@ import {
 } from "../state/navigation";
 import { filterHomeAssetBalances } from "../core/homeAssetFilters";
 import { formatContractBalance } from "../core/ref/contractAssets";
+import { projectCreditBalanceAvailability } from "../core/ref/creditBalanceAvailability";
+import { canRemoveIssuedBalance, canSendBalance } from "../core/ref/assetDetails";
 import {
   accountPickerOpen,
   appTheme,
@@ -1037,6 +1039,12 @@ export function HomeScreen() {
               ? (snap?.xlmBalance ?? "0")
               : (snap?.assets.find((a) => a.identity === id())?.balance ?? "0");
             const bd = isNative ? nativeBalanceBreakdown() : null;
+            const creditLine = !isNative && issuer
+              ? (snap?.balanceLines ?? []).find((l) => l.asset.kind === "credit" && l.asset.code === code && l.asset.issuer === issuer)
+              : undefined;
+            const creditAvail = creditLine ? projectCreditBalanceAvailability(creditLine) : null;
+            const sendAllowed = creditLine ? canSendBalance(creditLine) : true;
+            const removeAllowed = creditLine ? canRemoveIssuedBalance(creditLine) : true;
             const isStarred = !isNative && favoriteAssetKeys().includes(id());
             const reserveRows = bd
               ? [
@@ -1083,7 +1091,37 @@ export function HomeScreen() {
                 </If>
 
                 <If when={!isNative && issuer}>
-                  <GroupedCard>
+                  <View style={{ gap: 10 }}>
+                    <If when={creditAvail}>
+                      <ReviewDetails
+                        title="Asset Status"
+                        rows={[
+                          {
+                            label: t("asset.availableToSpend"),
+                            value: discreetMode()
+                              ? "••••"
+                              : creditAvail?.available
+                                ? `${formatDisplayAmount(creditAvail.available)} ${code}`
+                                : "—",
+                          },
+                          {
+                            label: "Authorization",
+                            value: creditAvail?.authorization ?? "unknown",
+                          },
+                          ...(creditLine && creditLine.asset.kind === "credit" && creditLine.limit
+                            ? [{ label: "Trustline limit", value: formatDisplayAmount(creditLine.limit) }]
+                            : []),
+                          ...(creditLine && creditLine.asset.kind === "credit" && creditLine.isClawbackEnabled
+                            ? [{ label: "Clawback", value: "Enabled" }]
+                            : []),
+                          {
+                            label: "Removable",
+                            value: removeAllowed ? "Yes" : "No (zero balance & no liabilities required)",
+                          },
+                        ]}
+                      />
+                    </If>
+                    <GroupedCard>
                     <ListRow
                       title="Issuer"
                       subtitle={shortAddress(issuer)}
@@ -1100,7 +1138,8 @@ export function HomeScreen() {
                         />
                       }
                     />
-                  </GroupedCard>
+                    </GroupedCard>
+                  </View>
                 </If>
 
                 <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1108,6 +1147,7 @@ export function HomeScreen() {
                     <FresnicaButton
                       label={t("home.send")}
                       icon="arrowUpRight"
+                      disabled={!sendAllowed}
                       onPress={() => {
                         const target = id();
                         selectedAssetIdentity.set(null);

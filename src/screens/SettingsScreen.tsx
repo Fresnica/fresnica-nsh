@@ -982,7 +982,7 @@ export function AdvancedSettingsPage() {
         <ListRow
           appearance="settings"
           title={t("settings.appVersion")}
-          value="0.16.0"
+          value="0.17.0"
           last={true}
         />
       </GroupedCard>
@@ -1315,7 +1315,7 @@ export function AboutPage() {
   return (
     <SettingsPageShell title={t("settings.about")}>
       <GroupedCard>
-        <ListRow appearance="settings" title="Version" value="0.16.0" />
+        <ListRow appearance="settings" title="Version" value="0.17.0" />
         <ListRow appearance="settings" title="Wallet SDK" value={`v${sdkVersion().sdkApiVersion}`} />
         <ListRow
           appearance="settings"

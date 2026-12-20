@@ -22,6 +22,8 @@ pub struct AssetCatalogEntry {
     pub name: Option<String>,
     #[serde(default)]
     pub organization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     pub source: String,
 }
 
@@ -43,8 +45,14 @@ impl AssetCatalogEntry {
             domain: clean_optional(domain),
             name: clean_optional(name),
             organization: clean_optional(organization),
+            image: None,
             source: source.trim().to_owned(),
         })
+    }
+
+    pub fn with_image(mut self, image: Option<String>) -> Self {
+        self.image = clean_optional(image);
+        self
     }
 }
 
@@ -156,7 +164,7 @@ impl AssetCatalog {
             if entry.is_native() || !seen.insert(entry.identity.clone()) {
                 continue;
             }
-            entries.push(entry);
+            entries.push(entry.with_image(raw.image));
             if entries.len() > limit {
                 break;
             }
@@ -208,6 +216,7 @@ fn native_entry() -> AssetCatalogEntry {
         domain: None,
         name: None,
         organization: None,
+        image: None,
         source: "native".to_owned(),
     }
 }
@@ -290,7 +299,8 @@ fn parse_stellar_expert(payload: &Value) -> Result<Vec<AssetCatalogEntry>, Strin
         ) else {
             continue;
         };
-        entries.push(entry);
+        let image = toml.and_then(|value| optional_text(value.get("image")));
+        entries.push(entry.with_image(image));
     }
     Ok(entries)
 }

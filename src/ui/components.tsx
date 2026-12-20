@@ -3,7 +3,7 @@ import { Button, Input, Sheet, Switch } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
 import { t } from "../i18n";
-import { appTheme, hapticsEnabled, showReserveValue, statusBanner, themeMode, useSystemSeparators } from "../state/wallet";
+import { appTheme, hapticsEnabled, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
 import { FRESNICA_MARK_URI, XLM_AVATAR_URI } from "./brandAssets";
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
 
@@ -101,6 +101,20 @@ export function TokenAvatar(props: { identity: string; size?: number }) {
           style={{ width: inner(), height: inner(), borderRadius: appTheme().radii.pill }}
         />
       </View>
+    );
+  }
+  const cachedUri = tokenIconCache()[props.identity];
+  if (cachedUri) {
+    return (
+      <Image
+        src={cachedUri}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: appTheme().radii.pill,
+          backgroundColor: appTheme().colors.actionPrimarySubtle,
+        }}
+      />
     );
   }
   const code = props.identity.split(":")[0] ?? props.identity;
