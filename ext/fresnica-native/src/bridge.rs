@@ -26,7 +26,10 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::ops;
-use crate::sep7::{build_sep7_pay_uri, inspect_external_xdr, parse_sep7_uri};
+use crate::sep7::{
+    build_sep7_pay_uri, extract_ed25519_sig_from_signed_auth_entry, inspect_auth_entry_xdr,
+    inspect_external_xdr, parse_sep7_uri,
+};
 use crate::store::DappStore;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -265,7 +268,14 @@ fn history_entry_json(op: &HistoryOperation, account_address: &str) -> serde_jso
     let tx_hash = op.transaction_hash.clone().unwrap_or_default();
     let source_account = op.source_account.clone().unwrap_or_default();
 
-    let mut obj = match &op.kind {
+    let mut obj = if op.successful == Some(false) {
+        json!({
+            "kind": "failed",
+            "successful": false,
+            "relatedAccounts": [source_account],
+        })
+    } else {
+        match &op.kind {
         HistoryOperationKind::Payment {
             from,
             to,
@@ -434,10 +444,97 @@ fn history_entry_json(op: &HistoryOperation, account_address: &str) -> serde_jso
                 "successful": true,
             })
         }
+        HistoryOperationKind::PathPaymentStrictReceive {
+            from,
+            to,
+            amount,
+            asset,
+            source_amount,
+            source_asset,
+        }
+        | HistoryOperationKind::PathPaymentStrictSend {
+            from,
+            to,
+            amount,
+            asset,
+            source_amount,
+            source_asset,
+        } => {
+            let from_str = from.clone().unwrap_or_else(|| source_account.clone());
+            let to_str = to.clone().unwrap_or_default();
+            let from_self = !account_address.is_empty() && from_str == account_address;
+            let to_self = !account_address.is_empty() && to_str == account_address;
+            let direction = if from_self && to_self {
+                "self"
+            } else if to_self {
+                "incoming"
+            } else if from_self {
+                "outgoing"
+            } else {
+                "neutral"
+            };
+            let counterparty = if from_self { to_str.clone() } else { from_str.clone() };
+            json!({
+                "kind": "path-payment",
+                "successful": true,
+                "direction": direction,
+                "sourceAmount": source_amount.clone().unwrap_or_else(|| "0".to_owned()),
+                "sourceAsset": source_asset.as_ref().map(history_asset_json).unwrap_or_else(|| json!({ "kind": "native", "code": "XLM" })),
+                "destinationAmount": amount.clone().unwrap_or_else(|| "0".to_owned()),
+                "destinationAsset": asset.as_ref().map(history_asset_json).unwrap_or_else(|| json!({ "kind": "native", "code": "XLM" })),
+                "counterparty": counterparty,
+                "participants": [
+                    { "role": "sender", "identity": from_str },
+                    { "role": "recipient", "identity": to_str },
+                ],
+            })
+        }
+        HistoryOperationKind::CreateClaimableBalance {
+            sponsor,
+            amount,
+            asset,
+        } => {
+            let role = if !account_address.is_empty() && sponsor.as_deref() == Some(account_address) {
+                "funder"
+            } else {
+                "claimant"
+            };
+            json!({
+                "kind": "claimable-create",
+                "successful": true,
+                "asset": asset.as_ref().map(history_asset_json).unwrap_or_else(|| json!({ "kind": "native", "code": "XLM" })),
+                "amount": amount.clone().unwrap_or_else(|| "0".to_owned()),
+                "claimants": [],
+                "role": role,
+            })
+        }
+        HistoryOperationKind::ClaimClaimableBalance { balance_id, .. } => json!({
+            "kind": "claimable-reference",
+            "successful": true,
+            "balanceId": balance_id.clone().unwrap_or_default(),
+        }),
+        HistoryOperationKind::Clawback { from, amount, asset } => {
+            let holder = from.clone().unwrap_or_default();
+            let role = if !account_address.is_empty() && holder == account_address {
+                "holder"
+            } else {
+                "issuer"
+            };
+            json!({
+                "kind": "clawback",
+                "successful": true,
+                "asset": asset.as_ref().map(history_asset_json).unwrap_or_else(|| json!({ "kind": "credit", "code": "ASSET", "issuer": source_account })),
+                "amount": amount.clone().unwrap_or_else(|| "0".to_owned()),
+                "holder": holder,
+                "holderBase": holder,
+                "role": role,
+            })
+        }
         _ => json!({
             "kind": "unsupported",
             "reason": "operation-type",
         }),
+        }
     };
 
     if let Some(map) = obj.as_object_mut() {
@@ -521,6 +618,40 @@ fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json
                 .unwrap_or_else(|| "?".to_owned()),
             price.as_deref().unwrap_or("?")
         ),
+        HistoryOperationKind::PathPaymentStrictReceive {
+            source_amount,
+            source_asset,
+            amount,
+            asset,
+            ..
+        }
+        | HistoryOperationKind::PathPaymentStrictSend {
+            source_amount,
+            source_asset,
+            amount,
+            asset,
+            ..
+        } => format!(
+            "Swap {} {} -> {} {}",
+            source_amount.as_deref().unwrap_or("?"),
+            source_asset.as_ref().map(|a| a.identity()).unwrap_or_else(|| "XLM".to_owned()),
+            amount.as_deref().unwrap_or("?"),
+            asset.as_ref().map(|a| a.identity()).unwrap_or_else(|| "XLM".to_owned()),
+        ),
+        HistoryOperationKind::CreateClaimableBalance { amount, asset, .. } => format!(
+            "CreateClaimable {} {}",
+            amount.as_deref().unwrap_or("?"),
+            asset.as_ref().map(|a| a.identity()).unwrap_or_else(|| "XLM".to_owned()),
+        ),
+        HistoryOperationKind::ClaimClaimableBalance { balance_id, .. } => format!(
+            "ClaimBalance {}",
+            balance_id.as_deref().map(|s| &s[..s.len().min(10)]).unwrap_or("?"),
+        ),
+        HistoryOperationKind::Clawback { amount, asset, .. } => format!(
+            "Clawback {} {}",
+            amount.as_deref().unwrap_or("?"),
+            asset.as_ref().map(|a| a.identity()).unwrap_or_else(|| "?".to_owned()),
+        ),
         other => other.operation_type().to_owned(),
     };
     let (from, to, amount, asset) = match &op.kind {
@@ -550,6 +681,25 @@ fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json
             into.clone(),
             None,
             Some("XLM".to_owned()),
+        ),
+        HistoryOperationKind::PathPaymentStrictReceive { from, to, amount, asset, .. }
+        | HistoryOperationKind::PathPaymentStrictSend { from, to, amount, asset, .. } => (
+            from.clone(),
+            to.clone(),
+            amount.clone(),
+            asset.as_ref().map(|a| a.identity()),
+        ),
+        HistoryOperationKind::CreateClaimableBalance { sponsor, amount, asset } => (
+            sponsor.clone(),
+            None,
+            amount.clone(),
+            asset.as_ref().map(|a| a.identity()),
+        ),
+        HistoryOperationKind::Clawback { from, amount, asset } => (
+            from.clone(),
+            op.source_account.clone(),
+            amount.clone(),
+            asset.as_ref().map(|a| a.identity()),
         ),
         _ => (op.source_account.clone(), None, None, None),
     };
@@ -1328,6 +1478,97 @@ impl FresnicaBridge {
         Ok(inspect_external_xdr(&tx_xdr_b64, &network)?.to_string())
     }
 
+    /// Decodes a base64 Soroban `HashIdPreimage` or `SorobanAuthorizationEntry` for dApp review.
+    pub fn inspect_auth_entry_xdr(
+        &self,
+        entry_xdr_b64: String,
+        network: String,
+    ) -> Result<String, String> {
+        Ok(inspect_auth_entry_xdr(&entry_xdr_b64, &network)?.to_string())
+    }
+
+    /// Signs a Soroban `SorobanAuthorizationEntry` XDR with passcode via `fresnica-sdk` and returns base64 64-byte signature.
+    pub fn sign_auth_entry(
+        &self,
+        network: String,
+        wallet_name: String,
+        passcode: String,
+        entry_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.ensure_write_allowed(&network)?;
+        let passcode = Zeroizing::new(passcode);
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        if record.watch_only() || record.secret.is_none() {
+            return Err(format!("wallet \"{}\" is watch-only", record.name));
+        }
+        let protected_json = serde_json::to_string(
+            record.secret.as_ref().ok_or_else(|| "wallet has no signing material".to_owned())?,
+        )
+        .map_err(|e| format!("failed to serialize protected material: {e}"))?;
+        let raw_bytes = STANDARD
+            .decode(entry_xdr_b64.trim())
+            .map_err(|e| format!("invalid base64 auth entry XDR: {e}"))?;
+        let pass = fresnica_client::network_passphrase(&network)?;
+        let signed_entry = FresnicaSdk::new()
+            .sign_soroban_authorization_xdr_with_passcode(
+                protected_json,
+                passcode.to_string(),
+                record.address.clone(),
+                raw_bytes,
+                pass.to_owned(),
+            )
+            .map_err(|e| format!("Unable to sign Soroban authorization: {e}"))?;
+        let sig_bytes = extract_ed25519_sig_from_signed_auth_entry(&signed_entry)?;
+        Ok(json!({
+            "signature": STANDARD.encode(sig_bytes),
+            "signerAddress": record.address,
+            "signedAuthEntryXdr": STANDARD.encode(signed_entry),
+        })
+        .to_string())
+    }
+
+    /// Signs a Soroban `SorobanAuthorizationEntry` XDR with a biometric unlock key via `fresnica-sdk`.
+    pub fn sign_auth_entry_with_system_auth_key(
+        &self,
+        network: String,
+        wallet_name: String,
+        unlock_key_b64: String,
+        entry_xdr_b64: String,
+    ) -> Result<String, String> {
+        self.inner.ensure_write_allowed(&network)?;
+        let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
+        let client = self.inner.build_client(&network)?;
+        let record = client.resolve_wallet(Some(wallet_name.trim()))?;
+        if record.watch_only() || record.secret.is_none() {
+            return Err(format!("wallet \"{}\" is watch-only", record.name));
+        }
+        let protected_json = serde_json::to_string(
+            record.secret.as_ref().ok_or_else(|| "wallet has no signing material".to_owned())?,
+        )
+        .map_err(|e| format!("failed to serialize protected material: {e}"))?;
+        let raw_bytes = STANDARD
+            .decode(entry_xdr_b64.trim())
+            .map_err(|e| format!("invalid base64 auth entry XDR: {e}"))?;
+        let pass = fresnica_client::network_passphrase(&network)?;
+        let signed_entry = FresnicaSdk::new()
+            .sign_soroban_authorization_xdr(
+                protected_json,
+                key_bytes.to_vec(),
+                record.address.clone(),
+                raw_bytes,
+                pass.to_owned(),
+            )
+            .map_err(|e| format!("Unable to sign Soroban authorization: {e}"))?;
+        let sig_bytes = extract_ed25519_sig_from_signed_auth_entry(&signed_entry)?;
+        Ok(json!({
+            "signature": STANDARD.encode(sig_bytes),
+            "signerAddress": record.address,
+            "signedAuthEntryXdr": STANDARD.encode(signed_entry),
+        })
+        .to_string())
+    }
+
     /// Signs an external base64 TransactionEnvelope using `fresnica_client::sign_transaction_xdr_with_passcode` (Testnet only).
     pub fn sign_external_xdr(
         &self,
@@ -1386,17 +1627,23 @@ impl FresnicaBridge {
                                 "buyingLiabilities": b.buying_liabilities,
                                 "sellingLiabilities": b.selling_liabilities,
                             }),
-                            fresnica_client::BalanceAsset::Issued { code, issuer } => json!({
-                                "kind": "credit",
-                                "code": code,
-                                "issuer": issuer,
-                                "balance": b.balance,
-                                "buyingLiabilities": b.buying_liabilities,
-                                "sellingLiabilities": b.selling_liabilities,
-                                "isAuthorized": true,
-                                "isAuthorizedToMaintainLiabilities": false,
-                                "isClawbackEnabled": false,
-                            }),
+                            fresnica_client::BalanceAsset::Issued { code, issuer } => {
+                                let mut obj = json!({
+                                    "kind": "credit",
+                                    "code": code,
+                                    "issuer": issuer,
+                                    "balance": b.balance,
+                                    "buyingLiabilities": b.buying_liabilities,
+                                    "sellingLiabilities": b.selling_liabilities,
+                                    "isAuthorized": b.is_authorized.unwrap_or(true),
+                                    "isAuthorizedToMaintainLiabilities": b.is_authorized_to_maintain_liabilities.unwrap_or(false),
+                                    "isClawbackEnabled": b.is_clawback_enabled.unwrap_or(false),
+                                });
+                                if let Some(limit) = &b.limit {
+                                    obj["limit"] = json!(limit);
+                                }
+                                obj
+                            },
                             fresnica_client::BalanceAsset::LiquidityPoolShare { liquidity_pool_id } => json!({
                                 "kind": "liquidity-pool-share",
                                 "balance": b.balance,
@@ -1414,13 +1661,21 @@ impl FresnicaBridge {
                                 "buyingLiabilities": b.buying_liabilities,
                                 "sellingLiabilities": b.selling_liabilities,
                             })),
-                            fresnica_client::BalanceAsset::Issued { code, issuer } => Some(json!({
-                                "asset": { "kind": "credit", "code": code, "issuer": issuer },
-                                "balance": b.balance,
-                                "buyingLiabilities": b.buying_liabilities,
-                                "sellingLiabilities": b.selling_liabilities,
-                                "isAuthorized": true,
-                            })),
+                            fresnica_client::BalanceAsset::Issued { code, issuer } => {
+                                let mut obj = json!({
+                                    "asset": { "kind": "credit", "code": code, "issuer": issuer },
+                                    "balance": b.balance,
+                                    "buyingLiabilities": b.buying_liabilities,
+                                    "sellingLiabilities": b.selling_liabilities,
+                                    "isAuthorized": b.is_authorized.unwrap_or(true),
+                                    "isAuthorizedToMaintainLiabilities": b.is_authorized_to_maintain_liabilities.unwrap_or(false),
+                                    "isClawbackEnabled": b.is_clawback_enabled.unwrap_or(false),
+                                });
+                                if let Some(limit) = &b.limit {
+                                    obj["limit"] = json!(limit);
+                                }
+                                Some(obj)
+                            },
                             fresnica_client::BalanceAsset::LiquidityPoolShare { .. } => None,
                         })
                         .collect();
@@ -3144,6 +3399,7 @@ mod tests {
             transaction_hash: Some("abc".to_owned()),
             created_at: Some("2026-01-01T00:00:00Z".to_owned()),
             source_account: Some(other.to_owned()),
+            successful: Some(true),
             kind: HistoryOperationKind::Payment {
                 from: Some(other.to_owned()),
                 to: Some(me.to_owned()),
@@ -3164,6 +3420,7 @@ mod tests {
             transaction_hash: Some("def".to_owned()),
             created_at: Some("2026-01-01T00:01:00Z".to_owned()),
             source_account: Some(other.to_owned()),
+            successful: Some(true),
             kind: HistoryOperationKind::Payment {
                 from: Some(other.to_owned()),
                 to: Some(me.to_owned()),
@@ -3186,6 +3443,7 @@ mod tests {
             transaction_hash: Some("ghi".to_owned()),
             created_at: Some("2026-01-01T00:02:00Z".to_owned()),
             source_account: Some(me.to_owned()),
+            successful: Some(true),
             kind: HistoryOperationKind::Payment {
                 from: Some(me.to_owned()),
                 to: Some(other.to_owned()),
@@ -3202,6 +3460,7 @@ mod tests {
             transaction_hash: Some("jkl".to_owned()),
             created_at: Some("2026-01-01T00:03:00Z".to_owned()),
             source_account: Some(other.to_owned()),
+            successful: Some(true),
             kind: HistoryOperationKind::CreateAccount {
                 funder: Some(other.to_owned()),
                 account: Some(me.to_owned()),
@@ -3218,6 +3477,7 @@ mod tests {
             transaction_hash: Some("mno".to_owned()),
             created_at: Some("2026-01-01T00:04:00Z".to_owned()),
             source_account: Some(me.to_owned()),
+            successful: Some(true),
             kind: HistoryOperationKind::ManageData {
                 name: Some("cfg".to_owned()),
             },
@@ -3225,5 +3485,94 @@ mod tests {
         let md_json = format_history_op(&md_op, me);
         assert_eq!(md_json["entry"]["kind"], "maintenance");
         assert_eq!(md_json["entry"]["operationType"], "manage_data");
+    }
+
+    #[test]
+    fn feebump_soroban_inspect_and_extended_history_variants() {
+        use stellar_xdr::{
+            FeeBumpTransaction, FeeBumpTransactionEnvelope, FeeBumpTransactionExt,
+            FeeBumpTransactionInnerTx, Memo, MuxedAccount, Operation, OperationBody,
+            Preconditions, SequenceNumber, Transaction, TransactionEnvelope, TransactionExt,
+            TransactionV1Envelope, Uint256, VecM,
+        };
+
+        let me = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+        let other = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
+
+        // Test PathPayment, Claimable, Clawback, and Failed history mappings
+        let pp = HistoryOperation {
+            operation_id: Some("200".to_owned()),
+            paging_token: Some("200".to_owned()),
+            transaction_hash: Some("h1".to_owned()),
+            created_at: Some("2026-01-02T00:00:00Z".to_owned()),
+            source_account: Some(me.to_owned()),
+            successful: Some(true),
+            kind: HistoryOperationKind::PathPaymentStrictSend {
+                from: Some(me.to_owned()),
+                to: Some(me.to_owned()),
+                amount: Some("10.0000000".to_owned()),
+                asset: Some(fresnica_client::HistoryAsset::Issued {
+                    code: "USDC".to_owned(),
+                    issuer: other.to_owned(),
+                }),
+                source_amount: Some("100.0000000".to_owned()),
+                source_asset: Some(fresnica_client::HistoryAsset::Native),
+            },
+        };
+        let pp_json = format_history_op(&pp, me);
+        assert_eq!(pp_json["entry"]["kind"], "path-payment");
+        assert_eq!(pp_json["entry"]["direction"], "self");
+
+        let failed = HistoryOperation {
+            operation_id: Some("201".to_owned()),
+            paging_token: Some("201".to_owned()),
+            transaction_hash: Some("h2".to_owned()),
+            created_at: Some("2026-01-02T00:01:00Z".to_owned()),
+            source_account: Some(me.to_owned()),
+            successful: Some(false),
+            kind: HistoryOperationKind::Payment {
+                from: Some(me.to_owned()),
+                to: Some(other.to_owned()),
+                amount: Some("5.0000000".to_owned()),
+                asset: Some(fresnica_client::HistoryAsset::Native),
+            },
+        };
+        assert_eq!(format_history_op(&failed, me)["entry"]["kind"], "failed");
+
+        // Test FeeBump TransactionEnvelope inspection
+        let inner_tx = Transaction {
+            source_account: MuxedAccount::Ed25519(Uint256([0u8; 32])),
+            fee: 100,
+            seq_num: SequenceNumber(42),
+            cond: Preconditions::None,
+            memo: Memo::None,
+            operations: VecM::try_from(vec![Operation {
+                source_account: None,
+                body: OperationBody::BumpSequence(stellar_xdr::BumpSequenceOp {
+                    bump_to: SequenceNumber(50),
+                }),
+            }])
+            .unwrap(),
+            ext: TransactionExt::V0,
+        };
+        let fb_env = TransactionEnvelope::TxFeeBump(FeeBumpTransactionEnvelope {
+            tx: FeeBumpTransaction {
+                fee_source: MuxedAccount::Ed25519(Uint256([1u8; 32])),
+                fee: 500,
+                inner_tx: FeeBumpTransactionInnerTx::Tx(TransactionV1Envelope {
+                    tx: inner_tx,
+                    signatures: VecM::default(),
+                }),
+                ext: FeeBumpTransactionExt::V0,
+            },
+            signatures: VecM::default(),
+        });
+        let b64 = STANDARD.encode(fb_env.to_xdr(Limits::none()).unwrap());
+        let inspected = inspect_external_xdr(&b64, "testnet").unwrap();
+        assert_eq!(inspected["isFeeBump"], true);
+        assert_eq!(inspected["outerMaxFeeStroops"], 500);
+        assert_eq!(inspected["innerFeeStroops"], 100);
+        assert_eq!(inspected["sequence"], 42);
+        assert_eq!(inspected["operationDetails"][0]["kind"], "BumpSequence");
     }
 }

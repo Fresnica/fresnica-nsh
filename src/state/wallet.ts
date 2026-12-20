@@ -68,6 +68,8 @@ import type {
   DappGrant,
   HistoryOperation,
   HistorySnapshot,
+  AuthEntrySignatureResult,
+  InspectedAuthEntry,
   InspectedExternalXdr,
   LiquidityPoolRecord,
   NetworkConfigInfo,
@@ -1840,6 +1842,50 @@ export function signSep53Message(message: string, passcode: string): Sep53Signat
 
 export function inspectExternalXdr(txXdrB64: string): InspectedExternalXdr {
   return JSON.parse(getBridge().inspectExternalXdr(txXdrB64, network())) as InspectedExternalXdr;
+}
+
+export function inspectAuthEntryXdr(entryXdrB64: string): InspectedAuthEntry {
+  return JSON.parse(getBridge().inspectAuthEntryXdr(entryXdrB64, network())) as InspectedAuthEntry;
+}
+
+export function signAuthEntry(
+  entryXdrB64: string,
+  passcode: string,
+  summary: string,
+): AuthEntrySignatureResult {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const res = JSON.parse(
+    getBridge().signAuthEntry(network(), w.name, passcode, entryXdrB64),
+  ) as AuthEntrySignatureResult;
+  pushSessionSubmission({
+    id: `dapp-auth-${Date.now()}`,
+    kind: "dapp-auth",
+    status: "signed-local",
+    summary,
+    hash: res.signature.slice(0, 20),
+  });
+  logEvent("dapp", `Signed Soroban auth entry for ${w.name}`);
+  return res;
+}
+
+export async function signAuthEntryWithBiometrics(
+  entryXdrB64: string,
+  summary: string,
+): Promise<AuthEntrySignatureResult> {
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(`Authorize ${summary}`);
+  const res = JSON.parse(
+    getBridge().signAuthEntryWithSystemAuthKey(network(), walletName, unlockKeyB64, entryXdrB64),
+  ) as AuthEntrySignatureResult;
+  pushSessionSubmission({
+    id: `dapp-auth-${Date.now()}`,
+    kind: "dapp-auth",
+    status: "signed-local",
+    summary,
+    hash: res.signature.slice(0, 20),
+  });
+  logEvent("dapp", `Biometrically signed Soroban auth entry for ${walletName}`);
+  return res;
 }
 
 export function signExternalXdr(

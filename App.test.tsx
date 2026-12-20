@@ -1,3 +1,8 @@
+import { entryAssetIdentities } from "./src/core/ref/activityAssetVisibility";
+import { matchesActivityQuantity } from "./src/core/ref/activityQuantityFilter";
+import { claimAvailability, parseClaimPredicate } from "./src/core/ref/claimablePredicate";
+import { transactionExplorerUrl } from "./src/core/ref/transactionExplorer";
+import { beginMnemonicBackupVerification, evaluateMnemonicBackupVerification, updateMnemonicBackupAnswer } from "./src/core/ref/mnemonicBackupVerificationState";
 import { bytesToHex, fromBase64, toBase64, utf8fromString, utf8toString } from "./src/core/ref/bytes";
 import { createFreighterSession } from "./src/core/ref/freighterSession";
 import { buildBridgeReplyJs, buildNshFreighterInjectionScript, extractStrictHttpsOrigin, normalizeDappLaunchUrl } from "./src/core/dappBridgeScript";
@@ -29,12 +34,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.14.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.15.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.14.0");
+  expect(aboutText).toContain("0.15.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -251,7 +256,7 @@ test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", asyn
   await app.press("Payments");
   await app.press("Claimable");
   await app.press("Offers");
-  await app.press("All");
+  await app.press("All >> nth=0");
   await app.press("Done");
   expect(app.texts().join("\n")).toContain("Dust filtered");
 });
@@ -1001,4 +1006,117 @@ test("33. DappDiscoverScreen preserves catalog category order and DappBrowserScr
   expect(menuTexts).toContain("Not connected");
   expect(menuTexts).toContain("Copy URL");
   expect(menuTexts).toContain("Share link");
+});
+
+test("34. Verbatim ref-mobile activityQuantityFilter & activityAssetVisibility filter exact amounts and directions", () => {
+  const xlmIn = {
+    id: "1",
+    pagingToken: "1",
+    operationType: "payment",
+    occurredAt: "2026-12-20T00:00:00Z",
+    transactionHash: "tx1",
+    sourceAccount: CONTACT_ADDRESS,
+    kind: "payment" as const,
+    successful: true,
+    direction: "incoming" as const,
+    amount: "25.5000000",
+    asset: { kind: "native" as const, code: "XLM" as const },
+    counterparty: CONTACT_ADDRESS,
+    participants: [
+      { role: "sender" as const, identity: CONTACT_ADDRESS },
+      { role: "recipient" as const, identity: WATCH_ADDRESS },
+    ] as const,
+  };
+  const usdcOut = {
+    ...xlmIn,
+    id: "2",
+    pagingToken: "2",
+    direction: "outgoing" as const,
+    amount: "5.0000000",
+    asset: { kind: "credit" as const, code: "USDC", issuer: CONTACT_ADDRESS },
+  };
+  expect(entryAssetIdentities(xlmIn)).toEqual(["native:XLM"]);
+  expect(entryAssetIdentities(usdcOut)).toEqual([JSON.stringify(["USDC", CONTACT_ADDRESS])]);
+  expect(matchesActivityQuantity(xlmIn, { direction: "incoming", comparison: "at-least", amount: "20" })).toBe(true);
+  expect(matchesActivityQuantity(xlmIn, { direction: "outgoing" })).toBe(false);
+  expect(matchesActivityQuantity(usdcOut, { asset: JSON.stringify(["USDC", CONTACT_ADDRESS]), comparison: "at-most", amount: "10" })).toBe(true);
+  expect(matchesActivityQuantity(usdcOut, { comparison: "at-least", amount: "10" })).toBe(false);
+});
+
+test("35. Verbatim ref-mobile transactionExplorerUrl, claimablePredicate, and mnemonicBackupVerificationState work accurately", () => {
+  const txHash = "a".repeat(64);
+  expect(transactionExplorerUrl("stellar-mainnet", txHash)).toBe(
+    `https://stellar.expert/explorer/public/tx/${txHash}`,
+  );
+  expect(transactionExplorerUrl("stellar-testnet", txHash)).toBe(
+    `https://stellar.expert/explorer/testnet/tx/${txHash}`,
+  );
+  expect(transactionExplorerUrl("stellar-testnet", "not-a-hash")).toBeUndefined();
+
+  const nowSec = Math.floor(Date.parse("2026-12-01T00:00:00Z") / 1000);
+  expect(claimAvailability(parseClaimPredicate({ unconditional: true }), nowSec).kind).toBe("claimable");
+  expect(
+    claimAvailability(
+      parseClaimPredicate({ abs_before: String(Math.floor(Date.parse("2026-01-01T00:00:00Z") / 1000)) }),
+      nowSec,
+    ).kind,
+  ).toBe("unclaimable");
+  expect(
+    claimAvailability(
+      parseClaimPredicate({ not: { abs_before: String(nowSec + 3600) } }),
+      nowSec,
+    ).kind,
+  ).toBe("locked");
+
+  const words = TEST_MNEMONIC.split(" ");
+  let state = beginMnemonicBackupVerification(words.length, () => 0.1);
+  expect(state.kind).toBe("challenge");
+  if (state.kind === "challenge") {
+    const positions = state.positions;
+    const answers = positions.map((pos) => words[pos]);
+    for (let i = 0; i < positions.length; i += 1) {
+      state = updateMnemonicBackupAnswer(state, i, true);
+    }
+    const evaluated = evaluateMnemonicBackupVerification(TEST_MNEMONIC, state, answers);
+    expect(evaluated.verified).toBe(true);
+  }
+});
+
+test("36. ActivityFiltersSheet exposes verbatim direction/amount filters and Privacy notes FLAG_SECURE status", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "ActFilterWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Activity");
+  await app.press("Activity filters");
+  const fText = app.texts().join("\n");
+  expect(fText).toContain("Operation Type");
+  expect(fText).toContain("Direction");
+  expect(fText).toContain("Incoming");
+  expect(fText).toContain("Outgoing");
+  expect(fText).toContain("Amount Filter");
+  expect(fText).toContain("At least");
+  expect(fText).toContain("At most");
+  await app.press("Done");
+
+  await app.press("Settings");
+  await app.press("Privacy");
+  const pText = app.texts().join("\n");
+  expect(pText).toContain("Screen capture protection");
+  expect(pText).toContain("FLAG_SECURE");
+});
+
+test("37. ClaimableScreen is reachable from Actions sheet and renders empty state cleanly", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "ClaimWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Actions");
+  await app.press("Claimable");
+  const cText = app.texts().join("\n");
+  expect(cText).toContain("Claimable Balances");
 });

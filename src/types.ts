@@ -249,12 +249,46 @@ export interface ParsedSep7Uri {
   message?: string | null;
 }
 
+export interface InspectedOperationDetail {
+  kind: string;
+  summary: string;
+  destination?: string;
+  amount?: string;
+  asset?: string;
+  contractId?: string;
+  functionName?: string;
+  argCount?: number;
+}
+
 export interface InspectedExternalXdr {
   txHashHex: string;
+  isFeeBump?: boolean;
+  feeSource?: string;
+  outerMaxFeeStroops?: number;
+  innerFeeStroops?: number;
+  sourceAccount?: string;
   feeStroops: number;
   sequence: number;
   signatureCount: number;
   operations: string[];
+  operationDetails?: InspectedOperationDetail[];
+}
+
+export interface InspectedAuthEntry {
+  kind: string;
+  networkIdHex?: string;
+  networkMatches: boolean;
+  authorizer?: string;
+  nonce?: string;
+  signatureExpirationLedger?: number;
+  contractId?: string;
+  functionName?: string;
+}
+
+export interface AuthEntrySignatureResult {
+  signature: string;
+  signerAddress: string;
+  signedAuthEntryXdr: string;
 }
 
 export interface Sep53SignatureResult {

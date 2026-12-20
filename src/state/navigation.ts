@@ -10,7 +10,8 @@ export type HomeRoute =
   | "request"
   | "manage-assets"
   | "markets"
-  | "account-details";
+  | "account-details"
+  | "claimables";
 
 export type DappRoute = "dapps" | "dapp-browser";
 

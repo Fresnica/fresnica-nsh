@@ -4,6 +4,7 @@ import { Window } from "nsh/desktop";
 import { t } from "./src/i18n";
 import { AccountDetailsScreen } from "./src/screens/AccountDetailsScreen";
 import { ActivityScreen } from "./src/screens/ActivityScreen";
+import { ClaimableScreen } from "./src/screens/ClaimableScreen";
 import { DappBrowserScreen, DappDiscoverScreen } from "./src/screens/DappScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { ManageAssetsScreen } from "./src/screens/ManageAssetsScreen";
@@ -321,6 +322,9 @@ function FresnicaApp() {
                           <If when={route === "account-details"}>
                             <AccountDetailsScreen onBack={() => homeStack.pop()} />
                           </If>
+                          <If when={route === "claimables"}>
+                            <ClaimableScreen />
+                          </If>
                         </NavPage>
                       )}
                     </NavStack>
@@ -541,6 +545,26 @@ function FresnicaApp() {
                           actionsSheetOpen.set(false);
                           activeTab.set("home");
                           homeStack.setRoutes(["home", "account-details"]);
+                        }}
+                      />
+                    </View>
+                    <View style={{ flexDirection: "row", gap: 10 }}>
+                      <ActionTile
+                        icon="clock"
+                        label={t("home.claimable")}
+                        disabled={!selectedWallet()}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("home");
+                          homeStack.setRoutes(["home", "claimables"]);
+                        }}
+                      />
+                      <ActionTile
+                        icon="link2"
+                        label={t("dapps.title")}
+                        onPress={() => {
+                          actionsSheetOpen.set(false);
+                          activeTab.set("dapps");
                         }}
                       />
                     </View>

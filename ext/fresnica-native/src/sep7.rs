@@ -4,7 +4,12 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use stellar_strkey::ed25519::PublicKey as StrkeyPublicKey;
-use stellar_xdr::{Limits, OperationBody, ReadXdr, TransactionEnvelope};
+use stellar_strkey::Contract as StrkeyContract;
+use stellar_xdr::{
+    AccountId, Asset, FeeBumpTransactionInnerTx, HashIdPreimage, HostFunction, Limits,
+    MuxedAccount, Operation, OperationBody, PublicKey, ReadXdr, ScAddress, ScVal,
+    SorobanAuthorizationEntry, SorobanCredentials, TransactionEnvelope,
+};
 
 fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -136,7 +141,123 @@ pub fn build_sep7_pay_uri(params_json: &str) -> Result<String, String> {
     Ok(format!("web+stellar:pay?{}", qs.join("&")))
 }
 
-/// Bounded XDR inspection for external dApp `signTransaction` requests.
+fn format_account_id(id: &AccountId) -> String {
+    match &id.0 {
+        PublicKey::PublicKeyTypeEd25519(key) => StrkeyPublicKey(key.0).to_string().as_str().to_owned(),
+    }
+}
+
+fn format_muxed(m: &MuxedAccount) -> String {
+    match m {
+        MuxedAccount::Ed25519(key) => StrkeyPublicKey(key.0).to_string().as_str().to_owned(),
+        MuxedAccount::MuxedEd25519(mx) => StrkeyPublicKey(mx.ed25519.0).to_string().as_str().to_owned(),
+    }
+}
+
+fn format_asset_xdr(asset: &Asset) -> String {
+    match asset {
+        Asset::Native => "XLM".to_owned(),
+        Asset::CreditAlphanum4(a) => {
+            let code = String::from_utf8_lossy(a.asset_code.as_slice())
+                .trim_end_matches('\0')
+                .to_owned();
+            format!("{code}:{}", format_account_id(&a.issuer))
+        }
+        Asset::CreditAlphanum12(a) => {
+            let code = String::from_utf8_lossy(a.asset_code.as_slice())
+                .trim_end_matches('\0')
+                .to_owned();
+            format!("{code}:{}", format_account_id(&a.issuer))
+        }
+    }
+}
+
+fn format_stroops_i64(amount: i64) -> String {
+    let sign = if amount < 0 { "-" } else { "" };
+    let abs = amount.unsigned_abs();
+    let whole = abs / 10_000_000;
+    let frac = abs % 10_000_000;
+    if frac == 0 {
+        format!("{sign}{whole}")
+    } else {
+        let frac_s = format!("{frac:07}").trim_end_matches('0').to_owned();
+        format!("{sign}{whole}.{frac_s}")
+    }
+}
+
+fn format_sc_address(addr: &ScAddress) -> String {
+    match addr {
+        ScAddress::Account(id) => format_account_id(id),
+        ScAddress::Contract(cid) => StrkeyContract(cid.0.0).to_string().as_str().to_owned(),
+        ScAddress::MuxedAccount(mx) => StrkeyPublicKey(mx.ed25519.0).to_string().as_str().to_owned(),
+        ScAddress::ClaimableBalance(id) => format!("CB:{}", hex::encode(id.to_string().as_bytes())),
+        ScAddress::LiquidityPool(id) => format!("LP:{}", hex::encode(id.0.0)),
+        ScAddress::MuxedContract(mc) => StrkeyContract(mc.contract_id.0.0).to_string().as_str().to_owned(),
+    }
+}
+
+fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
+    let kind = op.body.name();
+    match &op.body {
+        OperationBody::Payment(p) => {
+            let amt = format_stroops_i64(p.amount);
+            let asset = format_asset_xdr(&p.asset);
+            let dest = format_muxed(&p.destination);
+            json!({
+                "kind": kind,
+                "destination": dest,
+                "amount": amt,
+                "asset": asset,
+                "summary": format!("Payment {amt} {asset} -> {}..{}", &dest[..dest.len().min(6)], &dest[dest.len().saturating_sub(4)..]),
+            })
+        }
+        OperationBody::CreateAccount(c) => {
+            let amt = format_stroops_i64(c.starting_balance);
+            let dest = format_account_id(&c.destination);
+            json!({
+                "kind": kind,
+                "destination": dest,
+                "amount": amt,
+                "asset": "XLM",
+                "summary": format!("Create account {amt} XLM -> {}..{}", &dest[..dest.len().min(6)], &dest[dest.len().saturating_sub(4)..]),
+            })
+        }
+        OperationBody::InvokeHostFunction(inv) => match &inv.host_function {
+            HostFunction::InvokeContract(args) => {
+                let contract_id = format_sc_address(&args.contract_address);
+                let fn_name = String::from_utf8_lossy(args.function_name.0.as_slice()).to_string();
+                let short_c = if contract_id.len() > 12 {
+                    format!("{}..{}", &contract_id[..6], &contract_id[contract_id.len() - 4..])
+                } else {
+                    contract_id.clone()
+                };
+                json!({
+                    "kind": kind,
+                    "contractId": contract_id,
+                    "functionName": fn_name,
+                    "argCount": args.args.len(),
+                    "summary": format!("Contract {short_c}::{fn_name}()"),
+                })
+            }
+            HostFunction::CreateContract(_) | HostFunction::CreateContractV2(_) => json!({
+                "kind": kind,
+                "functionName": "create_contract",
+                "summary": "Create Soroban contract",
+            }),
+            HostFunction::UploadContractWasm(_) => json!({
+                "kind": kind,
+                "functionName": "upload_wasm",
+                "summary": "Upload Soroban WASM",
+            }),
+        },
+        other => json!({
+            "kind": kind,
+            "summary": other.name(),
+        }),
+    }
+}
+
+/// Bounded XDR inspection for external dApp `signTransaction` requests (supports TxV0, TxV1, and FeeBump + Soroban).
 pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_json::Value, String> {
     let pass = network_passphrase(network)?;
     let bytes = STANDARD
@@ -152,41 +273,175 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
     .map_err(|e| format!("invalid Stellar TransactionEnvelope XDR: {e}"))?;
     let net_id: [u8; 32] = Sha256::digest(pass.as_bytes()).into();
     let hash_hex = hex::encode(env.hash(net_id).map_err(|e| e.to_string())?);
-    let (fee, seq, ops, sig_count): (u32, i64, Vec<String>, usize) = match &env {
-        TransactionEnvelope::Tx(v1) => (
-            v1.tx.fee,
-            v1.tx.seq_num.0,
-            v1.tx
-                .operations
-                .iter()
-                .map(|op| format_op_name(&op.body))
-                .collect(),
-            v1.signatures.len(),
-        ),
-        TransactionEnvelope::TxV0(v0) => (
-            v0.tx.fee,
-            v0.tx.seq_num.0,
-            v0.tx
-                .operations
-                .iter()
-                .map(|op| format_op_name(&op.body))
-                .collect(),
-            v0.signatures.len(),
-        ),
-        TransactionEnvelope::TxFeeBump(fb) => (
-            fb.tx.fee as u32,
-            0,
-            vec!["FeeBumpTransaction".to_owned()],
-            fb.signatures.len(),
-        ),
+
+    match &env {
+        TransactionEnvelope::Tx(v1) => {
+            let details: Vec<serde_json::Value> =
+                v1.tx.operations.iter().map(inspect_operation_detail).collect();
+            let ops: Vec<String> = v1.tx.operations.iter().map(|op| format_op_name(&op.body)).collect();
+            Ok(json!({
+                "txHashHex": hash_hex,
+                "isFeeBump": false,
+                "sourceAccount": format_muxed(&v1.tx.source_account),
+                "feeStroops": v1.tx.fee,
+                "sequence": v1.tx.seq_num.0,
+                "signatureCount": v1.signatures.len(),
+                "operations": ops,
+                "operationDetails": details,
+            }))
+        }
+        TransactionEnvelope::TxV0(v0) => {
+            let details: Vec<serde_json::Value> =
+                v0.tx.operations.iter().map(inspect_operation_detail).collect();
+            let ops: Vec<String> = v0.tx.operations.iter().map(|op| format_op_name(&op.body)).collect();
+            let source = StrkeyPublicKey(v0.tx.source_account_ed25519.0).to_string().as_str().to_owned();
+            Ok(json!({
+                "txHashHex": hash_hex,
+                "isFeeBump": false,
+                "sourceAccount": source,
+                "feeStroops": v0.tx.fee,
+                "sequence": v0.tx.seq_num.0,
+                "signatureCount": v0.signatures.len(),
+                "operations": ops,
+                "operationDetails": details,
+            }))
+        }
+        TransactionEnvelope::TxFeeBump(fb) => {
+            let fee_source = format_muxed(&fb.tx.fee_source);
+            let outer_fee = fb.tx.fee;
+            let (inner_fee, inner_seq, inner_source, ops, details) = match &fb.tx.inner_tx {
+                FeeBumpTransactionInnerTx::Tx(inner) => (
+                    inner.tx.fee,
+                    inner.tx.seq_num.0,
+                    format_muxed(&inner.tx.source_account),
+                    inner.tx.operations.iter().map(|op| format_op_name(&op.body)).collect::<Vec<_>>(),
+                    inner.tx.operations.iter().map(inspect_operation_detail).collect::<Vec<_>>(),
+                ),
+            };
+            Ok(json!({
+                "txHashHex": hash_hex,
+                "isFeeBump": true,
+                "feeSource": fee_source,
+                "outerMaxFeeStroops": outer_fee,
+                "sourceAccount": inner_source,
+                "feeStroops": outer_fee,
+                "innerFeeStroops": inner_fee,
+                "sequence": inner_seq,
+                "signatureCount": fb.signatures.len(),
+                "operations": ops,
+                "operationDetails": details,
+            }))
+        }
+    }
+}
+
+/// Inspects a base64 `HashIdPreimage` (`SorobanAuthorization` / `SorobanAuthorizationWithAddress`) or `SorobanAuthorizationEntry`.
+pub fn inspect_auth_entry_xdr(entry_xdr_b64: &str, network: &str) -> Result<serde_json::Value, String> {
+    let pass = network_passphrase(network)?;
+    let expected_net_id: [u8; 32] = Sha256::digest(pass.as_bytes()).into();
+    let bytes = STANDARD
+        .decode(entry_xdr_b64.trim())
+        .map_err(|e| format!("invalid base64 auth entry XDR: {e}"))?;
+    let limits = Limits {
+        depth: 500,
+        len: bytes.len(),
     };
-    Ok(json!({
-        "txHashHex": hash_hex,
-        "feeStroops": fee,
-        "sequence": seq,
-        "signatureCount": sig_count,
-        "operations": ops,
-    }))
+
+    if let Ok(preimage) = HashIdPreimage::from_xdr(&bytes, limits.clone()) {
+        match preimage {
+            HashIdPreimage::SorobanAuthorization(v) => {
+                let net_hex = hex::encode(v.network_id.0);
+                let mut val = json!({
+                    "kind": "soroban-auth-preimage",
+                    "networkIdHex": net_hex,
+                    "networkMatches": v.network_id.0 == expected_net_id,
+                    "nonce": v.nonce.to_string(),
+                    "signatureExpirationLedger": v.signature_expiration_ledger,
+                });
+                if let stellar_xdr::SorobanAuthorizedFunction::ContractFn(cf) = &v.invocation.function {
+                    val["contractId"] = json!(format_sc_address(&cf.contract_address));
+                    val["functionName"] = json!(String::from_utf8_lossy(cf.function_name.0.as_slice()).to_string());
+                }
+                return Ok(val);
+            }
+            HashIdPreimage::SorobanAuthorizationWithAddress(v) => {
+                let net_hex = hex::encode(v.network_id.0);
+                let mut val = json!({
+                    "kind": "soroban-auth-address-v2",
+                    "networkIdHex": net_hex,
+                    "networkMatches": v.network_id.0 == expected_net_id,
+                    "authorizer": format_sc_address(&v.address),
+                    "nonce": v.nonce.to_string(),
+                    "signatureExpirationLedger": v.signature_expiration_ledger,
+                });
+                if let stellar_xdr::SorobanAuthorizedFunction::ContractFn(cf) = &v.invocation.function {
+                    val["contractId"] = json!(format_sc_address(&cf.contract_address));
+                    val["functionName"] = json!(String::from_utf8_lossy(cf.function_name.0.as_slice()).to_string());
+                }
+                return Ok(val);
+            }
+            _ => return Err("XDR HashIdPreimage is not a Soroban authorization".to_owned()),
+        }
+    }
+
+    if let Ok(entry) = SorobanAuthorizationEntry::from_xdr(&bytes, limits) {
+        let mut val = json!({
+            "kind": match &entry.credentials {
+                SorobanCredentials::AddressV2(_) => "soroban-auth-entry-v2",
+                _ => "soroban-auth-entry",
+            },
+            "networkMatches": true,
+        });
+        match &entry.credentials {
+            SorobanCredentials::Address(c) | SorobanCredentials::AddressV2(c) => {
+                val["authorizer"] = json!(format_sc_address(&c.address));
+                val["nonce"] = json!(c.nonce.to_string());
+                val["signatureExpirationLedger"] = json!(c.signature_expiration_ledger);
+            }
+            _ => {}
+        }
+        if let stellar_xdr::SorobanAuthorizedFunction::ContractFn(cf) = &entry.root_invocation.function {
+            val["contractId"] = json!(format_sc_address(&cf.contract_address));
+            val["functionName"] = json!(String::from_utf8_lossy(cf.function_name.0.as_slice()).to_string());
+        }
+        return Ok(val);
+    }
+
+    Err("invalid Soroban authorization XDR (expected HashIdPreimage or SorobanAuthorizationEntry)".to_owned())
+}
+
+/// Extracts the 64-byte Ed25519 signature bytes from a signed `SorobanAuthorizationEntry` XDR.
+pub fn extract_ed25519_sig_from_signed_auth_entry(signed_entry_xdr: &[u8]) -> Result<Vec<u8>, String> {
+    let entry = SorobanAuthorizationEntry::from_xdr(
+        signed_entry_xdr,
+        Limits {
+            depth: 500,
+            len: signed_entry_xdr.len(),
+        },
+    )
+    .map_err(|e| format!("invalid signed SorobanAuthorizationEntry XDR: {e}"))?;
+    let sig_val = match &entry.credentials {
+        SorobanCredentials::Address(c) | SorobanCredentials::AddressV2(c) => &c.signature,
+        _ => return Err("unsupported Soroban credential type".to_owned()),
+    };
+    if let ScVal::Vec(Some(items)) = sig_val {
+        for item in items.iter() {
+            if let ScVal::Map(Some(entries)) = item {
+                for kv in entries.iter() {
+                    if let ScVal::Symbol(sym) = &kv.key {
+                        if sym.0.as_slice() == b"signature" {
+                            if let ScVal::Bytes(b) = &kv.val {
+                                if b.0.len() == 64 {
+                                    return Ok(b.0.to_vec());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Err("signed SorobanAuthorizationEntry did not contain a 64-byte ed25519 signature".to_owned())
 }
 
 fn format_op_name(body: &OperationBody) -> String {

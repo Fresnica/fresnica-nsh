@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.14.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.15.0)."""
 import os
 import pathlib
 import re
@@ -186,12 +186,39 @@ def launch(cold: bool = True) -> int:
     return ms
 
 
+def dump_failure_diagnostics():
+    try:
+        screenshot("failure_screen")
+    except Exception as exc:
+        print(f"WARN failure screenshot failed: {exc}", flush=True)
+    try:
+        logs = adb("logcat", "-d", timeout=20)
+        (EVIDENCE_DIR / "logcat.txt").write_text(logs)
+        interesting = [
+            l for l in logs.splitlines()
+            if any(k in l for k in ("FATAL EXCEPTION", "NSH error", "AndroidRuntime", "Claimable", "js:", "ReactNativeJS"))
+        ]
+        print(f"--- logcat interesting ({len(interesting)} lines) ---", flush=True)
+        for l in interesting[-40:]:
+            print(l, flush=True)
+    except Exception as exc:
+        print(f"WARN failure logcat failed: {exc}", flush=True)
+
+
 def main():
+    try:
+        _run_main()
+    except Exception:
+        dump_failure_diagnostics()
+        raise
+
+
+def _run_main():
     assert APK_PATH.is_file(), f"Missing APK: {APK_PATH}"
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.14.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.15.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -242,7 +269,7 @@ def main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.14.0", timeout=15)
+    wait_for_text("0.15.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -266,6 +293,14 @@ def main():
     wait_for_text("Quick actions", timeout=15)
     time.sleep(0.6)
     screenshot("03_actions_sheet")
+    tap_label("Claimable", exact=True, scroll=False)
+    wait_for_text("Claimable Balances", timeout=10)
+    time.sleep(0.8)
+    screenshot("03b_claimables_screen")
+    tap_label("Back", exact=True, scroll=False)
+    wait_for_text("Actions", timeout=10)
+    tap_label("Actions", exact=True, scroll=False)
+    wait_for_text("Account details", timeout=10)
 
     print("=== 5. Account Details + Biometric Preservation across Reprotect ===", flush=True)
     tap_label("Account details", exact=True, scroll=False)
@@ -301,7 +336,7 @@ def main():
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
 
-    print("=== 5b. 0.14.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
+    print("=== 5b. 0.15.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)
     tap_label("Advanced", exact=True, scroll=False)
     wait_for_text("Developer Mode", timeout=15)
@@ -355,6 +390,11 @@ def main():
     screenshot("04b_settings_accounts_light")
     tap_label("Back", exact=True, scroll=False)
 
+    tap_label("Privacy", exact=True, scroll=False)
+    wait_for_text("Screen capture protection", timeout=10)
+    time.sleep(0.4)
+    screenshot("06b_settings_privacy_light")
+    tap_label("Back", exact=True, scroll=False)
     tap_label("Security", exact=True, scroll=False)
     wait_for_text("App Lock", timeout=15)
     time.sleep(0.5)
@@ -374,6 +414,13 @@ def main():
     wait_for_text("No activity yet", timeout=15)
     time.sleep(0.6)
     screenshot("08_activity_light")
+    tap_label("Activity filters", exact=True, scroll=False)
+    wait_for_text("Direction", timeout=10)
+    wait_for_text("Amount Filter", timeout=10)
+    time.sleep(0.4)
+    screenshot("08b_activity_filters_sheet")
+    tap_label("Done", exact=True, scroll=False)
+    time.sleep(0.3)
 
     tap_label("dApps", exact=True, scroll=False)
     wait_for_text("Discover", timeout=15)
@@ -382,7 +429,7 @@ def main():
     time.sleep(3.5)
     screenshot("09_dapps_light")
 
-    # Open Blend directly without pre-granting (0.14.0 Freighter WebView flow)
+    # Open Blend directly without pre-granting (0.15.0 Freighter WebView flow)
     tap_label("Blend", exact=True, scroll=False)
     wait_for_text("https://mainnet.blend.capital", timeout=15)
     time.sleep(6.0)
