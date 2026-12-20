@@ -62,9 +62,27 @@ Verification:
 - `Fresnica.apk` (arm64-v8a, x86_64): 38,601,507 bytes, SHA-256 `0cfef8d06554ba9d45535a64dd001f2e542c568fda4b395abf90da0885294223`, apksigner verified (debug key).
 - Android 35 E2E: `ANDROID_E2E_PASS cold_ms=224 relaunch_ms=223 live_submitted=True fatals=0` incl. `ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK`, Friendbot + live CoinGecko fiat, live Testnet payment. 16 screenshots (light/dark/zh) compared side by side with the reference.
 
-## UI Phase C (`feat/ui-phase-c-0.10`)
+## 0.10.0 — UI Phase C (SEP-0033 identicons, persisted dApp icons & rebuilt form screens)
 
-- **SEP-0033 Account Identicons (`src/ui/icons.tsx`)**: Replaced the temporary 5x5 hash avatar with standard **SEP-0033** (Identicons for Stellar Accounts) — RFC 4648 Base32 decoding of `G...` / `M...` StrKeys to 32-byte Ed25519 keys, deterministic 7x7 horizontally symmetric matrix, and light/dark contrast-tuned HSL foregrounds.
-- **Persisted dApp Icons (`ext/fresnica-native/src/ops.rs`, `bridge.rs`, `src/state/wallet.ts`, `src/screens/DappScreen.tsx`)**: Remote dApp icons are fetched **at most once** over public HTTPS (rejecting loopback/private IPs and unsafe SVGs, resizing raster images to <= 96x96 PNG) and permanently persisted in `redb` (`cache:dapp_icon:<sha256>`). Subsequent renders and app restarts hydrate icons synchronously from local `redb` with zero repeated network requests; falls back gracefully to letter badges when unavailable.
-- **Rebuilt Form Screens (`OnboardingScreen`, `SendScreen`, `SwapScreen`, `MarketsScreen`)**: Upgraded all four remaining form flows to Phase C visual hierarchy — unified `ReviewDetails` confirmation cards, `AccountAvatar` / `TokenAvatar` headers, semantic error banners, Swap direction flip control, live SDEX bid/ask depth & recent trades cards, Soroban ABI grouped function rows, and copyable SEP-53 signature cards.
-- Verification (`feat/ui-phase-c-0.10`): `nsh check .` 0 errors; `nsh test .` 32 passed (11 Rust + 21 TSX).
+Merged to `main` from `feat/ui-phase-c-0.10` after security/UX audit and Android 35 visual verification:
+
+- **SEP-0033 Account Identicons (`src/ui/icons.tsx`)**: RFC 4648 Base32 decoding of `G...` / `M...` StrKeys to 32-byte Ed25519 keys, deterministic 7x7 horizontally symmetric matrix, and light/dark contrast-tuned HSL foregrounds.
+- **Hardened, `redb`-Persisted dApp Icons (`ext/fresnica-native/src/ops.rs`, `bridge.rs`, `src/state/wallet.ts`, `src/screens/DappScreen.tsx`)**:
+  - Public HTTPS URL validation rejects loopback, RFC1918, link-local, multicast, unspecified, CGNAT (`100.64.0.0/10`), and bare numeric/hex IP hosts.
+  - Manual redirect loop (`max_redirects(0)`, up to 3 hops) re-validates every `Location` header to prevent redirect SSRF.
+  - SVG sanitizer blocks `<script>`, `foreignObject`, `<image>`, `xlink:href`, external `href="http..."`, event handlers, and script URIs, and normalizes root `<svg>` dimensions to `132x132` (3x `44dp`) so large viewBoxes (e.g. Blend `1920x1920`) stay compact in `resvg`.
+  - Raster icons are resized to <= `96x96` PNG and permanently persisted in `redb` (`cache:dapp_icon:<sha256>`).
+  - `DappDiscoverScreen` auto-loads `dapp.fchain.io/v1` once per network with silent fallback to curated defaults offline.
+- **Rebuilt Form Screens (`OnboardingScreen`, `SendScreen`, `SwapScreen`, `MarketsScreen`)**: Unified `ReviewDetails` cards, `AccountAvatar`/`TokenAvatar` headers, semantic error banners, Swap direction flip control, SDEX depth/trades, Soroban ABI groups, copyable SEP-53 signatures, and full-stage `TransactionResult` (hiding the form after submit in `SendScreen` and `SwapScreen`).
+- **Repo hygiene**: Removed 5 stray macOS `._*` AppleDouble files and added `._*` to `.gitignore`.
+
+Verification (`0.10.0` / `build 10`):
+- `nsh check .`: 0 type errors (1 upstream `nsh-secure-storage/native` doc-comment warning).
+- `nsh test .`: `32 passed; 0 failed` (`11` Rust + `21` TSX).
+- `Fresnica.apk` (`arm64-v8a`, `x86_64`): `38,691,619` bytes, SHA-256 `cc523243c21da8e397f98544fc48be842ef2cd870b13d354bde1d9d47c3c281f`, `apksigner verify` PASS (debug key).
+- Android 35 E2E: `ANDROID_E2E_PASS cold_ms=306 relaunch_ms=248 live_submitted=True fatals=0` incl. `ANDROID_BIO_PRESERVED_AFTER_REPROTECT_OK`, Friendbot + live CoinGecko fiat (`≈ $1,179.04 USD`), live Testnet 5 XLM submission, live `dapp.fchain.io/v1` Blend & Cross Mesh SVG icons visually verified side-by-side against `ref/11_dapps.png`, plus `10b_send_form_light.png`, `12_send_result.png`, `16_swap_light.png`, `17_markets_light.png`, and `13_home_dark.png`.
+
+Known minor items:
+- `Swap` empty receive-asset placeholder badge shows truncated `"ASSE"` inside the `30px` circle before an asset is selected.
+- Post-submit toast still includes `· Seq <n>` from `src/state/wallet.ts`.
+- Android system status bar clock/icons stay dark on dark theme until OS system dark mode is enabled.
