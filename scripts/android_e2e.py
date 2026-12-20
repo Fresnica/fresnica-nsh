@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.15.0)."""
+"""Real Android emulator E2E + visual audit verification for Fresnica NSH+Rust APK (0.16.0)."""
 import os
 import pathlib
 import re
@@ -218,7 +218,7 @@ def _run_main():
     shell("settings", "put", "secure", "stylus_handwriting_enabled", "0")
     shell("logcat", "-c")
 
-    print("=== 1. Install fresh 0.15.0 APK ===", flush=True)
+    print("=== 1. Install fresh 0.16.0 APK ===", flush=True)
     try:
         adb("uninstall", PKG, timeout=20)
     except Exception:
@@ -269,7 +269,7 @@ def _run_main():
     tap_label("Back", exact=True, scroll=False)
 
     tap_label("About", exact=True, scroll=False)
-    wait_for_text("0.15.0", timeout=15)
+    wait_for_text("0.16.0", timeout=15)
     tap_label("Back", exact=True, scroll=False)
 
     print("=== 3. Create Protected Wallet & Unactivated Home Light ===", flush=True)
@@ -297,6 +297,16 @@ def _run_main():
     wait_for_text("Claimable Balances", timeout=10)
     time.sleep(0.8)
     screenshot("03b_claimables_screen")
+    tap_label("Back", exact=True, scroll=False)
+    wait_for_text("Actions", timeout=10)
+    tap_label("Actions", exact=True, scroll=False)
+    wait_for_text("Manage assets", timeout=10)
+    tap_label("Manage assets", exact=True, scroll=False)
+    wait_for_text("Soroban", timeout=10)
+    tap_label("Soroban", exact=True, scroll=False)
+    wait_for_text("Soroban Contract Token", timeout=10)
+    time.sleep(0.6)
+    screenshot("03c_manage_assets_soroban")
     tap_label("Back", exact=True, scroll=False)
     wait_for_text("Actions", timeout=10)
     tap_label("Actions", exact=True, scroll=False)
@@ -336,7 +346,7 @@ def _run_main():
     tap_label("Derive HD account", exact=True, scroll=False)
     wait_for_text("E2EWallet-HD1", timeout=15)
 
-    print("=== 5b. 0.15.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
+    print("=== 5b. 0.16.0 Network Management & Cross-Network Classic Account Sharing ===", flush=True)
     tap_label("Settings", exact=True, scroll=False)
     tap_label("Advanced", exact=True, scroll=False)
     wait_for_text("Developer Mode", timeout=15)
@@ -429,7 +439,7 @@ def _run_main():
     time.sleep(3.5)
     screenshot("09_dapps_light")
 
-    # Open Blend directly without pre-granting (0.15.0 Freighter WebView flow)
+    # Open Blend directly without pre-granting (0.16.0 Freighter WebView flow)
     tap_label("Blend", exact=True, scroll=False)
     wait_for_text("https://mainnet.blend.capital", timeout=15)
     time.sleep(6.0)

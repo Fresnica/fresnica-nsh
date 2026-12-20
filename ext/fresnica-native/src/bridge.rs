@@ -2605,6 +2605,152 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
+    /// Lists tracked Soroban contract tokens persisted in `redb` for `(network, wallet_name)`.
+    pub fn list_contract_tokens(&self, network: String, wallet_name: String) -> Result<String, String> {
+        let client = self.inner.build_client(&network)?;
+        let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+        let rows = self.inner.dapp_store.list_contract_assets(&network, &wallet.address)?;
+        serde_json::to_string(&rows).map_err(|e| e.to_string())
+    }
+
+    /// Reads Soroban SAC token metadata + balance via unsigned RPC simulation and saves to `redb`.
+    pub async fn track_contract_token(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        contract_id: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let cid = contract_id.trim().to_owned();
+            let rpc_url = client
+                .network_profile()
+                .rpc_url()
+                .map(str::to_owned)
+                .unwrap_or_else(|| ops::default_soroban_rpc_url(&network).to_owned());
+            let expected_pass = fresnica_client::network_passphrase(&network)?;
+            let read = ops::read_soroban_contract_token(&rpc_url, expected_pass, &cid, &wallet.address)?;
+            let now = crate::store::now_unix_ms();
+            let existing = inner.dapp_store.get_contract_asset(&network, &wallet.address, &cid)?;
+            let tracked_at = existing.map(|e| e.tracked_at).unwrap_or(now);
+            let meta = read.get("metadata").ok_or_else(|| "missing metadata".to_owned())?;
+            let bal_opt = read.get("balance").and_then(|v| {
+                if v.is_null() {
+                    None
+                } else {
+                    Some(crate::store::ContractBalanceObservation {
+                        base_units: v.get("baseUnits")?.as_str()?.to_owned(),
+                        ledger: v.get("ledger")?.as_u64()?,
+                        observed_at: now,
+                    })
+                }
+            });
+            let record = crate::store::ContractTokenRecord {
+                network_id: if network.trim().eq_ignore_ascii_case("testnet") {
+                    "stellar-testnet".to_owned()
+                } else {
+                    "stellar-mainnet".to_owned()
+                },
+                account_address: wallet.address.clone(),
+                contract_id: cid,
+                metadata: crate::store::ContractTokenMetadata {
+                    name: meta.get("name").and_then(serde_json::Value::as_str).unwrap_or("").to_owned(),
+                    symbol: meta.get("symbol").and_then(serde_json::Value::as_str).unwrap_or("").to_owned(),
+                    decimals: meta.get("decimals").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32,
+                },
+                tracked_at,
+                attempted_at: now,
+                balance_unavailable: bal_opt.is_none(),
+                balance: bal_opt,
+            };
+            inner.dapp_store.upsert_contract_asset(&network, &record)?;
+            serde_json::to_string(&record).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Refreshes a tracked Soroban contract token balance; on RPC failure preserves last observed balance.
+    pub async fn refresh_contract_token(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        contract_id: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let client = inner.build_client(&network)?;
+            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            let cid = contract_id.trim().to_owned();
+            let existing = inner
+                .dapp_store
+                .get_contract_asset(&network, &wallet.address, &cid)?
+                .ok_or_else(|| "contract token not tracked".to_owned())?;
+            let rpc_url = client
+                .network_profile()
+                .rpc_url()
+                .map(str::to_owned)
+                .unwrap_or_else(|| ops::default_soroban_rpc_url(&network).to_owned());
+            let expected_pass = fresnica_client::network_passphrase(&network)?;
+            let now = crate::store::now_unix_ms();
+            let updated = match ops::read_soroban_contract_token(&rpc_url, expected_pass, &cid, &wallet.address) {
+                Ok(read) => {
+                    let meta = read.get("metadata").unwrap_or(&serde_json::Value::Null);
+                    let bal_opt = read.get("balance").and_then(|v| {
+                        if v.is_null() {
+                            None
+                        } else {
+                            Some(crate::store::ContractBalanceObservation {
+                                base_units: v.get("baseUnits")?.as_str()?.to_owned(),
+                                ledger: v.get("ledger")?.as_u64()?,
+                                observed_at: now,
+                            })
+                        }
+                    });
+                    crate::store::ContractTokenRecord {
+                        network_id: existing.network_id,
+                        account_address: existing.account_address,
+                        contract_id: existing.contract_id,
+                        metadata: crate::store::ContractTokenMetadata {
+                            name: meta.get("name").and_then(serde_json::Value::as_str).unwrap_or(&existing.metadata.name).to_owned(),
+                            symbol: meta.get("symbol").and_then(serde_json::Value::as_str).unwrap_or(&existing.metadata.symbol).to_owned(),
+                            decimals: meta.get("decimals").and_then(serde_json::Value::as_u64).unwrap_or(existing.metadata.decimals as u64) as u32,
+                        },
+                        tracked_at: existing.tracked_at,
+                        attempted_at: now,
+                        balance_unavailable: bal_opt.is_none(),
+                        balance: bal_opt.or(existing.balance),
+                    }
+                }
+                Err(_) => crate::store::ContractTokenRecord {
+                    attempted_at: now,
+                    balance_unavailable: true,
+                    ..existing
+                },
+            };
+            inner.dapp_store.upsert_contract_asset(&network, &updated)?;
+            serde_json::to_string(&updated).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Removes a tracked Soroban contract token from `redb`.
+    pub fn remove_contract_token(
+        &self,
+        network: String,
+        wallet_name: String,
+        contract_id: String,
+    ) -> Result<bool, String> {
+        let client = self.inner.build_client(&network)?;
+        let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+        self.inner
+            .dapp_store
+            .remove_contract_asset(&network, &wallet.address, contract_id.trim())
+    }
+
     /// Fetches claimable balances for `wallet_name` from Horizon.
     pub async fn fetch_claimable_balances(
         this: Instance<FresnicaBridge>,
@@ -3574,5 +3720,38 @@ mod tests {
         assert_eq!(inspected["innerFeeStroops"], 100);
         assert_eq!(inspected["sequence"], 42);
         assert_eq!(inspected["operationDetails"][0]["kind"], "BumpSequence");
+    }
+
+    #[test]
+    fn bridge_contract_tokens_store_list_remove_and_validate() {
+        let store = DappStore::open_in_memory().unwrap();
+        let acct = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
+        let cid = stellar_strkey::Contract([9u8; 32]).to_string().as_str().to_owned();
+        let rec = crate::store::ContractTokenRecord {
+            network_id: "stellar-testnet".to_owned(),
+            account_address: acct.to_owned(),
+            contract_id: cid.clone(),
+            metadata: crate::store::ContractTokenMetadata {
+                name: "Test Token".to_owned(),
+                symbol: "TST".to_owned(),
+                decimals: 7,
+            },
+            tracked_at: 10,
+            attempted_at: 10,
+            balance: Some(crate::store::ContractBalanceObservation {
+                base_units: "50000000".to_owned(),
+                ledger: 123,
+                observed_at: 10,
+            }),
+            balance_unavailable: false,
+        };
+        store.upsert_contract_asset("testnet", &rec).unwrap();
+        let list = store.list_contract_assets("testnet", acct).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].metadata.symbol, "TST");
+        assert!(store.remove_contract_asset("testnet", acct, &cid).unwrap());
+        assert!(store.list_contract_assets("testnet", acct).unwrap().is_empty());
+        assert!(ops::default_soroban_rpc_url("testnet").starts_with("https://"));
+        assert!(ops::default_soroban_rpc_url("mainnet").starts_with("https://"));
     }
 }

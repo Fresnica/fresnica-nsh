@@ -73,6 +73,7 @@
 另已一并直搬至 `src/core/ref/`（共 29 个新增，合计 42 个含 `bytes.ts` 垫片）：
 - [x] `capabilities/history/loadHistoryWindow.ts` → `src/core/ref/loadHistoryWindow.ts`
 - [x] `features/activity/activityList.ts` → `src/core/ref/activityList.ts`
+- [x] `capabilities/assets/contractAssets.ts` → `src/core/ref/contractAssets.ts`（`0.16.0` 直搬纯校验与格式化子集；存储与 RPC 下沉 Rust）
 ---
 
 ## 二、轻量适配复用清单（5%~20% 边界适配）
@@ -100,9 +101,9 @@
 - [x] **R2**：新增 `inspect_auth_entry_xdr`、`sign_auth_entry`、`sign_auth_entry_with_system_auth_key`，打通 Freighter/Soroban `SUBMIT_AUTH_ENTRY`
 - [x] **R4**：扩展 `rust-client` `balance_state.rs`（`limit`、`is_authorized`、`is_authorized_to_maintain_liabilities`、`is_clawback_enabled`）与 `history_state.rs`（`successful`、`PathPaymentStrictReceive/Send`、`CreateClaimableBalance`、`ClaimClaimableBalance`、`Clawback`），同步 `bridge.rs` JSON 映射
 - [ ] **R5**：复用 `fetch_dapp_icon` 的严格 HTTPS + SVG 消毒 + `redb` 缓存管线支持 Token 图标（dApp 图标管线已就绪，Token 图标接入待补）
-- [ ] **R3**（后续）：Soroban SAC 合约代币余额/元数据模拟读取
+- [x] **R3**（`0.16.0` 已实现）：Soroban SAC 合约代币只读模拟读取（`getNetwork` passphrase 校验 + `simulateTransaction` 无签名/无状态变更/无授权约束）与 `redb` `contract_assets` 持久化（上限 50）
 - [ ] **R6**（后续）：dApp 挂单撤单预检 & LP 池快照查询
-- [ ] **R7**（后续）：更多 `redb` 缓存表替代 `Storage` JSON 散落键
+- [ ] **R7**（后续）：更多 `redb` 缓存表替代 `Storage` JSON 散落键（`0.16.0` 已新增 `contract_assets` 表）
 
 ---
 
@@ -126,10 +127,10 @@
 ### Batch 3（`0.15.0` UI 补齐项）
 - [x] `OperationDetailsScreen`（以 `OperationDetailsSheet` 实现于 `src/screens/ActivityScreen.tsx`，接入原版 `transactionExplorerUrl` 与通讯录匹配）
 - [x] 升级版 `ActivityFiltersSheet`（接入原版 `activityQuantityFilter.ts` 与 `activityAssetVisibility.ts`）
-- [x] `ClaimableScreen`（`src/screens/ClaimableScreen.tsx` 已实现列表、刷新与签名领取弹窗；注：Rust `fetch_claimable_balances` 暂未返回原始 predicate 字段，`claimableTiming.ts` / `claimablePredicate.ts` / `claimPredicateSummary.ts` 已直搬并通过单测，待后续接通原始 predicate 展示）
+- [x] `ClaimableScreen`（`src/screens/ClaimableScreen.tsx` 已接入 Rust 透传的原始 `predicate` / `lastModifiedTime`，并由原版 `claimablePredicate.ts` / `claimableTiming.ts` / `claimPredicateSummary.ts` 驱动可用状态、时间与条件文案，未解锁或已过期自动禁用领取）
 - [x] `ConnectedDappsScreen`（`ConnectedDappsPage` 已实现于 `src/screens/SettingsScreen.tsx`）
 - [x] `PrivacySettingsScreen`（`PrivacySettingsPage` 已实现于 `src/screens/SettingsScreen.tsx`，含 `FLAG_SECURE` 诚实说明）
 - [x] `TermsScreen`（`TermsPage` 已实现于 `src/screens/SettingsScreen.tsx`，含中英文非托管使用条款）
-- [ ] 升级版 `AddAssetSheet`（目录搜索 / Classic `CODE:ISSUER` / Soroban `C...`；Soroban 分支待 **R3**）
+- [x] 升级版 `AddAssetSheet`（以三标签 `ManageAssetsScreen` 实现：`Catalog` 搜索筛选 / `Classic` 信任线与锚点发现 / `Soroban` `C...` 合约代币追踪、刷新与移除，首页同步展示合约代币余额卡片）
 - [x] 升级版 `DappSignSheet`（R1 FeeBump/Soroban 详情 + R2 `SUBMIT_AUTH_ENTRY` 审批与签名）
-- [ ] 助记词抽词校验接入 `mnemonicBackupVerificationState.ts`（纯 TS 模块已直搬并通过单测，UI 接线待补）
+- [x] 助记词抽词校验接入 `mnemonicBackupVerificationState.ts`（`0.16.0` 已将 `wallet.ts` 与 `HomeScreen.tsx` 备份校验弹窗切换为 3 位随机抽词状态机）

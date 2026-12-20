@@ -10,6 +10,11 @@ import {
   normalizeHorizonEndpoint,
 } from "../core/ref/networkPreferences";
 import {
+  beginMnemonicBackupVerification,
+  evaluateMnemonicBackupVerification,
+  updateMnemonicBackupAnswer,
+} from "../core/ref/mnemonicBackupVerificationState";
+import {
   formatHomeAmount,
 } from "../core/formatHomeAmount";
 import {
@@ -61,6 +66,7 @@ import type {
   BackupChallenge,
   BalanceSnapshot,
   ClaimableBalanceRecord,
+  ContractTokenRecord,
   ContactRecord,
   ContractInterfaceInfo,
   CustomTxReview,
@@ -172,6 +178,7 @@ export const nativeBalanceBreakdown = computed<NativeBalanceBreakdown | null>(()
 export const historyOps = signal<HistoryOperation[]>([]);
 export const openOffers = signal<OpenOfferRecord[]>([]);
 export const claimableBalances = signal<ClaimableBalanceRecord[]>([]);
+export const contractTokens = signal<ContractTokenRecord[]>([]);
 export const liquidityPools = signal<LiquidityPoolRecord[]>([]);
 export const assetCatalog = signal<AssetCatalogEntry[]>([]);
 export const dappCatalog = signal<DappCatalogItem[]>([]);
@@ -413,12 +420,14 @@ export async function selectHorizonNode(net: NetworkId, endpoint: string): Promi
     historyOps.set([]);
     openOffers.set([]);
     claimableBalances.set([]);
+    contractTokens.set([]);
     liquidityPools.set([]);
   } else {
     balanceSnapshot.set(null);
     historyOps.set([]);
     openOffers.set([]);
     claimableBalances.set([]);
+    contractTokens.set([]);
     liquidityPools.set([]);
   }
   refreshNetworkConfig();
@@ -456,8 +465,14 @@ export function reloadWalletScopedState(): void {
   pendingTxs.set(JSON.parse(b.listPendingTransactions(net)) as PendingTx[]);
   if (current) {
     dappGrants.set(JSON.parse(b.listDappGrants(net, current.name)) as DappGrant[]);
+    try {
+      contractTokens.set(JSON.parse(b.listContractTokens(net, current.name)) as ContractTokenRecord[]);
+    } catch {
+      contractTokens.set([]);
+    }
   } else {
     dappGrants.set([]);
+    contractTokens.set([]);
     balanceSnapshot.set(null);
     historyOps.set([]);
     openOffers.set([]);
@@ -843,6 +858,7 @@ export function selectWallet(name: string): void {
   historyOps.set([]);
   openOffers.set([]);
   claimableBalances.set([]);
+  contractTokens.set([]);
   liquidityPools.set([]);
   reloadWalletScopedState();
   void savePrefs();
@@ -862,6 +878,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   historyOps.set([]);
   openOffers.set([]);
   claimableBalances.set([]);
+  contractTokens.set([]);
   liquidityPools.set([]);
   errorBanner.set(null);
   statusBanner.set(`Switched to ${next}`);
@@ -1115,12 +1132,12 @@ export function createProtectedWallet(nameInput: string, passcode: string): bool
       address: res.wallet.address,
       phrase: res.phrase,
     });
+    const wordsCount = res.phrase.trim().split(/\s+/u).filter(Boolean).length;
     pendingBackupChallenge.set({
       walletName: res.wallet.name,
       address: res.wallet.address,
       phrase: res.phrase,
-      wordIdxA: 3,
-      wordIdxB: 9,
+      verification: beginMnemonicBackupVerification(Math.max(wordsCount, 1)),
     });
     selectedWalletName.set(res.wallet.name);
     reloadWalletScopedState();
@@ -1134,13 +1151,20 @@ export function createProtectedWallet(nameInput: string, passcode: string): bool
   }
 }
 
-export function verifyPendingBackup(wordA: string, wordB: string): boolean {
+export function updatePendingBackupAnswer(answerIndex: number, present: boolean): void {
+  const ch = pendingBackupChallenge();
+  if (!ch) return;
+  pendingBackupChallenge.set({
+    ...ch,
+    verification: updateMnemonicBackupAnswer(ch.verification, answerIndex, present),
+  });
+}
+
+export function verifyPendingBackup(answers: readonly string[]): boolean {
   const ch = pendingBackupChallenge();
   if (!ch) return false;
-  const words = ch.phrase.trim().split(/\s+/);
-  const expA = (words[ch.wordIdxA - 1] ?? "").toLowerCase();
-  const expB = (words[ch.wordIdxB - 1] ?? "").toLowerCase();
-  if (wordA.trim().toLowerCase() === expA && wordB.trim().toLowerCase() === expB) {
+  const evaluated = evaluateMnemonicBackupVerification(ch.phrase, ch.verification, answers);
+  if (evaluated.verified) {
     pendingBackupChallenge.set(null);
     lastCreatedMnemonic.set(null);
     clearDeferredBackupFor(ch.walletName);
@@ -1148,6 +1172,7 @@ export function verifyPendingBackup(wordA: string, wordB: string): boolean {
     logEvent("security", `Proof-of-backup verified for ${ch.walletName}`);
     return true;
   }
+  pendingBackupChallenge.set({ ...ch, verification: evaluated.state });
   logEvent("security", `Proof-of-backup mismatch for ${ch.walletName}`, "warn");
   return false;
 }
@@ -1447,6 +1472,49 @@ export async function fetchClaimableBalances(): Promise<ClaimableBalanceRecord[]
     claimableBalances.set(rows);
   }
   return rows;
+}
+
+export async function trackContractToken(contractId: string): Promise<ContractTokenRecord> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const cid = contractId.trim().toUpperCase();
+  if (!/^C[A-Z2-7]{55}$/.test(cid)) {
+    throw new Error("Invalid Soroban contract ID (expected C... 56 chars)");
+  }
+  const reqEpoch = scopeEpoch;
+  const reqNet = network();
+  const reqName = w.name;
+  const raw = await getBridge().trackContractToken(reqNet, reqName, cid);
+  const rec = JSON.parse(raw) as ContractTokenRecord;
+  if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+    contractTokens.set(JSON.parse(getBridge().listContractTokens(reqNet, reqName)) as ContractTokenRecord[]);
+  }
+  statusBanner.set(`Tracked ${rec.metadata.symbol} contract token`);
+  logEvent("assets", `Tracked Soroban token ${rec.metadata.symbol} (${cid.slice(0, 6)}…)`);
+  return rec;
+}
+
+export async function refreshContractToken(contractId: string): Promise<ContractTokenRecord> {
+  const w = selectedWallet();
+  if (!w) throw new Error("No wallet selected");
+  const reqEpoch = scopeEpoch;
+  const reqNet = network();
+  const reqName = w.name;
+  const raw = await getBridge().refreshContractToken(reqNet, reqName, contractId.trim());
+  const rec = JSON.parse(raw) as ContractTokenRecord;
+  if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+    contractTokens.set(JSON.parse(getBridge().listContractTokens(reqNet, reqName)) as ContractTokenRecord[]);
+  }
+  return rec;
+}
+
+export function removeContractToken(contractId: string): void {
+  const w = selectedWallet();
+  if (!w) return;
+  const reqNet = network();
+  getBridge().removeContractToken(reqNet, w.name, contractId.trim());
+  contractTokens.set(JSON.parse(getBridge().listContractTokens(reqNet, w.name)) as ContractTokenRecord[]);
+  statusBanner.set("Removed contract token");
 }
 
 export async function fetchLiquidityPools(): Promise<LiquidityPoolRecord[]> {

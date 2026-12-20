@@ -330,6 +330,8 @@ export interface ClaimableBalanceRecord {
   amount: string;
   sponsor?: string | null;
   claimantsCount: number;
+  predicate?: unknown;
+  lastModifiedTime?: string | null;
 }
 
 export interface LiquidityPoolReserve {
@@ -370,10 +372,16 @@ export interface NetworkConfigInfo {
   mainnetWriteEnabled: boolean;
 }
 
+import type { MnemonicBackupVerificationState } from "./core/ref/mnemonicBackupVerificationState";
+export type {
+  ContractBalanceObservation,
+  ContractTokenMetadata,
+  ContractTokenRecord,
+} from "./core/ref/contractAssets";
+
 export interface BackupChallenge {
   walletName: string;
   address: string;
   phrase: string;
-  wordIdxA: number;
-  wordIdxB: number;
+  verification: MnemonicBackupVerificationState;
 }
