@@ -4,6 +4,11 @@ import { claimAvailability, parseClaimPredicate } from "./src/core/ref/claimable
 import { claimableTiming } from "./src/core/ref/claimableTiming";
 import { claimPredicateSummary } from "./src/core/ref/claimPredicateSummary";
 import { formatContractBalance, validContractMetadata } from "./src/core/ref/contractAssets";
+import { projectCreditBalanceAvailability } from "./src/core/ref/creditBalanceAvailability";
+import { canRemoveIssuedBalance, canSendBalance } from "./src/core/ref/assetDetails";
+import { formatSwapFee, swapQuoteRate } from "./src/core/ref/swapDisplay";
+import { offerDisplayPrice } from "./src/core/ref/offerDisplayPrice";
+import { rationalPrice } from "./src/core/ref/offerPolicy";
 import { tFmt } from "./src/i18n";
 import { transactionExplorerUrl } from "./src/core/ref/transactionExplorer";
 import { beginMnemonicBackupVerification, evaluateMnemonicBackupVerification, updateMnemonicBackupAnswer } from "./src/core/ref/mnemonicBackupVerificationState";
@@ -38,12 +43,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.16.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.17.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.16.0");
+  expect(aboutText).toContain("0.17.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -1159,4 +1164,40 @@ test("39. Verbatim contractAssets and claimable predicate summary/timing integra
   expect(summary).toContain("2027-01-01T00:00:00Z");
   const timing = claimableTiming({ not: { abs_before: "2027-01-01T00:00:00Z" } });
   expect(timing?.kind).toBe("start");
+});
+
+test("40. Verbatim creditBalanceAvailability, assetDetails, swapDisplay, and offerPolicy integrate cleanly", () => {
+  const line = {
+    asset: { kind: "credit" as const, code: "USDC", issuer: WATCH_ADDRESS },
+    balance: "100.0000000",
+    limit: "500.0000000",
+    buyingLiabilities: "0.0000000",
+    sellingLiabilities: "25.0000000",
+    isAuthorized: true,
+    isAuthorizedToMaintainLiabilities: true,
+    isClawbackEnabled: false,
+  };
+  const avail = projectCreditBalanceAvailability(line);
+  expect(avail.authorization).toBe("authorized");
+  expect(avail.available).toBe("75.0000000");
+  expect(canSendBalance(line)).toBe(true);
+  expect(canRemoveIssuedBalance(line)).toBe(false);
+
+  const blocked = { ...line, isAuthorized: false, isAuthorizedToMaintainLiabilities: true };
+  expect(projectCreditBalanceAvailability(blocked).authorization).toBe("maintain-liabilities");
+  expect(canSendBalance(blocked)).toBe(false);
+
+  expect(swapQuoteRate("10", "25")).toBe("2.5");
+  expect(formatSwapFee("100")).toContain("XLM");
+  const rp = rationalPrice("0.25");
+  expect(offerDisplayPrice(rp, "XLM", "USDC")).toContain("0.25");
+});
+
+test("41. redb app_prefs roundtrip and token icon cache lookup work through FresnicaBridge", () => {
+  const b = new FresnicaBridge();
+  b.setAppPrefs(JSON.stringify({ locale: "zh", accentTheme: "ocean" }));
+  const got = JSON.parse(b.getAppPrefs()) as { locale: string; accentTheme: string };
+  expect(got.locale).toBe("zh");
+  expect(got.accentTheme).toBe("ocean");
+  expect(b.getCachedTokenIcon("https://example.com/missing.png")).toBe("");
 });

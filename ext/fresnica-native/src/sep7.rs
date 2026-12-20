@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use stellar_strkey::ed25519::PublicKey as StrkeyPublicKey;
 use stellar_strkey::Contract as StrkeyContract;
 use stellar_xdr::{
-    AccountId, Asset, FeeBumpTransactionInnerTx, HashIdPreimage, HostFunction, Limits,
+    AccountId, Asset, FeeBumpTransactionInnerTx, HashIdPreimage, HostFunction, Limits, Memo,
     MuxedAccount, Operation, OperationBody, PublicKey, ReadXdr, ScAddress, ScVal,
     SorobanAuthorizationEntry, SorobanCredentials, TransactionEnvelope,
 };
@@ -250,6 +250,44 @@ fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
                 "summary": "Upload Soroban WASM",
             }),
         },
+        OperationBody::ManageSellOffer(o) => {
+            let selling = format_asset_xdr(&o.selling);
+            let buying = format_asset_xdr(&o.buying);
+            let amt = format_stroops_i64(o.amount);
+            let is_cancel = o.amount == 0 && o.offer_id > 0;
+            json!({
+                "kind": kind,
+                "offerId": o.offer_id.to_string(),
+                "selling": selling,
+                "buying": buying,
+                "amount": amt,
+                "isCancellation": is_cancel,
+                "summary": if is_cancel {
+                    format!("Cancel offer #{} ({selling} -> {buying})", o.offer_id)
+                } else {
+                    format!("Sell {amt} {selling} for {buying}")
+                },
+            })
+        }
+        OperationBody::ManageBuyOffer(o) => {
+            let selling = format_asset_xdr(&o.selling);
+            let buying = format_asset_xdr(&o.buying);
+            let amt = format_stroops_i64(o.buy_amount);
+            let is_cancel = o.buy_amount == 0 && o.offer_id > 0;
+            json!({
+                "kind": kind,
+                "offerId": o.offer_id.to_string(),
+                "selling": selling,
+                "buying": buying,
+                "amount": amt,
+                "isCancellation": is_cancel,
+                "summary": if is_cancel {
+                    format!("Cancel offer #{} ({selling} -> {buying})", o.offer_id)
+                } else {
+                    format!("Buy {amt} {buying} with {selling}")
+                },
+            })
+        }
         other => json!({
             "kind": kind,
             "summary": other.name(),
@@ -274,6 +312,16 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
     let net_id: [u8; 32] = Sha256::digest(pass.as_bytes()).into();
     let hash_hex = hex::encode(env.hash(net_id).map_err(|e| e.to_string())?);
 
+    let memo_type_of = |memo: &Memo| -> &'static str {
+        match memo {
+            Memo::None => "none",
+            Memo::Text(_) => "text",
+            Memo::Id(_) => "id",
+            Memo::Hash(_) => "hash",
+            Memo::Return(_) => "return",
+        }
+    };
+
     match &env {
         TransactionEnvelope::Tx(v1) => {
             let details: Vec<serde_json::Value> =
@@ -282,6 +330,7 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
             Ok(json!({
                 "txHashHex": hash_hex,
                 "isFeeBump": false,
+                "memoType": memo_type_of(&v1.tx.memo),
                 "sourceAccount": format_muxed(&v1.tx.source_account),
                 "feeStroops": v1.tx.fee,
                 "sequence": v1.tx.seq_num.0,
@@ -298,6 +347,7 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
             Ok(json!({
                 "txHashHex": hash_hex,
                 "isFeeBump": false,
+                "memoType": "none",
                 "sourceAccount": source,
                 "feeStroops": v0.tx.fee,
                 "sequence": v0.tx.seq_num.0,
@@ -309,11 +359,12 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
         TransactionEnvelope::TxFeeBump(fb) => {
             let fee_source = format_muxed(&fb.tx.fee_source);
             let outer_fee = fb.tx.fee;
-            let (inner_fee, inner_seq, inner_source, ops, details) = match &fb.tx.inner_tx {
+            let (inner_fee, inner_seq, inner_source, inner_memo_type, ops, details) = match &fb.tx.inner_tx {
                 FeeBumpTransactionInnerTx::Tx(inner) => (
                     inner.tx.fee,
                     inner.tx.seq_num.0,
                     format_muxed(&inner.tx.source_account),
+                    memo_type_of(&inner.tx.memo),
                     inner.tx.operations.iter().map(|op| format_op_name(&op.body)).collect::<Vec<_>>(),
                     inner.tx.operations.iter().map(inspect_operation_detail).collect::<Vec<_>>(),
                 ),
@@ -321,6 +372,7 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
             Ok(json!({
                 "txHashHex": hash_hex,
                 "isFeeBump": true,
+                "memoType": inner_memo_type,
                 "feeSource": fee_source,
                 "outerMaxFeeStroops": outer_fee,
                 "sourceAccount": inner_source,

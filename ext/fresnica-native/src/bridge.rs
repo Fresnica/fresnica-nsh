@@ -3046,6 +3046,172 @@ impl FresnicaBridge {
         .await
         .map_err(|e| format!("task failed: {e}"))?
     }
+
+    /// Reads persisted app preferences JSON from the `redb` `app_prefs` table (R7).
+    pub fn get_app_prefs(&self) -> Result<String, String> {
+        Ok(self.inner.dapp_store.get_pref("prefs_v1")?.unwrap_or_default())
+    }
+
+    /// Persists app preferences JSON to the `redb` `app_prefs` table (R7).
+    pub fn set_app_prefs(&self, prefs_json: String) -> Result<(), String> {
+        self.inner.dapp_store.set_pref("prefs_v1", &prefs_json)
+    }
+
+    /// Returns a cached sanitized token icon `data:image/...` URI from `redb` without network (R5).
+    pub fn get_cached_token_icon(&self, icon_url: String) -> Result<String, String> {
+        let Ok(url) = ops::validate_public_https_icon_url(&icon_url) else {
+            return Ok(String::new());
+        };
+        let key = ops::token_icon_cache_key(&url);
+        if let Some(raw) = self.inner.dapp_store.get_cache(&key)? {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                    if uri.starts_with("data:image/") {
+                        return Ok(uri.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(String::new())
+    }
+
+    /// Fetches, sanitizes, and caches a remote token icon in `redb` (R5).
+    pub async fn fetch_token_icon(
+        this: Instance<FresnicaBridge>,
+        icon_url: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let url = ops::validate_public_https_icon_url(&icon_url)?;
+            let key = ops::token_icon_cache_key(&url);
+            if let Ok(Some(raw)) = inner.dapp_store.get_cache(&key) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                        if uri.starts_with("data:image/") {
+                            return Ok(uri.to_owned());
+                        }
+                    }
+                }
+            }
+            let uri = ops::fetch_and_encode_dapp_icon(&url)?;
+            let saved_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let record = json!({ "uri": uri, "url": url, "savedAt": saved_at }).to_string();
+            let _ = inner.dapp_store.set_cache(&key, &record);
+            Ok(uri)
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    /// Preflights an external dApp transaction for SEP-0029 memo requirements and Classic offer cancellations (R6).
+    pub async fn preflight_dapp_tx(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        xdr_b64: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let inspected = inspect_external_xdr(&xdr_b64, &network)?;
+            let memo_type = inspected
+                .get("memoType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("none")
+                .to_owned();
+            let details = inspected
+                .get("operationDetails")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let client = inner.build_client(&network)?;
+            let horizon = client.network_profile().horizon_url().trim_end_matches('/').to_owned();
+
+            let mut memo_required_dests: Vec<String> = Vec::new();
+            let mut cancel_ids: Vec<String> = Vec::new();
+            let mut warnings: Vec<String> = Vec::new();
+
+            for d in &details {
+                if memo_type == "none"
+                    && d.get("kind").and_then(serde_json::Value::as_str) == Some("Payment")
+                {
+                    if let Some(dest) = d.get("destination").and_then(serde_json::Value::as_str) {
+                        if !memo_required_dests.contains(&dest.to_owned()) {
+                            let url = format!("{horizon}/accounts/{dest}");
+                            if let Ok(mut resp) = ureq::get(&url)
+                                .config()
+                                .timeout_global(Some(std::time::Duration::from_secs(6)))
+                                .build()
+                                .call()
+                            {
+                                if let Ok(acct_json) = resp.body_mut().read_json::<serde_json::Value>() {
+                                    let req_flag = acct_json
+                                        .get("data")
+                                        .and_then(|m| m.get("config.memo_required"))
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or("");
+                                    if req_flag == "MQ==" || req_flag == "1" {
+                                        memo_required_dests.push(dest.to_owned());
+                                        warnings.push(format!(
+                                            "Destination {}..{} requires a memo (SEP-0029), but this transaction has none.",
+                                            &dest[..dest.len().min(6)],
+                                            &dest[dest.len().saturating_sub(4)..]
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if d.get("isCancellation").and_then(serde_json::Value::as_bool) == Some(true) {
+                    if let Some(oid) = d.get("offerId").and_then(serde_json::Value::as_str) {
+                        cancel_ids.push(oid.to_owned());
+                    }
+                }
+            }
+
+            let mut verified_cancel: Vec<String> = Vec::new();
+            let mut missing_cancel: Vec<String> = Vec::new();
+            if !cancel_ids.is_empty() {
+                if let Ok(snap) = client.open_offers(Some(wallet_name.trim()), 50) {
+                    let live_ids: std::collections::HashSet<String> = snap
+                        .offers
+                        .iter()
+                        .map(|o| o.offer_id.to_string())
+                        .collect();
+                    for oid in &cancel_ids {
+                        if live_ids.contains(oid) {
+                            verified_cancel.push(oid.clone());
+                        } else {
+                            missing_cancel.push(oid.clone());
+                        }
+                    }
+                    if !missing_cancel.is_empty() {
+                        warnings.push(format!(
+                            "Offer cancellation references {} offer(s) not currently open on-chain.",
+                            missing_cancel.len()
+                        ));
+                    }
+                } else {
+                    warnings.push("Could not verify open offers on Horizon before cancellation.".to_owned());
+                }
+            }
+
+            Ok(json!({
+                "memoType": memo_type,
+                "memoRequiredDestinations": memo_required_dests,
+                "cancelOfferCount": cancel_ids.len(),
+                "verifiedCancelOfferIds": verified_cancel,
+                "missingCancelOfferIds": missing_cancel,
+                "warnings": warnings,
+            })
+            .to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
 }
 
 #[cfg(test)]
@@ -3753,5 +3919,66 @@ mod tests {
         assert!(store.list_contract_assets("testnet", acct).unwrap().is_empty());
         assert!(ops::default_soroban_rpc_url("testnet").starts_with("https://"));
         assert!(ops::default_soroban_rpc_url("mainnet").starts_with("https://"));
+    }
+
+    #[test]
+    fn persists_and_reads_token_icons_and_prefs_in_redb() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        assert_eq!(b.get_app_prefs().unwrap(), "");
+        b.set_app_prefs(r#"{"locale":"zh"}"#.to_owned()).unwrap();
+        assert_eq!(b.get_app_prefs().unwrap(), r#"{"locale":"zh"}"#);
+
+        let url = "https://example.com/usdc.png";
+        let key = ops::token_icon_cache_key(url);
+        assert!(b.get_cached_token_icon(url.to_owned()).unwrap().is_empty());
+        b.inner
+            .dapp_store
+            .set_cache(&key, r#"{"uri":"data:image/png;base64,AA=="}"#)
+            .unwrap();
+        assert_eq!(
+            b.get_cached_token_icon(url.to_owned()).unwrap(),
+            "data:image/png;base64,AA=="
+        );
+    }
+
+    #[test]
+    fn inspects_manage_offer_cancellation_and_memo_type() {
+        use stellar_xdr::{
+            AccountId, AlphaNum4, Asset, AssetCode4, ManageSellOfferOp, Memo, MuxedAccount, Operation, OperationBody, PublicKey,
+            Preconditions, Price, SequenceNumber, StringM, Transaction, TransactionEnvelope,
+            TransactionExt, TransactionV1Envelope, Uint256, VecM, WriteXdr,
+        };
+        let tx = Transaction {
+            source_account: MuxedAccount::Ed25519(Uint256([2u8; 32])),
+            fee: 100,
+            seq_num: SequenceNumber(77),
+            cond: Preconditions::None,
+            memo: Memo::Text(StringM::try_from(b"hi".to_vec()).unwrap()),
+            operations: VecM::try_from(vec![Operation {
+                source_account: None,
+                body: OperationBody::ManageSellOffer(ManageSellOfferOp {
+                    selling: Asset::Native,
+                    buying: Asset::CreditAlphanum4(AlphaNum4 {
+                        asset_code: AssetCode4(*b"USDC"),
+                        issuer: AccountId(PublicKey::PublicKeyTypeEd25519(Uint256([3u8; 32]))),
+                    }),
+                    amount: 0,
+                    price: Price { n: 1, d: 1 },
+                    offer_id: 987654,
+                }),
+            }])
+            .unwrap(),
+            ext: TransactionExt::V0,
+        };
+        let env = TransactionEnvelope::Tx(TransactionV1Envelope {
+            tx,
+            signatures: VecM::default(),
+        });
+        let b64 = STANDARD.encode(env.to_xdr(Limits::none()).unwrap());
+        let inspected = inspect_external_xdr(&b64, "testnet").unwrap();
+        assert_eq!(inspected["memoType"], "text");
+        assert_eq!(inspected["operationDetails"][0]["isCancellation"], true);
+        assert_eq!(inspected["operationDetails"][0]["offerId"], "987654");
     }
 }

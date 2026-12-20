@@ -45,6 +45,7 @@ import {
   grantDapp,
   inspectAuthEntryXdr,
   inspectExternalXdr,
+  preflightDappTx,
   isDappOriginGranted,
   network,
   recentDappUrls,
@@ -769,6 +770,8 @@ export function DappBrowserScreen() {
   const pendingPermission = signal<PendingPermissionUi | null>(null);
   const pendingSign = signal<PendingSignUi | null>(null);
   const dappPasscode = signal("");
+  const txPreflightWarnings = signal<string[]>([]);
+  const txPreflightNote = signal<string>("");
   const signError = signal<string | null>(null);
   const signBusy = signal(false);
   const bridgeStatus = signal<string | null>(null);
@@ -847,6 +850,17 @@ export function DappBrowserScreen() {
     if (decision.kind === "sign-transaction") {
       signError.set(null);
       dappPasscode.set("");
+      txPreflightWarnings.set([]);
+      txPreflightNote.set("");
+      void preflightDappTx(decision.transactionXdrBase64).then((pf) => {
+        if (!pf) return;
+        txPreflightWarnings.set(pf.warnings ?? []);
+        if (pf.cancelOfferCount > 0) {
+          txPreflightNote.set(`Cancel preflight: ${pf.verifiedCancelOfferIds.length}/${pf.cancelOfferCount} live`);
+        } else if (pf.memoType && pf.memoType !== "none") {
+          txPreflightNote.set(`Memo type: ${pf.memoType}`);
+        }
+      });
       try {
         const info = inspectExternalXdr(decision.transactionXdrBase64);
         pendingSign.set({
@@ -1620,9 +1634,15 @@ export function DappBrowserScreen() {
                               : (req().decoded?.operations ?? []).join(", ")) || "1",
                         },
                         {
-                          label: t("dapps.sign.fee"),
+                          label: req().decoded?.isFeeBump ? "Outer max fee (stroops)" : t("dapps.sign.fee"),
                           value: String(req().decoded?.feeStroops ?? 0),
                         },
+                        ...(req().decoded?.isFeeBump && req().decoded?.innerFeeStroops !== undefined
+                          ? [{ label: "Inner fee (stroops)", value: String(req().decoded!.innerFeeStroops) }]
+                          : []),
+                        ...(txPreflightNote()
+                          ? [{ label: "Preflight", value: txPreflightNote() }]
+                          : []),
                         {
                           label: t("dapps.sign.sequence"),
                           value: String(req().decoded?.sequence ?? 0),
@@ -1671,6 +1691,17 @@ export function DappBrowserScreen() {
                 />
               </If>
 
+              <If when={txPreflightWarnings().length > 0}>
+                <View style={{ padding: 10, borderRadius: 10, backgroundColor: appTheme().colors.surfaceMuted, gap: 4 }}>
+                  <Each of={txPreflightWarnings()} key={(w) => w}>
+                    {(w) => (
+                      <Text style={{ fontSize: 12, color: appTheme().colors.warning }}>
+                        {w()}
+                      </Text>
+                    )}
+                  </Each>
+                </View>
+              </If>
               <If when={signError()}>
                 {(err) => (
                   <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>

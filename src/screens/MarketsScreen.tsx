@@ -1,4 +1,6 @@
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
+import { offerDisplayPrice } from "../core/ref/offerDisplayPrice";
+import { rationalPrice } from "../core/ref/offerPolicy";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
@@ -378,6 +380,14 @@ export function MarketsScreen() {
                       title="Offer Review"
                       rows={[
                         { label: "Summary", value: prep().review.summary },
+                        ...(() => {
+                          try {
+                            const rp = rationalPrice(offerPrice());
+                            return [{ label: "Normalized price", value: offerDisplayPrice(rp, baseAsset().split(":")[0] ?? "BASE", counterAsset().split(":")[0] ?? "QUOTE") }];
+                          } catch {
+                            return [];
+                          }
+                        })(),
                         { label: "Network fee", value: `${prep().review.feeXlm} XLM` },
                         { label: "Network", value: prep().review.network },
                       ]}

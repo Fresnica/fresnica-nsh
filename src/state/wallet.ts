@@ -67,6 +67,7 @@ import type {
   BalanceSnapshot,
   ClaimableBalanceRecord,
   ContractTokenRecord,
+  DappTxPreflightResult,
   ContactRecord,
   ContractInterfaceInfo,
   CustomTxReview,
@@ -183,6 +184,7 @@ export const liquidityPools = signal<LiquidityPoolRecord[]>([]);
 export const assetCatalog = signal<AssetCatalogEntry[]>([]);
 export const dappCatalog = signal<DappCatalogItem[]>([]);
 export const dappIconCache = signal<Record<string, string>>({});
+export const tokenIconCache = signal<Record<string, string>>({});
 export const pendingTxs = signal<PendingTx[]>([]);
 export const sessionSubmissions = signal<SessionSubmission[]>([]);
 export const dappGrants = signal<DappGrant[]>([]);
@@ -303,9 +305,7 @@ function syncNshTheme(): void {
 
 async function savePrefs(): Promise<void> {
   try {
-    await Storage.setItem(
-      PREFS_KEY,
-      JSON.stringify({
+    const payload = JSON.stringify({
         network: network(),
         themeMode: themeMode(),
         accentTheme: accentTheme(),
@@ -327,8 +327,8 @@ async function savePrefs(): Promise<void> {
         autoLockTimeoutSec: autoLockTimeoutSec(),
         recentDappUrls: recentDappUrls(),
         deferredBackups: deferredBackupWalletNames(),
-      }),
-    );
+      });
+    getBridge().setAppPrefs(payload);
   } catch {
     // Non-fatal in restricted environments
   }
@@ -486,7 +486,23 @@ export async function bootstrapWallet(): Promise<void> {
   sdkVersion.set(JSON.parse(b.sdkVersion()) as SdkVersionInfo);
   storagePersistent.set(b.persistent);
   try {
-    const raw = await Storage.getItem(PREFS_KEY);
+    let raw: string | null = null;
+    try {
+      const fromRedb = b.getAppPrefs();
+      if (fromRedb) raw = fromRedb;
+    } catch {
+      raw = null;
+    }
+    if (!raw) {
+      raw = await Storage.getItem(PREFS_KEY);
+      if (raw) {
+        try {
+          b.setAppPrefs(raw);
+        } catch {
+          // Non-fatal legacy migration failure
+        }
+      }
+    }
     if (raw) {
       const parsed = JSON.parse(raw) as {
         network?: NetworkId;
@@ -2078,4 +2094,49 @@ export function removeContact(name: string): void {
   getBridge().removeContact(name);
   contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
   statusBanner.set(`Removed contact ${name}`);
+}
+
+const inFlightTokenIcons = new Set<string>();
+
+/** Fetches, sanitizes, and caches a remote token icon in redb (R5). */
+export async function ensureTokenIcon(identity: string, imageUrl?: string | null): Promise<string | null> {
+  if (!identity || identity === "XLM" || !imageUrl || !imageUrl.startsWith("https://")) return null;
+  if (!remoteDappIconsEnabled()) return null;
+  const existing = tokenIconCache()[identity];
+  if (existing) return existing;
+  if (inFlightTokenIcons.has(identity)) return null;
+  try {
+    const cached = getBridge().getCachedTokenIcon(imageUrl);
+    if (cached && cached.startsWith("data:image/")) {
+      tokenIconCache.set({ ...tokenIconCache(), [identity]: cached });
+      return cached;
+    }
+  } catch {
+    // Ignore cache read miss
+  }
+  inFlightTokenIcons.add(identity);
+  try {
+    const uri = await getBridge().fetchTokenIcon(imageUrl);
+    if (uri && uri.startsWith("data:image/")) {
+      tokenIconCache.set({ ...tokenIconCache(), [identity]: uri });
+      return uri;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    inFlightTokenIcons.delete(identity);
+  }
+}
+
+/** Preflights an external dApp transaction for SEP-0029 memo rules and Classic offer cancellations (R6). */
+export async function preflightDappTx(xdrBase64: string): Promise<DappTxPreflightResult | null> {
+  const w = selectedWallet();
+  if (!w) return null;
+  try {
+    const raw = await getBridge().preflightDappTx(network(), w.name, xdrBase64);
+    return JSON.parse(raw) as DappTxPreflightResult;
+  } catch {
+    return null;
+  }
 }

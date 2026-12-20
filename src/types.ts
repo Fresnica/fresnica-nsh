@@ -198,6 +198,7 @@ export interface AssetCatalogEntry {
   domain?: string | null;
   name?: string | null;
   organization?: string | null;
+  image?: string | null;
   source: string;
 }
 
@@ -258,11 +259,16 @@ export interface InspectedOperationDetail {
   contractId?: string;
   functionName?: string;
   argCount?: number;
+  offerId?: string;
+  selling?: string;
+  buying?: string;
+  isCancellation?: boolean;
 }
 
 export interface InspectedExternalXdr {
   txHashHex: string;
   isFeeBump?: boolean;
+  memoType?: string;
   feeSource?: string;
   outerMaxFeeStroops?: number;
   innerFeeStroops?: number;
@@ -343,7 +349,19 @@ export interface LiquidityPoolRecord {
   poolId: string;
   shares: string;
   totalShares: string;
+  feeBp?: number;
+  totalTrustlines?: number;
+  lastModifiedLedger?: number;
   reserves: LiquidityPoolReserve[];
+}
+
+export interface DappTxPreflightResult {
+  memoType: string;
+  memoRequiredDestinations: string[];
+  cancelOfferCount: number;
+  verifiedCancelOfferIds: string[];
+  missingCancelOfferIds: string[];
+  warnings: string[];
 }
 
 export interface CustomTxReview {

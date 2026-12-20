@@ -11,6 +11,7 @@ import {
   canUseBiometricTxSigning,
   contractTokens,
   discoverAnchor,
+  ensureTokenIcon,
   fetchAssetCatalog,
   formatDisplayAmount,
   network,
@@ -33,6 +34,7 @@ import {
   SelectableChip,
   StateView,
   SubpageHeader,
+  TokenAvatar,
   TransactionResult,
 } from "../ui/components";
 
@@ -74,6 +76,9 @@ export function ManageAssetsScreen() {
     busy.set(true);
     try {
       await fetchAssetCatalog(true);
+      for (const entry of assetCatalog().slice(0, 16)) {
+        if (entry.image) void ensureTokenIcon(entry.identity, entry.image);
+      }
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -239,6 +244,7 @@ export function ManageAssetsScreen() {
                   <Each of={filteredCatalog()} key={(a) => a.identity}>
                     {(entry) => (
                       <ListRow
+                        leading={<TokenAvatar identity={entry().identity} size={34} />}
                         title={entry().identity.split(":")[0] ?? entry().identity}
                         subtitle={`${entry().domain || entry().source}${entry().name ? ` · ${entry().name}` : ""}`}
                         trailing={
