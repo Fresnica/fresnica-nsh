@@ -7,3 +7,5 @@ ext/fresnica-native/target/
 *.log
 *.redb
 ._*
+
+__pycache__/
