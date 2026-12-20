@@ -1,6 +1,10 @@
 import { entryAssetIdentities } from "./src/core/ref/activityAssetVisibility";
 import { matchesActivityQuantity } from "./src/core/ref/activityQuantityFilter";
 import { claimAvailability, parseClaimPredicate } from "./src/core/ref/claimablePredicate";
+import { claimableTiming } from "./src/core/ref/claimableTiming";
+import { claimPredicateSummary } from "./src/core/ref/claimPredicateSummary";
+import { formatContractBalance, validContractMetadata } from "./src/core/ref/contractAssets";
+import { tFmt } from "./src/i18n";
 import { transactionExplorerUrl } from "./src/core/ref/transactionExplorer";
 import { beginMnemonicBackupVerification, evaluateMnemonicBackupVerification, updateMnemonicBackupAnswer } from "./src/core/ref/mnemonicBackupVerificationState";
 import { bytesToHex, fromBase64, toBase64, utf8fromString, utf8toString } from "./src/core/ref/bytes";
@@ -34,12 +38,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.15.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.16.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.15.0");
+  expect(aboutText).toContain("0.16.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -261,7 +265,7 @@ test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", asyn
   expect(app.texts().join("\n")).toContain("Dust filtered");
 });
 
-test("11. Proof-of-Backup word-position challenge verifies and clears pending backup", async () => {
+test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending backup", async () => {
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "BackupWallet");
@@ -270,8 +274,10 @@ test("11. Proof-of-Backup word-position challenge verifies and clears pending ba
 
   await app.press("Verify backup");
   const labels1 = app.texts().filter((t) => /^Word #\d+$/.test(t));
+  expect(labels1.length).toBe(3);
   await app.type(labels1[0]!, "wrongword");
   await app.type(labels1[1]!, "wrongword");
+  await app.type(labels1[2]!, "wrongword");
   await app.press("Confirm backup");
   expect(app.texts().join("\n")).toContain("Words do not match");
 
@@ -283,14 +289,15 @@ test("11. Proof-of-Backup word-position challenge verifies and clears pending ba
 
   await app2.press("Verify backup");
   const labels2 = app2.texts().filter((t) => /^Word #\d+$/.test(t));
-  const idxA = parseInt(labels2[0]!.replace("Word #", ""), 10) - 1;
-  const idxB = parseInt(labels2[1]!.replace("Word #", ""), 10) - 1;
+  expect(labels2.length).toBe(3);
   const phraseLine2 = app2
     .texts()
     .find((line) => /^[a-z]+(\s+[a-z]+){11}$/.test(line.trim()));
   const words2 = phraseLine2!.trim().split(/\s+/);
-  await app2.type(labels2[0]!, words2[idxA]!);
-  await app2.type(labels2[1]!, words2[idxB]!);
+  for (const lbl of labels2) {
+    const idx = parseInt(lbl.replace("Word #", ""), 10) - 1;
+    await app2.type(lbl, words2[idx]!);
+  }
   await app2.press("Confirm backup");
   expect(app2.texts().join("\n")).toContain("Backup verified for BackupWallet2");
   expect(app2.texts().join("\n")).not.toContain("Recovery phrase backup pending");
@@ -1119,4 +1126,37 @@ test("37. ClaimableScreen is reachable from Actions sheet and renders empty stat
   await app.press("Claimable");
   const cText = app.texts().join("\n");
   expect(cText).toContain("Claimable Balances");
+});
+
+test("38. ManageAssetsScreen switches Catalog/Classic/Soroban tabs and validates contract IDs", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "SorobanWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Actions");
+  await app.press("Manage assets");
+  await app.press("Catalog");
+  expect(app.texts().join("\n")).toContain("Verified Asset Catalog");
+  await app.press("Classic");
+  expect(app.texts().join("\n")).toContain("Trustline");
+  await app.press("Soroban");
+  expect(app.texts().join("\n")).toContain("Soroban Contract Token");
+  await app.type("Contract ID (C...)", "INVALID_ID");
+  await app.press("Track Soroban Token");
+  expect(app.texts().join("\n")).toContain("Invalid Soroban contract ID");
+});
+
+test("39. Verbatim contractAssets and claimable predicate summary/timing integrate cleanly", () => {
+  expect(formatContractBalance("123456789", 7)).toBe("12.3456789");
+  expect(formatContractBalance("10000000", 7)).toBe("1");
+  expect(formatContractBalance("42", 0)).toBe("42");
+  expect(validContractMetadata({ name: "USD Coin", symbol: "USDC", decimals: 7 })).toBe(true);
+  expect(validContractMetadata({ name: " bad", symbol: "USDC", decimals: 7 })).toBe(false);
+
+  const summary = claimPredicateSummary({ not: { abs_before: "2027-01-01T00:00:00Z" } }, tFmt);
+  expect(summary).toContain("2027-01-01T00:00:00Z");
+  const timing = claimableTiming({ not: { abs_before: "2027-01-01T00:00:00Z" } });
+  expect(timing?.kind).toBe("start");
 });

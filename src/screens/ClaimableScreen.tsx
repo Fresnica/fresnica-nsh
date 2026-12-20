@@ -1,8 +1,13 @@
 // RN -> NSH port of ref-mobile/src/features/claimable/ClaimableScreen.tsx
 // StyleSheet/Modal/FlatList replaced with inline theme styles, BottomSheet, Scroll, signal/computed/effect.
-// Note: Rust bridge currently returns summary ClaimableBalanceRecord fields without raw predicates;
-// verbatim src/core/ref/{claimablePredicate,claimableTiming,claimPredicateSummary}.ts are staged for predicate display.
+// Live predicate availability, summary, and timing reuse verbatim:
+//   src/core/ref/{claimablePredicate,claimableTiming,claimPredicateSummary}.ts
 import { Scroll, Text, View, computed, effect, signal } from "nsh";
+import { t, tFmt } from "../i18n";
+import { claimAvailability, parseClaimPredicate } from "../core/ref/claimablePredicate";
+import { claimableTiming } from "../core/ref/claimableTiming";
+import { claimPredicateSummary } from "../core/ref/claimPredicateSummary";
+import type { HistoryClaimPredicate } from "../core/ref/historyTypes";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
@@ -10,8 +15,8 @@ import {
   claimableBalances,
   errorBanner,
   fetchClaimableBalances,
-  network,
   formatDisplayAmount,
+  network,
   prepareClaimBalanceOp,
   selectedWallet,
   shortAddress,
@@ -34,6 +39,72 @@ import {
 
 function isWatchOnly(walletType: string | undefined): boolean {
   return Boolean(walletType && walletType.toLowerCase().includes("watch"));
+}
+
+function asHistoryPredicate(raw: unknown): HistoryClaimPredicate | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    "unconditional" in obj ||
+    "and" in obj ||
+    "or" in obj ||
+    "not" in obj ||
+    "abs_before" in obj ||
+    "abs_before_epoch" in obj ||
+    "rel_before" in obj
+  ) {
+    return raw as HistoryClaimPredicate;
+  }
+  return null;
+}
+
+interface ClaimRowInfo {
+  statusKind: "claimable" | "locked" | "unclaimable" | "unknown";
+  statusLabel: string;
+  predicateText: string;
+  timingText: string;
+  claimBlocked: boolean;
+}
+
+function evaluateClaimRow(row: ClaimableBalanceRecord): ClaimRowInfo {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const parsed = row.predicate !== undefined && row.predicate !== null ? parseClaimPredicate(row.predicate) : undefined;
+  const availability = parsed ? claimAvailability(parsed, nowSec) : { kind: "unknown" as const };
+  const statusLabel =
+    availability.kind === "claimable"
+      ? t("claimable.available")
+      : availability.kind === "locked"
+        ? t("claimable.locked")
+        : availability.kind === "unclaimable"
+          ? t("claimable.expired")
+          : t("claimable.unknown");
+  const histPred = asHistoryPredicate(row.predicate);
+  let predicateText = "";
+  if (histPred) {
+    try {
+      predicateText = claimPredicateSummary(histPred, tFmt);
+    } catch {
+      predicateText = "";
+    }
+  }
+  const timing = claimableTiming(row.predicate, availability.nextAt);
+  let timingText = "";
+  if (timing) {
+    const dt = new Date(timing.timestampMs).toISOString().replace("T", " ").slice(0, 16) + "Z";
+    timingText =
+      timing.kind === "cutoff"
+        ? `Before ${dt}`
+        : timing.kind === "start"
+          ? `From ${dt}`
+          : `Est. ${dt}`;
+  }
+  return {
+    statusKind: availability.kind,
+    statusLabel,
+    predicateText,
+    timingText,
+    claimBlocked: availability.kind === "locked" || availability.kind === "unclaimable",
+  };
 }
 
 export function ClaimableScreen() {
@@ -73,6 +144,10 @@ export function ClaimableScreen() {
   });
 
   const rows = computed(() => claimableBalances());
+  const selectedInfo = computed(() => {
+    const row = selected();
+    return row ? evaluateClaimRow(row) : null;
+  });
 
   const handleOpenClaim = async (row: ClaimableBalanceRecord) => {
     selected.set(row);
@@ -80,6 +155,11 @@ export function ClaimableScreen() {
     prepSummary.set("");
     passcode.set("");
     claimError.set(null);
+    const info = evaluateClaimRow(row);
+    if (info.claimBlocked) {
+      claimError.set(`Cannot claim yet: ${info.statusLabel}${info.timingText ? ` (${info.timingText})` : ""}`);
+      return;
+    }
     const w = selectedWallet();
     if (isWatchOnly(w?.walletType)) {
       claimError.set("Watch-only accounts cannot claim balances.");
@@ -166,18 +246,21 @@ export function ClaimableScreen() {
           >
             <GroupedCard>
               <Each of={rows()} key={(r) => r.id}>
-                {(row) => (
-                  <ListRow
-                    title={`${formatDisplayAmount(row().amount)} ${row().asset}`}
-                    subtitle={
-                      row().sponsor
-                        ? `Sponsor: ${shortAddress(row().sponsor!)} · ${row().claimantsCount} claimant(s)`
-                        : `${row().claimantsCount} claimant(s) · ${row().id.slice(0, 12)}…`
-                    }
-                    navigation={true}
-                    onPress={() => void handleOpenClaim(row())}
-                  />
-                )}
+                {(row) => {
+                  const info = evaluateClaimRow(row());
+                  const subParts = [info.statusLabel];
+                  if (info.timingText) subParts.push(info.timingText);
+                  else if (info.predicateText) subParts.push(info.predicateText);
+                  if (row().sponsor) subParts.push(`Sponsor ${shortAddress(row().sponsor!)}`);
+                  return (
+                    <ListRow
+                      title={`${formatDisplayAmount(row().amount)} ${row().asset}`}
+                      subtitle={subParts.join(" · ")}
+                      navigation={true}
+                      onPress={() => void handleOpenClaim(row())}
+                    />
+                  );
+                }}
               </Each>
             </GroupedCard>
           </If>
@@ -199,6 +282,13 @@ export function ClaimableScreen() {
                 title="Claim Summary"
                 rows={[
                   { label: "Amount", value: `${formatDisplayAmount(row().amount)} ${row().asset}` },
+                  { label: "Status", value: selectedInfo()?.statusLabel ?? "—" },
+                  ...(selectedInfo()?.predicateText
+                    ? [{ label: "Condition", value: selectedInfo()!.predicateText }]
+                    : []),
+                  ...(selectedInfo()?.timingText
+                    ? [{ label: "Timing", value: selectedInfo()!.timingText }]
+                    : []),
                   { label: "Balance ID", value: `${row().id.slice(0, 14)}…` },
                   { label: "Sponsor", value: row().sponsor ? shortAddress(row().sponsor!) : "—" },
                   ...(prepSummary() ? [{ label: "Operation", value: prepSummary() }] : []),
@@ -209,7 +299,7 @@ export function ClaimableScreen() {
                   <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
                 )}
               </If>
-              <If when={!isWatchOnly(selectedWallet()?.walletType)}>
+              <If when={!isWatchOnly(selectedWallet()?.walletType) && !selectedInfo()?.claimBlocked}>
                 <FieldInput
                   label="Wallet passcode"
                   placeholder="Enter wallet passcode"

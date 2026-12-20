@@ -7,11 +7,16 @@ use fresnica_client::{
     parse_positive_stroops, parse_stroops, BalanceAsset, FresnicaClient, HorizonGateway,
 };
 use serde_json::{json, Value};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use stellar_strkey::ed25519::PublicKey as StrkeyPublicKey;
+use stellar_strkey::Contract as StrkeyContract;
 use stellar_xdr::{
     AccountId, AlphaNum12, AlphaNum4, Asset, AssetCode12, AssetCode4, ClaimClaimableBalanceOp,
-    ClaimableBalanceId, Hash, LiquidityPoolWithdrawOp, MuxedAccount, OperationBody,
-    PathPaymentStrictSendOp, PoolId, PublicKey, Uint256,
+    ClaimableBalanceId, Hash, HostFunction, InvokeContractArgs, InvokeHostFunctionOp, Limits,
+    LiquidityPoolWithdrawOp, Memo, MuxedAccount, Operation, OperationBody,
+    PathPaymentStrictSendOp, PoolId, Preconditions, PublicKey, ReadXdr, ScAddress, ScSymbol,
+    ScVal, SequenceNumber, StringM, Transaction, TransactionEnvelope, TransactionExt,
+    TransactionV1Envelope, Uint256, VecM, WriteXdr,
 };
 
 use crate::store::normalize_https_origin;
@@ -260,26 +265,38 @@ pub fn fetch_claimable_balances(
         .unwrap_or_default();
     let rows = records
         .iter()
-        .filter_map(|r| {
-            let id = r.get("id")?.as_str()?;
-            let asset = r.get("asset").and_then(Value::as_str).unwrap_or("native");
-            let amount = r.get("amount").and_then(Value::as_str).unwrap_or("0");
-            let sponsor = r.get("sponsor").and_then(Value::as_str);
-            let claimants_count = r
-                .get("claimants")
-                .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
-            Some(json!({
-                "id": id,
-                "asset": if asset == "native" { "XLM" } else { asset },
-                "amount": amount,
-                "sponsor": sponsor,
-                "claimantsCount": claimants_count,
-            }))
-        })
+        .filter_map(|r| parse_claimable_balance_record(r, address))
         .collect();
     Ok(rows)
+}
+
+pub(crate) fn parse_claimable_balance_record(r: &Value, address: &str) -> Option<Value> {
+    let id = r.get("id")?.as_str()?;
+    let asset = r.get("asset").and_then(Value::as_str).unwrap_or("native");
+    let amount = r.get("amount").and_then(Value::as_str).unwrap_or("0");
+    let sponsor = r.get("sponsor").and_then(Value::as_str);
+    let claimants = r.get("claimants").and_then(Value::as_array);
+    let claimants_count = claimants.map(|a| a.len()).unwrap_or(0);
+    let target = address.trim();
+    let predicate = claimants
+        .and_then(|arr| {
+            arr.iter().find(|c| {
+                c.get("destination").and_then(Value::as_str) == Some(target)
+            })
+        })
+        .and_then(|c| c.get("predicate"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let last_modified_time = r.get("last_modified_time").and_then(Value::as_str);
+    Some(json!({
+        "id": id,
+        "asset": if asset == "native" { "XLM" } else { asset },
+        "amount": amount,
+        "sponsor": sponsor,
+        "claimantsCount": claimants_count,
+        "predicate": predicate,
+        "lastModifiedTime": last_modified_time,
+    }))
 }
 
 fn decode_hash32(hex_str: &str, allow_cb_prefix: bool) -> Result<Hash, String> {
@@ -718,6 +735,45 @@ mod tests {
     const DEST: &str = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 
     #[test]
+    fn parses_claimable_balance_record_with_matching_predicate() {
+        let rec = json!({
+            "id": "00000000abc",
+            "asset": "native",
+            "amount": "12.5000000",
+            "sponsor": DEST,
+            "last_modified_time": "2026-12-01T00:00:00Z",
+            "claimants": [
+                { "destination": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", "predicate": { "unconditional": true } },
+                { "destination": DEST, "predicate": { "not": { "abs_before": "2027-01-01T00:00:00Z" } } }
+            ]
+        });
+        let parsed = parse_claimable_balance_record(&rec, DEST).unwrap();
+        assert_eq!(parsed["asset"], "XLM");
+        assert_eq!(parsed["claimantsCount"], 2);
+        assert_eq!(parsed["lastModifiedTime"], "2026-12-01T00:00:00Z");
+        assert_eq!(parsed["predicate"]["not"]["abs_before"], "2027-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn soroban_readonly_invoke_xdr_roundtrips_and_validates_strkeys() {
+        let cid = StrkeyContract([7u8; 32]).to_string().as_str().to_owned();
+        let b64 = build_readonly_invoke_xdr(DEST, &cid, "symbol", vec![]).unwrap();
+        let env = TransactionEnvelope::from_xdr_base64(&b64, Limits::none()).unwrap();
+        match env {
+            TransactionEnvelope::Tx(v1) => {
+                assert_eq!(v1.tx.seq_num.0, 0);
+                assert_eq!(v1.tx.operations.len(), 1);
+                assert_eq!(v1.signatures.len(), 0);
+            }
+            _ => panic!("expected TransactionEnvelope::Tx"),
+        }
+        assert!(build_readonly_invoke_xdr(DEST, "NOTACONTRACT", "symbol", vec![]).is_err());
+        assert!(valid_contract_metadata("USD Coin", "USDC", 7));
+        assert!(!valid_contract_metadata(" bad ", "USDC", 7));
+        assert!(!valid_contract_metadata("USD Coin", "USDC", 39));
+    }
+
+    #[test]
     fn builds_swap_claim_and_lp_withdraw_operations_cleanly() {
         let usdc = format!("USDC:{DEST}");
         let swap_op = build_swap_operation(DEST, "XLM", "10", &usdc, "1.5", &[]).unwrap();
@@ -1087,4 +1143,234 @@ pub fn probe_horizon_node_sync(network: &str, raw_endpoint: &str) -> Result<Valu
             }))
         }
     }
+}
+
+
+// --- R3: Soroban SAC read-only simulation & metadata reader ---
+
+pub fn default_soroban_rpc_url(network: &str) -> &'static str {
+    match network.trim().to_ascii_lowercase().as_str() {
+        "testnet" => "https://soroban-testnet.stellar.org",
+        _ => "https://mainnet.sorobanrpc.com",
+    }
+}
+
+fn is_safe_contract_text(value: &str, max_len: usize) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= max_len
+        && value.trim() == value
+        && value.chars().all(|ch| {
+            let cp = ch as u32;
+            cp >= 32
+                && !(127..=159).contains(&cp)
+                && !matches!(
+                    cp,
+                    0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF
+                )
+        })
+}
+
+pub fn valid_contract_metadata(name: &str, symbol: &str, decimals: u32) -> bool {
+    is_safe_contract_text(name, 128) && is_safe_contract_text(symbol, 32) && decimals <= 38
+}
+
+fn parse_contract_hash(contract_id: &str) -> Result<stellar_xdr::ContractId, String> {
+    let parsed = StrkeyContract::from_string(contract_id.trim())
+        .map_err(|_| format!("invalid Soroban contract ID (C...): {contract_id}"))?;
+    Ok(stellar_xdr::ContractId(Hash(parsed.0)))
+}
+
+pub(crate) fn build_readonly_invoke_xdr(
+    account_address: &str,
+    contract_id: &str,
+    fn_name: &str,
+    args: Vec<ScVal>,
+) -> Result<String, String> {
+    let source = parse_muxed(account_address)?;
+    let cid = parse_contract_hash(contract_id)?;
+    let sym = StringM::try_from(fn_name.as_bytes().to_vec())
+        .map_err(|_| format!("invalid contract function name: {fn_name}"))?;
+    let invoke = InvokeHostFunctionOp {
+        host_function: HostFunction::InvokeContract(InvokeContractArgs {
+            contract_address: ScAddress::Contract(cid),
+            function_name: ScSymbol(sym),
+            args: VecM::try_from(args).map_err(|_| "too many contract args".to_owned())?,
+        }),
+        auth: VecM::default(),
+    };
+    let tx = Transaction {
+        source_account: source,
+        fee: 100,
+        seq_num: SequenceNumber(0),
+        cond: Preconditions::None,
+        memo: Memo::None,
+        operations: VecM::try_from(vec![Operation {
+            source_account: None,
+            body: OperationBody::InvokeHostFunction(invoke),
+        }])
+        .map_err(|_| "failed to construct invoke operation".to_owned())?,
+        ext: TransactionExt::V0,
+    };
+    let env = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx,
+        signatures: VecM::default(),
+    });
+    let bytes = env
+        .to_xdr(Limits::none())
+        .map_err(|e| format!("failed to encode Soroban read tx XDR: {e}"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
+fn rpc_post(rpc_url: &str, method: &str, params: Value) -> Result<Value, String> {
+    let url = rpc_url.trim();
+    if !url.starts_with("https://") {
+        return Err("Soroban RPC URL must use https://".to_owned());
+    }
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params,
+    });
+    let mut resp = ureq::post(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .build()
+        .send_json(&payload)
+        .map_err(|e| format!("Soroban RPC {method} request failed: {e}"))?;
+    let body: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("Soroban RPC {method} invalid JSON: {e}"))?;
+    if let Some(err) = body.get("error") {
+        return Err(format!("Soroban RPC {method} error: {err}"));
+    }
+    body.get("result")
+        .cloned()
+        .ok_or_else(|| format!("Soroban RPC {method} missing result"))
+}
+
+fn simulate_readonly_call(rpc_url: &str, tx_xdr: &str) -> Result<(ScVal, u64), String> {
+    let result = rpc_post(rpc_url, "simulateTransaction", json!({ "transaction": tx_xdr }))?;
+    if let Some(err) = result.get("error").and_then(Value::as_str) {
+        return Err(format!("Soroban simulation error: {err}"));
+    }
+    if result.get("restorePreamble").is_some_and(|v| !v.is_null()) {
+        return Err("contract-read-unavailable: restore required".to_owned());
+    }
+    if result
+        .get("stateChanges")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        return Err("contract-read-unavailable: unexpected state changes".to_owned());
+    }
+    let latest_ledger = result
+        .get("latestLedger")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if latest_ledger == 0 {
+        return Err("contract-read-unavailable: invalid latestLedger".to_owned());
+    }
+    let first = result
+        .get("results")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .ok_or_else(|| "contract-read-unavailable: empty simulation results".to_owned())?;
+    if first
+        .get("auth")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        return Err("contract-read-unavailable: authorization unexpectedly required".to_owned());
+    }
+    let xdr_b64 = first
+        .get("xdr")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "contract-read-unavailable: missing retval XDR".to_owned())?;
+    let val = ScVal::from_xdr_base64(xdr_b64, Limits::none())
+        .map_err(|e| format!("invalid retval ScVal XDR: {e}"))?;
+    Ok((val, latest_ledger))
+}
+
+fn scval_to_utf8(val: &ScVal) -> Result<String, String> {
+    match val {
+        ScVal::String(s) => String::from_utf8(s.0.to_vec())
+            .map_err(|_| "contract string is not valid UTF-8".to_owned()),
+        _ => Err("contract-metadata-invalid: expected scvString".to_owned()),
+    }
+}
+
+/// Reads Soroban SAC token metadata (`name`, `symbol`, `decimals`) and optional `balance(account)`
+/// strictly via unsigned read-only simulation. Never signs or submits transactions.
+pub fn read_soroban_contract_token(
+    rpc_url: &str,
+    expected_passphrase: &str,
+    contract_id: &str,
+    account_address: &str,
+) -> Result<Value, String> {
+    let cid = contract_id.trim();
+    let acct = account_address.trim();
+    let _ = parse_contract_hash(cid)?;
+    let acct_id = parse_account_id(acct)?;
+
+    let net_info = rpc_post(rpc_url, "getNetwork", json!({}))?;
+    let remote_passphrase = net_info
+        .get("passphrase")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if remote_passphrase != expected_passphrase {
+        return Err(format!(
+            "contract-network: RPC passphrase mismatch (got '{remote_passphrase}')"
+        ));
+    }
+
+    let name_xdr = build_readonly_invoke_xdr(acct, cid, "name", vec![])?;
+    let (name_val, _) = simulate_readonly_call(rpc_url, &name_xdr)?;
+    let name = scval_to_utf8(&name_val)?;
+
+    let sym_xdr = build_readonly_invoke_xdr(acct, cid, "symbol", vec![])?;
+    let (sym_val, _) = simulate_readonly_call(rpc_url, &sym_xdr)?;
+    let symbol = scval_to_utf8(&sym_val)?;
+
+    let dec_xdr = build_readonly_invoke_xdr(acct, cid, "decimals", vec![])?;
+    let (dec_val, _) = simulate_readonly_call(rpc_url, &dec_xdr)?;
+    let decimals = match dec_val {
+        ScVal::U32(n) => n,
+        _ => return Err("contract-metadata-invalid: expected scvU32 decimals".to_owned()),
+    };
+
+    if !valid_contract_metadata(&name, &symbol, decimals) {
+        return Err("contract-metadata-invalid".to_owned());
+    }
+
+    let bal_xdr = build_readonly_invoke_xdr(
+        acct,
+        cid,
+        "balance",
+        vec![ScVal::Address(ScAddress::Account(acct_id))],
+    )?;
+    let balance = match simulate_readonly_call(rpc_url, &bal_xdr) {
+        Ok((ScVal::I128(parts), ledger)) => {
+            let v: i128 = ((parts.hi as i128) << 64) | (parts.lo as u128 as i128);
+            if v >= 0 {
+                Some(json!({
+                    "baseUnits": v.to_string(),
+                    "ledger": ledger,
+                }))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+
+    Ok(json!({
+        "metadata": {
+            "name": name,
+            "symbol": symbol,
+            "decimals": decimals,
+        },
+        "balance": balance,
+    }))
 }

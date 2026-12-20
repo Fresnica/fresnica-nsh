@@ -238,6 +238,22 @@ const DICT = {
     "asset.sponsorshipOffset": "Sponsorship offset",
     "asset.sellingLiabilities": "Selling liabilities",
     "common.readOnlyCannotSign": "Read-only account cannot sign or submit transactions.",
+    "activity.predicate.unconditional": "Unconditional",
+    "activity.predicate.and": "{first} and {second}",
+    "activity.predicate.or": "{first} or {second}",
+    "activity.predicate.not": "Not ({condition})",
+    "activity.predicate.relative": "Within {time}s of creation",
+    "activity.predicate.absolute": "Before {time}",
+    "activity.predicate.epoch": "Before epoch {time}",
+    "assets.catalog": "Catalog",
+    "assets.classic": "Classic",
+    "assets.soroban": "Soroban",
+    "assets.contractTokens": "Contract Tokens",
+    "assets.balanceUnavailable": "Unavailable",
+    "claimable.available": "Available",
+    "claimable.locked": "Locked",
+    "claimable.expired": "Expired",
+    "claimable.unknown": "Conditional",
   },
   zh: {
     "tab.home": "首页",
@@ -472,6 +488,22 @@ const DICT = {
     "asset.sponsorshipOffset": "受赞助抵扣",
     "asset.sellingLiabilities": "挂单冻结",
     "common.readOnlyCannotSign": "观察账户不能签名或提交交易。",
+    "activity.predicate.unconditional": "无条件",
+    "activity.predicate.and": "{first} 且 {second}",
+    "activity.predicate.or": "{first} 或 {second}",
+    "activity.predicate.not": "非（{condition}）",
+    "activity.predicate.relative": "创建后 {time} 秒内",
+    "activity.predicate.absolute": "{time} 之前",
+    "activity.predicate.epoch": "时间戳 {time} 之前",
+    "assets.catalog": "目录",
+    "assets.classic": "经典资产",
+    "assets.soroban": "Soroban",
+    "assets.contractTokens": "合约代币",
+    "assets.balanceUnavailable": "暂不可用",
+    "claimable.available": "可领取",
+    "claimable.locked": "未解锁",
+    "claimable.expired": "已过期",
+    "claimable.unknown": "有条件",
   },
 } as const;
 
@@ -479,6 +511,18 @@ export type TranslationKey = keyof (typeof DICT)["en"];
 
 export function t(key: TranslationKey): string {
   return DICT[locale()][key] ?? DICT.en[key];
+}
+
+export function tFmt(key: string, params?: Readonly<Record<string, string | number>>): string {
+  const dict = DICT[locale()] as Record<string, string>;
+  const en = DICT.en as Record<string, string>;
+  let out = dict[key] ?? en[key] ?? key;
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      out = out.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return out;
 }
 
 export function tAccountCount(count: number): string {

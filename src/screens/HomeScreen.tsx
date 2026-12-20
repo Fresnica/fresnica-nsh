@@ -9,6 +9,7 @@ import {
   swapPrefillAsset,
 } from "../state/navigation";
 import { filterHomeAssetBalances } from "../core/homeAssetFilters";
+import { formatContractBalance } from "../core/ref/contractAssets";
 import {
   accountPickerOpen,
   appTheme,
@@ -16,6 +17,7 @@ import {
   balanceSnapshot,
   biometricsAvailable,
   claimableBalances,
+  contractTokens,
   deferPendingBackup,
   discreetMode,
   estimateFiat,
@@ -50,6 +52,7 @@ import {
   submitOfferOp,
   submitOfferWithBiometrics,
   toggleFavoriteAsset,
+  updatePendingBackupAnswer,
   verifyPendingBackup,
   walletDisplayName,
   xlmQuote,
@@ -139,8 +142,13 @@ export function HomeScreen() {
   const categorySheetOpen = signal(false);
   const filtersSheetOpen = signal(false);
   const backupSheetOpen = signal(false);
-  const backupWordA = signal("");
-  const backupWordB = signal("");
+  const backupAns0 = signal("");
+  const backupAns1 = signal("");
+  const backupAns2 = signal("");
+  const backupPositions = computed<readonly number[]>(() => {
+    const v = pendingBackupChallenge()?.verification;
+    return v && v.kind === "challenge" ? v.positions : [];
+  });
   const backupError = signal<string | null>(null);
   const busy = signal(false);
 
@@ -189,9 +197,13 @@ export function HomeScreen() {
 
   const handleVerifyBackup = () => {
     backupError.set(null);
-    if (verifyPendingBackup(backupWordA(), backupWordB())) {
-      backupWordA.set("");
-      backupWordB.set("");
+    const ch = pendingBackupChallenge();
+    const count = ch?.verification.kind === "challenge" ? ch.verification.positions.length : 0;
+    const allAns = [backupAns0(), backupAns1(), backupAns2()].slice(0, count);
+    if (verifyPendingBackup(allAns)) {
+      backupAns0.set("");
+      backupAns1.set("");
+      backupAns2.set("");
       backupSheetOpen.set(false);
     } else {
       backupError.set("Words do not match. Please double-check your recovery phrase.");
@@ -689,6 +701,56 @@ export function HomeScreen() {
                   </GroupedCard>
                 </If>
 
+                {/* Tracked Soroban Contract Tokens */}
+                <If when={category() === "assets" && contractTokens().length > 0}>
+                  <View style={{ gap: 8 }}>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: "600",
+                        color: appTheme().colors.textSecondary,
+                        paddingHorizontal: 4,
+                      }}
+                    >
+                      {t("assets.contractTokens")}
+                    </Text>
+                    <GroupedCard>
+                      <Each of={contractTokens()} key={(tok) => tok.contractId}>
+                        {(tok, idx) => {
+                          const balObj = tok().balance;
+                          const formatted = balObj
+                            ? formatContractBalance(balObj.baseUnits, tok().metadata.decimals)
+                            : undefined;
+                          const display = discreetMode()
+                            ? "••••"
+                            : formatted
+                              ? formatDisplayAmount(formatted)
+                              : t("assets.balanceUnavailable");
+                          return (
+                            <ListRow
+                              leading={<TokenAvatar identity={`${tok().metadata.symbol}:${tok().contractId}`} size={40} />}
+                              title={tok().metadata.symbol}
+                              subtitle={`${tok().metadata.name} · ${shortAddress(tok().contractId)}`}
+                              last={idx() === contractTokens().length - 1}
+                              trailing={
+                                <Text
+                                  style={{
+                                    fontSize: 15,
+                                    fontWeight: "600",
+                                    color: appTheme().colors.textPrimary,
+                                  }}
+                                >
+                                  {display}
+                                </Text>
+                              }
+                            />
+                          );
+                        }}
+                      </Each>
+                    </GroupedCard>
+                  </View>
+                </If>
+
                 {/* Claimable balances */}
                 <If when={category() === "claimable"}>
                   <View style={{ gap: 10 }}>
@@ -891,18 +953,43 @@ export function HomeScreen() {
                   </View>
                 )}
               </If>
-              <FieldInput
-                label={`Word #${pb().wordIdxA}`}
-                placeholder="Enter word"
-                value={backupWordA()}
-                onChange={(v) => backupWordA.set(v)}
-              />
-              <FieldInput
-                label={`Word #${pb().wordIdxB}`}
-                placeholder="Enter word"
-                value={backupWordB()}
-                onChange={(v) => backupWordB.set(v)}
-              />
+              <If when={backupPositions().length > 0}>
+                <View style={{ gap: 10 }}>
+                  <If when={backupPositions().length >= 1}>
+                    <FieldInput
+                      label={`Word #${(backupPositions()[0] ?? 0) + 1}`}
+                      placeholder="Enter word"
+                      value={backupAns0()}
+                      onChange={(v) => {
+                        backupAns0.set(v);
+                        updatePendingBackupAnswer(0, v.trim().length > 0);
+                      }}
+                    />
+                  </If>
+                  <If when={backupPositions().length >= 2}>
+                    <FieldInput
+                      label={`Word #${(backupPositions()[1] ?? 1) + 1}`}
+                      placeholder="Enter word"
+                      value={backupAns1()}
+                      onChange={(v) => {
+                        backupAns1.set(v);
+                        updatePendingBackupAnswer(1, v.trim().length > 0);
+                      }}
+                    />
+                  </If>
+                  <If when={backupPositions().length >= 3}>
+                    <FieldInput
+                      label={`Word #${(backupPositions()[2] ?? 2) + 1}`}
+                      placeholder="Enter word"
+                      value={backupAns2()}
+                      onChange={(v) => {
+                        backupAns2.set(v);
+                        updatePendingBackupAnswer(2, v.trim().length > 0);
+                      }}
+                    />
+                  </If>
+                </View>
+              </If>
               <If when={backupError()}>
                 {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
               </If>

@@ -10,8 +10,44 @@ use serde_json::Value;
 
 const DAPP_GRANTS: TableDefinition<&str, &str> = TableDefinition::new("dapp_grants");
 const CACHE: TableDefinition<&str, &str> = TableDefinition::new("cache");
+const CONTRACT_ASSETS: TableDefinition<&str, &str> = TableDefinition::new("contract_assets");
+const MAX_CONTRACT_ASSETS: usize = 50;
 
 static DB_POOL: OnceLock<Mutex<HashMap<PathBuf, Arc<Database>>>> = OnceLock::new();
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractTokenMetadata {
+    pub name: String,
+    pub symbol: String,
+    pub decimals: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractBalanceObservation {
+    pub base_units: String,
+    pub ledger: u64,
+    pub observed_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractTokenRecord {
+    pub network_id: String,
+    pub account_address: String,
+    pub contract_id: String,
+    pub metadata: ContractTokenMetadata,
+    pub tracked_at: u64,
+    pub attempted_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<ContractBalanceObservation>,
+    pub balance_unavailable: bool,
+}
+
+pub fn now_unix_ms() -> u64 {
+    now_ms()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +124,7 @@ impl DappStore {
         {
             write_txn.open_table(DAPP_GRANTS).map_err(|e| e.to_string())?;
             write_txn.open_table(CACHE).map_err(|e| e.to_string())?;
+            write_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| format!("init commit: {e}"))?;
         Ok(())
@@ -237,6 +274,94 @@ impl DappStore {
         write_txn.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn list_contract_assets(
+        &self,
+        network: &str,
+        account_address: &str,
+    ) -> Result<Vec<ContractTokenRecord>, String> {
+        let net = normalize_network(network)?;
+        let prefix = format!("{net}|{}|", account_address.trim());
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in table.iter().map_err(|e| e.to_string())? {
+            let (k, v) = item.map_err(|e| e.to_string())?;
+            if k.value().starts_with(&prefix) {
+                let rec: ContractTokenRecord =
+                    serde_json::from_str(v.value()).map_err(|e| e.to_string())?;
+                out.push(rec);
+            }
+        }
+        out.sort_by(|a, b| a.metadata.symbol.cmp(&b.metadata.symbol).then(a.contract_id.cmp(&b.contract_id)));
+        Ok(out)
+    }
+
+    pub fn get_contract_asset(
+        &self,
+        network: &str,
+        account_address: &str,
+        contract_id: &str,
+    ) -> Result<Option<ContractTokenRecord>, String> {
+        let net = normalize_network(network)?;
+        let key = format!("{net}|{}|{}", account_address.trim(), contract_id.trim());
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
+        match table.get(key.as_str()).map_err(|e| e.to_string())? {
+            Some(v) => Ok(Some(serde_json::from_str(v.value()).map_err(|e| e.to_string())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn upsert_contract_asset(
+        &self,
+        network: &str,
+        record: &ContractTokenRecord,
+    ) -> Result<(), String> {
+        let net = normalize_network(network)?;
+        let acct = record.account_address.trim();
+        let cid = record.contract_id.trim();
+        let key = format!("{net}|{acct}|{cid}");
+        let prefix = format!("{net}|{acct}|");
+        let serialized = serde_json::to_string(record).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
+            let exists = table.get(key.as_str()).map_err(|e| e.to_string())?.is_some();
+            if !exists {
+                let mut count = 0usize;
+                for item in table.iter().map_err(|e| e.to_string())? {
+                    let (k, _) = item.map_err(|e| e.to_string())?;
+                    if k.value().starts_with(&prefix) {
+                        count += 1;
+                    }
+                }
+                if count >= MAX_CONTRACT_ASSETS {
+                    return Err(format!("maximum of {MAX_CONTRACT_ASSETS} tracked contract tokens reached"));
+                }
+            }
+            table.insert(key.as_str(), serialized.as_str()).map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn remove_contract_asset(
+        &self,
+        network: &str,
+        account_address: &str,
+        contract_id: &str,
+    ) -> Result<bool, String> {
+        let net = normalize_network(network)?;
+        let key = format!("{net}|{}|{}", account_address.trim(), contract_id.trim());
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        let existed = {
+            let mut table = write_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
+            table.remove(key.as_str()).map_err(|e| e.to_string())?.is_some()
+        };
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(existed)
+    }
 }
 
 fn delete_by_prefix(
@@ -294,5 +419,53 @@ mod tests {
         store.clear_wallet_scope("testnet", "w1").unwrap();
         assert_eq!(store.list_dapp_grants("testnet", "w1").unwrap().len(), 0);
         assert_eq!(store.list_dapp_grants("testnet", "w2").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn in_memory_contract_assets_crud_and_limit() {
+        let store = DappStore::open_in_memory().unwrap();
+        let acct = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
+        for i in 0..MAX_CONTRACT_ASSETS {
+            let cid = format!("C{:055}", i);
+            let rec = ContractTokenRecord {
+                network_id: "stellar-testnet".to_owned(),
+                account_address: acct.to_owned(),
+                contract_id: cid,
+                metadata: ContractTokenMetadata {
+                    name: format!("Token {i}"),
+                    symbol: format!("T{i}"),
+                    decimals: 7,
+                },
+                tracked_at: 1000,
+                attempted_at: 1000,
+                balance: Some(ContractBalanceObservation {
+                    base_units: "1234567".to_owned(),
+                    ledger: 42,
+                    observed_at: 1000,
+                }),
+                balance_unavailable: false,
+            };
+            store.upsert_contract_asset("testnet", &rec).unwrap();
+        }
+        assert_eq!(store.list_contract_assets("testnet", acct).unwrap().len(), MAX_CONTRACT_ASSETS);
+        let overflow = ContractTokenRecord {
+            network_id: "stellar-testnet".to_owned(),
+            account_address: acct.to_owned(),
+            contract_id: format!("C{:055}", 999),
+            metadata: ContractTokenMetadata {
+                name: "Overflow".to_owned(),
+                symbol: "OVF".to_owned(),
+                decimals: 7,
+            },
+            tracked_at: 1000,
+            attempted_at: 1000,
+            balance: None,
+            balance_unavailable: true,
+        };
+        assert!(store.upsert_contract_asset("testnet", &overflow).is_err());
+        let first_id = format!("C{:055}", 0);
+        assert!(store.get_contract_asset("testnet", acct, &first_id).unwrap().is_some());
+        assert!(store.remove_contract_asset("testnet", acct, &first_id).unwrap());
+        assert_eq!(store.list_contract_assets("testnet", acct).unwrap().len(), MAX_CONTRACT_ASSETS - 1);
     }
 }
