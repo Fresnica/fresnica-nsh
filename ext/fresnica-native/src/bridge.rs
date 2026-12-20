@@ -1650,16 +1650,20 @@ impl FresnicaBridge {
         blocking(move || {
             let cache_key = format!("cache:{network}:{wallet_name}:balances");
             let candidates = inner.candidate_horizons(&network)?;
+            let primary_endpoint = candidates.first().cloned().unwrap_or_default();
+            let mut served_endpoint = String::new();
             let mut last_res = None;
             for hz in &candidates {
                 let Ok(c) = inner.build_client_for_endpoint(&network, hz) else { continue; };
                 let r = (c.account(Some(wallet_name.trim())), c.balances(Some(wallet_name.trim())));
                 let retry = matches!(&r, (Err(e), _) | (_, Err(e)) if ops::is_failover_worthy_error(e));
+                served_endpoint = hz.clone();
                 last_res = Some(r);
                 if !retry {
                     break;
                 }
             }
+            let failover_used = !served_endpoint.is_empty() && served_endpoint != primary_endpoint;
             let (acct_res, bal_res) = last_res.ok_or_else(|| "no Horizon endpoint reachable".to_owned())?;
             match (acct_res, bal_res) {
                 (Ok(acct_snap), Ok(bal_snap)) => {
@@ -1785,6 +1789,9 @@ impl FresnicaBridge {
                         "assets": assets,
                         "accountState": account_state,
                         "balanceLines": balance_lines,
+                        "primaryEndpoint": primary_endpoint,
+                        "servedEndpoint": served_endpoint,
+                        "failoverUsed": failover_used,
                     })
                     .to_string();
                     let _ = inner.dapp_store.set_cache(&cache_key, &payload);
@@ -1794,6 +1801,9 @@ impl FresnicaBridge {
                     if let Ok(Some(cached_str)) = inner.dapp_store.get_cache(&cache_key) {
                         if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&cached_str) {
                             val["fromCache"] = json!(true);
+                            val["primaryEndpoint"] = json!(primary_endpoint);
+                            val["servedEndpoint"] = json!(null);
+                            val["failoverUsed"] = json!(false);
                             val["warning"] = json!(err);
                             return Ok(val.to_string());
                         }
@@ -1817,18 +1827,22 @@ impl FresnicaBridge {
         blocking(move || {
             let cache_key = format!("cache:{network}:{wallet_name}:history");
             let candidates = inner.candidate_horizons(&network)?;
+            let primary_endpoint = candidates.first().cloned().unwrap_or_default();
+            let mut served_endpoint = String::new();
             let mut last_hist = None;
             let mut used_client = None;
             for hz in &candidates {
                 let Ok(c) = inner.build_client_for_endpoint(&network, hz) else { continue; };
                 let r = c.history(Some(wallet_name.trim()), (limit as usize).clamp(1, 50));
                 let retry = matches!(&r, Err(e) if ops::is_failover_worthy_error(e));
+                served_endpoint = hz.clone();
                 last_hist = Some(r);
                 used_client = Some(c);
                 if !retry {
                     break;
                 }
             }
+            let failover_used = !served_endpoint.is_empty() && served_endpoint != primary_endpoint;
             let client = used_client.ok_or_else(|| "no Horizon endpoint reachable".to_owned())?;
             let hist_res = last_hist.ok_or_else(|| "no Horizon endpoint reachable".to_owned())?;
             match hist_res {
@@ -1842,7 +1856,14 @@ impl FresnicaBridge {
                         .iter()
                         .map(|op| format_history_op(op, &acct_addr))
                         .collect();
-                    let payload = json!({ "fromCache": false, "operations": ops }).to_string();
+                    let payload = json!({
+                        "fromCache": false,
+                        "operations": ops,
+                        "primaryEndpoint": primary_endpoint,
+                        "servedEndpoint": served_endpoint,
+                        "failoverUsed": failover_used,
+                    })
+                    .to_string();
                     let _ = inner.dapp_store.set_cache(&cache_key, &payload);
                     Ok(payload)
                 }
@@ -1850,6 +1871,9 @@ impl FresnicaBridge {
                     if let Ok(Some(cached_str)) = inner.dapp_store.get_cache(&cache_key) {
                         if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&cached_str) {
                             val["fromCache"] = json!(true);
+                            val["primaryEndpoint"] = json!(primary_endpoint);
+                            val["servedEndpoint"] = json!(null);
+                            val["failoverUsed"] = json!(false);
                             val["warning"] = json!(err);
                             return Ok(val.to_string());
                         }

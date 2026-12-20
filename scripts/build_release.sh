@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-APP=/opt/fresnica/fresnica-app
+APP="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP"
-. "$APP/scripts/env-0.10.sh"
+if [[ -f /opt/fresnica/work/nsh-poc-20261214/wp08/env.sh ]]; then
+  . "$APP/scripts/env-0.10.sh"
+fi
 
 MODE="arm64"
 FORMAT="apk"

@@ -58,8 +58,8 @@ import {
   verifyPendingBackup,
   walletDisplayName,
   xlmQuote,
-  showNetworkBadge,
-  networkBadgeLabel,
+  homeNetworkBadgeLabel,
+  horizonDotColor,
 } from "../state/wallet";
 import type { CustomTxReview, OfferReview } from "../types";
 import {
@@ -308,9 +308,8 @@ export function HomeScreen() {
       <PrimaryTabHeader
         brand={true}
         trailing={
-          <If when={showNetworkBadge()}>
-            <Button
-              accessibilityLabel={networkBadgeLabel()}
+          <Button
+            accessibilityLabel={homeNetworkBadgeLabel()}
             onPress={() => {
               hapticLight();
               networkSheetOpen.set(true);
@@ -329,7 +328,7 @@ export function HomeScreen() {
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: appTheme().colors.positive,
+                backgroundColor: horizonDotColor(),
               }}
             />
             <Text
@@ -339,7 +338,7 @@ export function HomeScreen() {
                 color: appTheme().colors.textPrimary,
               }}
             >
-              {networkBadgeLabel()}
+              {homeNetworkBadgeLabel()}
             </Text>
             <AppIcon
               name="chevronDown"
@@ -347,8 +346,7 @@ export function HomeScreen() {
               color={appTheme().colors.textSecondary}
               strokeWidth={2}
             />
-            </Button>
-          </If>
+          </Button>
         }
       />
 

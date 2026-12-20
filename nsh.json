@@ -2,7 +2,7 @@
   "name": "Fresnica",
   "id": "com.fresnica.app",
   "version": "0.20.0",
-  "build": 21,
+  "build": 22,
   "capabilities": {
     "clipboard": true,
     "network": {

@@ -77,6 +77,7 @@ import type {
   DappGrant,
   HistoryOperation,
   HistorySnapshot,
+  HorizonHealthState,
   AuthEntrySignatureResult,
   InspectedAuthEntry,
   InspectedExternalXdr,
@@ -214,6 +215,77 @@ export const showNetworkBadge = computed(() => developerMode() || network() !== 
 
 export function networkBadgeLabel(): string {
   return network() === "mainnet" ? t("network.mainnet") : t("network.testnet");
+}
+
+export const horizonHealth = signal<HorizonHealthState>({
+  status: "online",
+  primaryEndpoint: "https://horizon.stellar.org",
+  servedEndpoint: null,
+  failoverUsed: false,
+  error: null,
+  updatedAt: 0,
+});
+
+export function classifyHorizonHealth(
+  snap: Pick<BalanceSnapshot, "fromCache" | "failoverUsed" | "servedEndpoint" | "primaryEndpoint" | "warning">,
+  fallbackPrimary: string,
+): HorizonHealthState {
+  const primaryEndpoint = snap.primaryEndpoint?.trim() || fallbackPrimary;
+  if (snap.fromCache) {
+    return {
+      status: "cached",
+      primaryEndpoint,
+      servedEndpoint: null,
+      failoverUsed: false,
+      error: snap.warning ?? null,
+      updatedAt: Date.now(),
+    };
+  }
+  if (snap.failoverUsed) {
+    return {
+      status: "failover",
+      primaryEndpoint,
+      servedEndpoint: snap.servedEndpoint ?? null,
+      failoverUsed: true,
+      error: null,
+      updatedAt: Date.now(),
+    };
+  }
+  return {
+    status: "online",
+    primaryEndpoint,
+    servedEndpoint: snap.servedEndpoint ?? primaryEndpoint,
+    failoverUsed: false,
+    error: null,
+    updatedAt: Date.now(),
+  };
+}
+
+function resetHorizonHealth(): void {
+  horizonHealth.set({
+    status: "online",
+    primaryEndpoint: activeHorizonUrl(),
+    servedEndpoint: null,
+    failoverUsed: false,
+    error: null,
+    updatedAt: 0,
+  });
+}
+
+export function horizonDotColor(): string {
+  const status = horizonHealth().status;
+  if (status === "offline") return appTheme().colors.negative;
+  if (status === "failover" || status === "cached") return appTheme().colors.warning;
+  return appTheme().colors.positive;
+}
+
+export function homeNetworkBadgeLabel(): string {
+  const status = horizonHealth().status;
+  const net = networkBadgeLabel();
+  if (status === "failover") return t("network.badgeFailover", { net });
+  if (status === "cached") return t("network.badgeCached", { net });
+  if (status === "offline") return t("network.badgeOffline", { net });
+  return net;
 }
 export const hapticsEnabled = signal<boolean>(true);
 export const useSystemSeparators = signal<boolean>(true);
@@ -499,6 +571,7 @@ export async function selectHorizonNode(net: NetworkId, endpoint: string): Promi
     liquidityPools.set([]);
   }
   refreshNetworkConfig();
+  resetHorizonHealth();
   reloadWalletScopedState();
   errorBanner.set(null);
   statusBanner.set(t("wallet.statusSwitchedNode", { net, host: endpoint.replace(/^https:\/\//, "") }));
@@ -973,6 +1046,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   errorBanner.set(null);
   statusBanner.set(t("wallet.statusSwitchedNet", { net: next }));
   refreshNetworkConfig();
+  resetHorizonHealth();
   reloadWalletScopedState();
   logEvent("network", `Switched network to ${next}`);
   await savePrefs();
@@ -1526,6 +1600,7 @@ export async function refreshHorizon(opts?: { force?: boolean }): Promise<void> 
     }
     const bal = JSON.parse(balRaw) as BalanceSnapshot;
     balanceSnapshot.set(bal);
+    horizonHealth.set(classifyHorizonHealth(bal, activeHorizonUrl()));
     if (bal.fromCache && bal.warning) {
       statusBanner.set(t("wallet.statusOfflineCache", { warning: bal.warning }));
     } else {
@@ -1550,8 +1625,24 @@ export async function refreshHorizon(opts?: { force?: boolean }): Promise<void> 
         xlmBalance: "0",
         assets: [],
       });
+      horizonHealth.set({
+        status: "online",
+        primaryEndpoint: activeHorizonUrl(),
+        servedEndpoint: activeHorizonUrl(),
+        failoverUsed: false,
+        error: null,
+        updatedAt: Date.now(),
+      });
       statusBanner.set(t("wallet.statusUnfunded", { addr: shortAddress(w.address), net: network() }));
     } else {
+      horizonHealth.set({
+        status: "offline",
+        primaryEndpoint: activeHorizonUrl(),
+        servedEndpoint: null,
+        failoverUsed: false,
+        error: msg,
+        updatedAt: Date.now(),
+      });
       errorBanner.set(msg);
       statusBanner.set(null);
       logEvent("horizon", msg, "error");

@@ -87,7 +87,21 @@ export interface BalanceSnapshot {
   assets: BalanceAsset[];
   accountState?: StellarAccountState;
   balanceLines?: BalanceLine[];
+  primaryEndpoint?: string | null;
+  servedEndpoint?: string | null;
+  failoverUsed?: boolean;
   warning?: string;
+}
+
+export type HorizonHealthStatus = "online" | "failover" | "cached" | "offline";
+
+export interface HorizonHealthState {
+  status: HorizonHealthStatus;
+  primaryEndpoint: string;
+  servedEndpoint: string | null;
+  failoverUsed: boolean;
+  error?: string | null;
+  updatedAt: number;
 }
 
 export interface HistoryOperation {
@@ -107,6 +121,9 @@ export interface HistoryOperation {
 export interface HistorySnapshot {
   fromCache: boolean;
   operations: HistoryOperation[];
+  primaryEndpoint?: string | null;
+  servedEndpoint?: string | null;
+  failoverUsed?: boolean;
   warning?: string;
 }
 

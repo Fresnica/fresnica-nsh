@@ -55,6 +55,8 @@ import {
   errorBanner,
   grantDapp,
   hiddenWallets,
+  horizonDotColor,
+  horizonHealth,
   network,
   networkNodes,
   selectHorizonNode,
@@ -713,6 +715,42 @@ function FresnicaApp() {
                   title={t("network.switchTitle")}
                   onClose={() => networkSheetOpen.set(false)}
                 >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      paddingHorizontal: 14,
+                      paddingVertical: 10,
+                      borderRadius: 12,
+                      backgroundColor: appTheme().colors.surfaceMuted,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 4,
+                        backgroundColor: horizonDotColor(),
+                      }}
+                    />
+                    <Text
+                      style={{
+                        flex: 1,
+                        fontSize: 13,
+                        fontWeight: "500",
+                        color: appTheme().colors.textPrimary,
+                      }}
+                    >
+                      {(() => {
+                        const h = horizonHealth();
+                        if (h.status === "failover") return t("network.statusFailover", { endpoint: h.servedEndpoint ?? "" });
+                        if (h.status === "cached") return t("network.statusCached");
+                        if (h.status === "offline") return t("network.statusOffline");
+                        return t("network.statusOnline");
+                      })()}
+                    </Text>
+                  </View>
                   <GroupedCard>
                     <Each
                       of={[
@@ -725,7 +763,11 @@ function FresnicaApp() {
                       {(ep) => (
                         <ListRow
                           title={t("network.mainnetFull")}
-                          subtitle={ep()}
+                          subtitle={
+                            horizonHealth().failoverUsed && horizonHealth().servedEndpoint === ep()
+                              ? `${ep()} · ${t("network.failoverTag")}`
+                              : ep()
+                          }
                           selected={network() === "mainnet" && (networkNodes()?.mainnet.activeEndpoint ?? "https://horizon.stellar.org") === ep()}
                           trailing={
                             <If when={network() === "mainnet" && (networkNodes()?.mainnet.activeEndpoint ?? "https://horizon.stellar.org") === ep()}>
@@ -751,7 +793,11 @@ function FresnicaApp() {
                         {(ep) => (
                           <ListRow
                             title={t("network.testnetFull")}
-                            subtitle={ep()}
+                            subtitle={
+                              horizonHealth().failoverUsed && horizonHealth().servedEndpoint === ep()
+                                ? `${ep()} · ${t("network.failoverTag")}`
+                                : ep()
+                            }
                             selected={network() === "testnet" && (networkNodes()?.testnet.activeEndpoint ?? "https://horizon-testnet.stellar.org") === ep()}
                             trailing={
                               <If when={network() === "testnet" && (networkNodes()?.testnet.activeEndpoint ?? "https://horizon-testnet.stellar.org") === ep()}>

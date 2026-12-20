@@ -9,7 +9,7 @@ import { canRemoveIssuedBalance, canSendBalance } from "./src/core/ref/assetDeta
 import { formatSwapFee, swapQuoteRate } from "./src/core/ref/swapDisplay";
 import { offerDisplayPrice } from "./src/core/ref/offerDisplayPrice";
 import { rationalPrice } from "./src/core/ref/offerPolicy";
-import { tFmt } from "./src/i18n";
+import { locale, tFmt } from "./src/i18n";
 import { transactionExplorerUrl } from "./src/core/ref/transactionExplorer";
 import { beginMnemonicBackupVerification, evaluateMnemonicBackupVerification, updateMnemonicBackupAnswer } from "./src/core/ref/mnemonicBackupVerificationState";
 import { bytesToHex, fromBase64, toBase64, utf8fromString, utf8toString } from "./src/core/ref/bytes";
@@ -28,7 +28,7 @@ import {
   recordSessionBackground,
   resumeSession,
 } from "./src/core/sessionLockState";
-import { appLockEnabled, formatDisplayAmount, shouldAutoLockOnResume, useSystemSeparators, wallets } from "./src/state/wallet";
+import { appLockEnabled, appTheme, classifyHorizonHealth, formatDisplayAmount, homeNetworkBadgeLabel, horizonDotColor, horizonHealth, shouldAutoLockOnResume, useSystemSeparators, wallets } from "./src/state/wallet";
 import { FresnicaBridge } from "fresnica/native";
 import { expect, open, test } from "nsh/test";
 import {
@@ -232,7 +232,7 @@ test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, an
   await app.press("Add watch-only account");
   const homeTexts = app.texts();
   expect(homeTexts).not.toContain("MAINNET");
-  expect(homeTexts).not.toContain("Mainnet");
+  expect(homeTexts).toContain("Mainnet");
 
   await app.press("Send");
   const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
@@ -639,7 +639,7 @@ test("22. Classic accounts stay shared across Mainnet <-> Testnet and disabling 
   const backMainnet = app.texts().join("\n");
   expect(backMainnet).toContain("SharedMain");
   expect(backMainnet).not.toContain("Testnet");
-  expect(backMainnet).not.toContain("Mainnet");
+  expect(backMainnet).toContain("Mainnet");
   await app.press("Settings");
   await app.press("Advanced");
   expect(app.texts().join("\n")).toContain("Mainnet");
@@ -1427,5 +1427,42 @@ test("47. WalletConnect v2 pairing, proposal approval, and session persistence w
     expect(wcSessions().some((s) => s.topic === topic)).toBe(false);
   } finally {
     setWcTransportFactory(null);
+  }
+});
+
+test("48. Home Horizon health badge classifies online, failover, cached, and offline states with matching dot colors", async () => {
+  const prev = horizonHealth();
+  const prevLocale = locale();
+  locale.set("en");
+  try {
+    const primary = "https://horizon.stellar.org";
+    const backup = "https://backup.horizon.example";
+    const colors = appTheme().colors;
+
+    const online = classifyHorizonHealth({ fromCache: false, primaryEndpoint: primary, servedEndpoint: primary, failoverUsed: false }, primary);
+    expect(online.status).toBe("online");
+    horizonHealth.set(online);
+    expect(horizonDotColor()).toBe(colors.positive);
+    expect(homeNetworkBadgeLabel()).toBe("Mainnet");
+
+    const failover = classifyHorizonHealth({ fromCache: false, primaryEndpoint: primary, servedEndpoint: backup, failoverUsed: true }, primary);
+    expect(failover.status).toBe("failover");
+    expect(failover.servedEndpoint).toBe(backup);
+    horizonHealth.set(failover);
+    expect(horizonDotColor()).toBe(colors.warning);
+    expect(homeNetworkBadgeLabel()).toBe("Mainnet · Backup");
+
+    const cached = classifyHorizonHealth({ fromCache: true, primaryEndpoint: primary, servedEndpoint: null, failoverUsed: false, warning: "timeout" }, primary);
+    expect(cached.status).toBe("cached");
+    horizonHealth.set(cached);
+    expect(horizonDotColor()).toBe(colors.warning);
+    expect(homeNetworkBadgeLabel()).toBe("Mainnet · Cached");
+
+    horizonHealth.set({ status: "offline", primaryEndpoint: primary, servedEndpoint: null, failoverUsed: false, error: "unreachable", updatedAt: Date.now() });
+    expect(horizonDotColor()).toBe(colors.negative);
+    expect(homeNetworkBadgeLabel()).toBe("Mainnet · Offline");
+  } finally {
+    horizonHealth.set(prev);
+    locale.set(prevLocale);
   }
 });
