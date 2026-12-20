@@ -118,6 +118,7 @@ export const claimableBalances = signal<ClaimableBalanceRecord[]>([]);
 export const liquidityPools = signal<LiquidityPoolRecord[]>([]);
 export const assetCatalog = signal<AssetCatalogEntry[]>([]);
 export const dappCatalog = signal<DappCatalogItem[]>([]);
+export const dappIconCache = signal<Record<string, string>>({});
 export const pendingTxs = signal<PendingTx[]>([]);
 export const sessionSubmissions = signal<SessionSubmission[]>([]);
 export const dappGrants = signal<DappGrant[]>([]);
@@ -1338,10 +1339,70 @@ export async function fetchAssetCatalog(refresh: boolean): Promise<AssetCatalogE
   return parsed.entries;
 }
 
+const dappIconInFlight = new Set<string>();
+const dappIconFailed = new Set<string>();
+
+/** Synchronously hydrates persisted dApp icons from `redb` into memory (zero network I/O). */
+export function hydrateCachedDappIcons(urls: string[]): void {
+  const missing = urls
+    .map((u) => u.trim())
+    .filter((u) => u.length > 0 && !dappIconCache()[u]);
+  if (missing.length === 0) return;
+  try {
+    const raw = getBridge().getCachedDappIcons(JSON.stringify(missing));
+    const hits = JSON.parse(raw) as Record<string, string>;
+    const entries = Object.entries(hits);
+    if (entries.length > 0) {
+      dappIconCache.set({ ...dappIconCache(), ...hits });
+    }
+  } catch {
+    // Ignore when bridge cache is unavailable
+  }
+}
+
+/** Returns a locally persisted dApp icon, or fetches and permanently saves it once in `redb`. */
+export async function ensureDappIcon(iconUrl: string): Promise<string | undefined> {
+  const url = iconUrl.trim();
+  if (!url) return undefined;
+  const mem = dappIconCache()[url];
+  if (mem) return mem;
+  if (dappIconFailed.has(url) || dappIconInFlight.has(url)) return undefined;
+
+  try {
+    const cached = getBridge().getCachedDappIcon(url);
+    if (cached) {
+      dappIconCache.set({ ...dappIconCache(), [url]: cached });
+      return cached;
+    }
+  } catch {
+    // Fall through to async fetch
+  }
+
+  dappIconInFlight.add(url);
+  try {
+    const uri = await getBridge().fetchDappIcon(url);
+    if (uri && uri.startsWith("data:image/")) {
+      dappIconCache.set({ ...dappIconCache(), [url]: uri });
+      return uri;
+    }
+    dappIconFailed.add(url);
+    return undefined;
+  } catch {
+    dappIconFailed.add(url);
+    return undefined;
+  } finally {
+    dappIconInFlight.delete(url);
+  }
+}
+
 export async function fetchDappCatalog(): Promise<DappCatalogItem[]> {
   const raw = await getBridge().fetchDappCatalog(network());
   const rows = JSON.parse(raw) as DappCatalogItem[];
   dappCatalog.set(rows);
+  const iconUrls = rows
+    .map((r) => r.iconUrl)
+    .filter((u): u is string => typeof u === "string" && u.trim().length > 0);
+  hydrateCachedDappIcons(iconUrls);
   return rows;
 }
 

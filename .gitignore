@@ -6,3 +6,4 @@ ext/fresnica-native/target/
 *.apk
 *.log
 *.redb
+._*

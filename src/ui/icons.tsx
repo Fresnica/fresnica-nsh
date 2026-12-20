@@ -140,40 +140,123 @@ export function AppIcon(props: {
   );
 }
 
-const IDENTICON_PALETTE_LIGHT = ["#0F7954", "#0B6CA8", "#6956C8", "#C96A16", "#1B6B73"];
-const IDENTICON_PALETTE_DARK = ["#00CA8A", "#3B9EE8", "#9F8FFF", "#F5A65B", "#2CC5B4"];
+// SEP-0033 (Identicons for Stellar Accounts): deterministic 7x7 symmetric matrix
+// derived from the decoded 32-byte Ed25519 public key (G... or M... StrKey).
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const SEP33_COLS = 7;
+const SEP33_ROWS = 7;
+const SEP33_HALF_COLS = 4; // 0..3 mirrored onto 6..4
 const identiconCache = new Map<string, string>();
+
+export function decodeStellarPublicKeyBytes(address: string): Uint8Array {
+  const trimmed = address.trim().toUpperCase();
+  // RFC 4648 Base32 decode for Stellar StrKey (G... 56 chars or M... 69 chars)
+  if (/^(?:G[A-Z2-7]{55}|M[A-Z2-7]{68})$/.test(trimmed)) {
+    const out: number[] = [];
+    let bits = 0;
+    let value = 0;
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const idx = BASE32_ALPHABET.indexOf(trimmed[i]!);
+      if (idx < 0) break;
+      value = (value << 5) | idx;
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push((value >>> bits) & 0xff);
+      }
+    }
+    // Byte 0 is StrKey version byte (6<<3 for G, 12<<3 for M); bytes 1..33 are the 32-byte Ed25519 pubkey.
+    if (out.length >= 33) {
+      return new Uint8Array(out.slice(1, 33));
+    }
+  }
+  // Deterministic 32-byte fallback for non-StrKey placeholders
+  const fallback = new Uint8Array(32);
+  let h = 2166136261 >>> 0;
+  const seed = trimmed || "STELLAR";
+  for (let i = 0; i < 32; i += 1) {
+    h ^= seed.charCodeAt(i % seed.length) ^ i;
+    h = Math.imul(h, 16777619) >>> 0;
+    fallback[i] = (h >>> 16) & 0xff;
+  }
+  return fallback;
+}
+
+function hslToHex(h: number, sPct: number, lPct: number): string {
+  const s = sPct / 100;
+  const l = lPct / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) {
+    r = c; g = x; b = 0;
+  } else if (h < 120) {
+    r = x; g = c; b = 0;
+  } else if (h < 180) {
+    r = 0; g = c; b = x;
+  } else if (h < 240) {
+    r = 0; g = x; b = c;
+  } else if (h < 300) {
+    r = x; g = 0; b = c;
+  } else {
+    r = c; g = 0; b = x;
+  }
+  const toHex = (v: number) =>
+    Math.round((v + m) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+export function sep0033Matrix(address: string): { matrix: boolean[][]; hue: number } {
+  const bytes = decodeStellarPublicKeyBytes(address);
+  // Hue derived from first 2 bytes of Ed25519 public key (0..359 deg)
+  const hue = (((bytes[0]! << 8) | bytes[1]!) * 360) / 65536;
+  const matrix: boolean[][] = [];
+  let filled = 0;
+  for (let row = 0; row < SEP33_ROWS; row += 1) {
+    const line: boolean[] = new Array<boolean>(SEP33_COLS).fill(false);
+    for (let col = 0; col < SEP33_HALF_COLS; col += 1) {
+      const cellIdx = row * SEP33_HALF_COLS + col;
+      // Bytes 2..30 provide 28 independent bytes (1 per unique half-matrix cell)
+      const on = (bytes[2 + (cellIdx % 30)]! & 1) === 1;
+      line[col] = on;
+      line[SEP33_COLS - 1 - col] = on;
+      if (on) filled += col === SEP33_HALF_COLS - 1 ? 1 : 2;
+    }
+    matrix.push(line);
+  }
+  if (filled === 0) {
+    matrix[2]![2] = true; matrix[2]![4] = true;
+    matrix[3]![3] = true;
+    matrix[4]![2] = true; matrix[4]![4] = true;
+  }
+  return { matrix, hue: Math.floor(hue) % 360 };
+}
+
+export function sep0033IdenticonSvg(address: string, dark: boolean): string {
+  const { matrix, hue } = sep0033Matrix(address);
+  const fg = hslToHex(hue, dark ? 72 : 66, dark ? 62 : 44);
+  const bg = dark ? "#202623" : "#F3F5F4";
+  let rects = "";
+  for (let row = 0; row < SEP33_ROWS; row += 1) {
+    for (let col = 0; col < SEP33_COLS; col += 1) {
+      if (matrix[row]![col]) {
+        rects += `<rect x="${col}" y="${row}" width="1.02" height="1.02" />`;
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="168" height="168" viewBox="-1 -1 9 9"><rect x="-1" y="-1" width="9" height="9" rx="2" fill="${bg}" /><g fill="${fg}">${rects}</g></svg>`;
+}
 
 export function identiconDataUri(seed: string, dark: boolean): string {
   const key = `${dark ? "d" : "l"}:${seed}`;
   const hit = identiconCache.get(key);
   if (hit) return hit;
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i += 1) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const palette = dark ? IDENTICON_PALETTE_DARK : IDENTICON_PALETTE_LIGHT;
-  const fg = palette[Math.abs(h) % palette.length]!;
-  const bg = dark ? "#202623" : "#F3F5F4";
-  let paths = "";
-  for (let row = 0; row < 5; row += 1) {
-    for (let col = 0; col < 3; col += 1) {
-      const bit = (row * 3 + col) % 31;
-      const filled = ((h >>> bit) & 1) === 1;
-      if (filled) {
-        paths += `<rect x="${col}" y="${row}" width="1" height="1" />`;
-        if (col < 2) {
-          paths += `<rect x="${4 - col}" y="${row}" width="1" height="1" />`;
-        }
-      }
-    }
-  }
-  if (!paths) {
-    paths = `<rect x="2" y="0" width="1" height="2" /><rect x="0" y="2" width="2" height="3" /><rect x="3" y="2" width="2" height="3" />`;
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="168" height="168" viewBox="-0.6 -0.6 6.2 6.2"><rect x="-0.6" y="-0.6" width="6.2" height="6.2" rx="1.4" fill="${bg}" /><g fill="${fg}">${paths}</g></svg>`;
-  const uri = svgDataUri(svg);
+  const uri = svgDataUri(sep0033IdenticonSvg(seed, dark));
   identiconCache.set(key, uri);
   if (identiconCache.size > 128) {
     const first = identiconCache.keys().next().value;

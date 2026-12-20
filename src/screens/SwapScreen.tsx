@@ -1,7 +1,9 @@
 import { Scroll, Text, View, signal } from "nsh";
+import { Button } from "nsh/base";
 import { homeStack } from "../state/navigation";
 import {
   appTheme,
+  balanceSnapshot,
   canUseBiometricTxSigning,
   mainnetWriteEnabled,
   network,
@@ -12,12 +14,15 @@ import {
 } from "../state/wallet";
 import type { CustomTxReview, SubmitResult, SwapQuoteResult } from "../types";
 import {
+  AppIcon,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
-  SectionTitle,
+  ReviewDetails,
   SelectableChip,
+  StatusPill,
   SubpageHeader,
+  TokenAvatar,
   TransactionResult,
 } from "../ui/components";
 
@@ -34,6 +39,16 @@ export function SwapScreen() {
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
 
   const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
+
+  const flipDirection = () => {
+    const from = sendAsset().trim();
+    const to = destAsset().trim();
+    if (!to) return;
+    sendAsset.set(to);
+    destAsset.set(from);
+    quote.set(null);
+    swapPrep.set(null);
+  };
 
   const handleQuote = async () => {
     errMsg.set(null);
@@ -110,77 +125,213 @@ export function SwapScreen() {
         title="Swap"
         subtitle="Path Payment Strict Send"
         onBack={() => homeStack.pop()}
+        trailing={
+          <StatusPill
+            label={network().toUpperCase()}
+            tone={network() === "mainnet" ? "warning" : "primary"}
+          />
+        }
       />
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
+          <If
+            when={txResult()}
+            else={
+              <View style={{ gap: 14 }}>
+          <If when={errMsg()}>
+            {(err) => (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 14,
+                  backgroundColor: appTheme().colors.negativeMuted,
+                  borderWidth: 1,
+                  borderColor: appTheme().colors.negative,
+                }}
+              >
+                <AppIcon name="circleAlert" size={18} color={appTheme().colors.negative} strokeWidth={2} />
+                <Text style={{ flex: 1, color: appTheme().colors.negative, fontSize: 13, lineHeight: 18 }}>
+                  {err()}
+                </Text>
+              </View>
+            )}
+          </If>
 
-      <If when={txResult()}>
-        {(tr) => (
-          <TransactionResult
-            title={tr().title}
-            summary={tr().summary}
-            hash={tr().res.hash}
-            ledger={tr().res.ledger}
-            network={network()}
-            onDone={() => {
-              txResult.set(null);
-              homeStack.pop();
-            }}
-          />
-        )}
-      </If>
+          <FresnicaCard gap={12}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <TokenAvatar identity={sendAsset().trim() || "XLM"} size={30} />
+                <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                  You pay
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                {sendAsset().split(":")[0] || "XLM"}
+              </Text>
+            </View>
 
-      <If when={errMsg()}>
-        {(err) => (
-          <FresnicaCard>
-            <Text style={{ color: appTheme().colors.negative, fontSize: 12 }}>{err()}</Text>
-          </FresnicaCard>
-        )}
-      </If>
-
-      <FresnicaCard gap={10}>
-        <FieldInput label="Send asset" placeholder="XLM" value={sendAsset()} onChange={(v) => sendAsset.set(v)} />
-        <FieldInput label="Send amount" placeholder="10" value={sendAmount()} onChange={(v) => sendAmount.set(v)} />
-        <FieldInput label="Receive asset (CODE:ISSUER)" placeholder="USDC:G..." value={destAsset()} onChange={(v) => destAsset.set(v)} />
-        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-          <SelectableChip label="0.5%" selected={slippageBps() === 50} onPress={() => slippageBps.set(50)} />
-          <SelectableChip label="1%" selected={slippageBps() === 100} onPress={() => slippageBps.set(100)} />
-          <SelectableChip label="2%" selected={slippageBps() === 200} onPress={() => slippageBps.set(200)} />
-        </View>
-        <FresnicaButton
-          label={busy() ? "Quoting..." : "Get Swap Quote"}
-          variant="secondary"
-          disabled={busy()}
-          onPress={() => void handleQuote()}
-        />
-      </FresnicaCard>
-
-      <If when={quote()}>
-        {(q) => (
-          <FresnicaCard gap={8}>
-            <SectionTitle title="Horizon Path Quote" subtitle={`Estimated: ${q().quotes[0]?.destinationAmount ?? "N/A"}`} />
-            <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-              {q().quotes[0]
-                ? `Minimum received (${slippageBps() / 100}% slippage): ${q().quotes[0]!.destMin} · Hops: ${q().quotes[0]!.path.length}`
-                : "No swap path available"}
-            </Text>
-            <FresnicaButton label="Prepare Swap" disabled={busy()} onPress={() => void handlePrepare()} />
-          </FresnicaCard>
-        )}
-      </If>
-
-      <If when={swapPrep()}>
-        {(prep) => (
-          <FresnicaCard gap={10}>
-            <SectionTitle title="Swap Review" subtitle={`${prep().review.summary} · fee ${prep().review.feeXlm} XLM`} />
-            <FieldInput label="Signing passcode" placeholder="Enter wallet passcode" value={passcode()} masked={true} onChange={(v) => passcode.set(v)} />
-            <FresnicaButton label="Sign & Submit Swap" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmit()} />
-            <If when={canUseBiometricTxSigning()}>
-              <FresnicaButton label="Sign Swap with Biometrics" variant="secondary" disabled={busy() || isMainnetLocked()} onPress={() => void handleSubmitBio()} />
+            <If when={(balanceSnapshot()?.assets.length ?? 0) > 0}>
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                <Each of={balanceSnapshot()!.assets.filter((a) => !a.identity.startsWith("LP:"))} key={(a) => a.identity}>
+                  {(a) => (
+                    <SelectableChip
+                      label={a().identity.split(":")[0] ?? a().identity}
+                      selected={sendAsset() === a().identity}
+                      onPress={() => sendAsset.set(a().identity)}
+                    />
+                  )}
+                </Each>
+              </View>
             </If>
+
+            <FieldInput label="Send asset" placeholder="XLM" value={sendAsset()} onChange={(v) => sendAsset.set(v)} />
+            <FieldInput label="Send amount" placeholder="10" value={sendAmount()} onChange={(v) => sendAmount.set(v)} />
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 2 }}>
+              <View style={{ flex: 1, height: 1, backgroundColor: appTheme().colors.separatorSubtle }} />
+              <Button
+                accessibilityLabel="Flip swap direction"
+                onPress={flipDirection}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  backgroundColor: appTheme().colors.surfaceMuted,
+                  borderWidth: 1,
+                  borderColor: appTheme().colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <AppIcon name="arrowDownUp" size={16} color={appTheme().colors.textPrimary} strokeWidth={2} />
+              </Button>
+              <View style={{ flex: 1, height: 1, backgroundColor: appTheme().colors.separatorSubtle }} />
+            </View>
+
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <TokenAvatar identity={destAsset().trim() || "ASSET"} size={30} />
+                <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                  You receive
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                {destAsset().trim() ? destAsset().split(":")[0] : "Select asset"}
+              </Text>
+            </View>
+
+            <FieldInput
+              label="Receive asset (CODE:ISSUER)"
+              placeholder="USDC:G..."
+              value={destAsset()}
+              onChange={(v) => destAsset.set(v)}
+            />
+
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
+                Slippage tolerance
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                <SelectableChip label="0.5%" selected={slippageBps() === 50} onPress={() => slippageBps.set(50)} />
+                <SelectableChip label="1%" selected={slippageBps() === 100} onPress={() => slippageBps.set(100)} />
+                <SelectableChip label="2%" selected={slippageBps() === 200} onPress={() => slippageBps.set(200)} />
+              </View>
+            </View>
+
+            <FresnicaButton
+              label={busy() ? "Quoting..." : "Get Swap Quote"}
+              icon="arrowLeftRight"
+              variant="secondary"
+              disabled={busy()}
+              onPress={() => void handleQuote()}
+            />
           </FresnicaCard>
-        )}
-      </If>
+
+          <If when={quote()}>
+            {(q) => (
+              <View style={{ gap: 12 }}>
+                <ReviewDetails
+                  title="Horizon Path Quote"
+                  rows={[
+                    { label: "Estimated", value: q().quotes[0]?.destinationAmount ?? "N/A" },
+                    {
+                      label: `Minimum received (${slippageBps() / 100}%)`,
+                      value: q().quotes[0]?.destMin ?? "No swap path available",
+                    },
+                    {
+                      label: "Route hops",
+                      value: q().quotes[0] ? String(q().quotes[0]!.path.length) : "0",
+                    },
+                  ]}
+                />
+                <FresnicaButton
+                  label="Prepare Swap"
+                  icon="arrowLeftRight"
+                  disabled={busy() || !q().quotes[0]}
+                  onPress={() => void handlePrepare()}
+                />
+              </View>
+            )}
+          </If>
+
+          <If when={swapPrep()}>
+            {(prep) => (
+              <View style={{ gap: 12 }}>
+                <ReviewDetails
+                  title="Swap Review"
+                  rows={[
+                    { label: "Summary", value: prep().review.summary },
+                    { label: "Network fee", value: `${prep().review.feeXlm} XLM` },
+                    { label: "Network", value: prep().review.network },
+                  ]}
+                />
+                <FresnicaCard gap={10}>
+                  <FieldInput
+                    label="Signing passcode"
+                    placeholder="Enter wallet passcode"
+                    value={passcode()}
+                    masked={true}
+                    onChange={(v) => passcode.set(v)}
+                  />
+                  <FresnicaButton
+                    label="Sign & Submit Swap"
+                    icon="shieldCheck"
+                    disabled={busy() || isMainnetLocked()}
+                    onPress={() => void handleSubmit()}
+                  />
+                  <If when={canUseBiometricTxSigning()}>
+                    <FresnicaButton
+                      label="Sign Swap with Biometrics"
+                      icon="fingerprint"
+                      variant="secondary"
+                      disabled={busy() || isMainnetLocked()}
+                      onPress={() => void handleSubmitBio()}
+                    />
+                  </If>
+                </FresnicaCard>
+              </View>
+            )}
+          </If>
+              </View>
+            }
+          >
+            {(tr) => (
+              <TransactionResult
+                title={tr().title}
+                summary={tr().summary}
+                hash={tr().res.hash}
+                ledger={tr().res.ledger}
+                network={network()}
+                onDone={() => {
+                  txResult.set(null);
+                  homeStack.pop();
+                }}
+              />
+            )}
+          </If>
         </View>
       </Scroll>
     </View>

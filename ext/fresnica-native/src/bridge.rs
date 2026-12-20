@@ -2036,6 +2036,76 @@ impl FresnicaBridge {
         .await
         .map_err(|e| format!("task failed: {e}"))?
     }
+
+    /// Reads a previously saved dApp icon `data:` URI from `redb` without any network request.
+    pub fn get_cached_dapp_icon(&self, icon_url: String) -> Result<String, String> {
+        let key = ops::dapp_icon_cache_key(&icon_url);
+        if let Some(raw) = self.inner.dapp_store.get_cache(&key)? {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                    if uri.starts_with("data:image/") {
+                        return Ok(uri.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(String::new())
+    }
+
+    /// Batch-reads persisted dApp icons from `redb` for a JSON array of URLs (zero network I/O).
+    pub fn get_cached_dapp_icons(&self, urls_json: String) -> Result<String, String> {
+        let urls: Vec<String> =
+            serde_json::from_str(&urls_json).map_err(|e| format!("invalid urls json: {e}"))?;
+        let mut map = serde_json::Map::new();
+        for url in urls {
+            let trimmed = url.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = ops::dapp_icon_cache_key(trimmed);
+            if let Ok(Some(raw)) = self.inner.dapp_store.get_cache(&key) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                        if uri.starts_with("data:image/") {
+                            map.insert(trimmed.to_owned(), serde_json::Value::String(uri.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(serde_json::Value::Object(map).to_string())
+    }
+
+    /// Returns a persisted dApp icon from `redb`, or fetches and permanently saves it on first load.
+    pub async fn fetch_dapp_icon(
+        this: Instance<FresnicaBridge>,
+        icon_url: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let url = ops::validate_public_https_icon_url(&icon_url)?;
+            let key = ops::dapp_icon_cache_key(&url);
+            if let Ok(Some(raw)) = inner.dapp_store.get_cache(&key) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                        if uri.starts_with("data:image/") {
+                            return Ok(uri.to_owned());
+                        }
+                    }
+                }
+            }
+            let uri = ops::fetch_and_encode_dapp_icon(&url)?;
+            let saved_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let record = json!({ "uri": uri, "url": url, "savedAt": saved_at }).to_string();
+            let _ = inner.dapp_store.set_cache(&key, &record);
+            Ok(uri)
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
 }
 
 #[cfg(test)]
@@ -2400,5 +2470,32 @@ mod tests {
         assert!(signed2["signedXdr"].as_str().unwrap().len() > 40);
         assert!(is_local_signing_error("Unable to unlock wallet: invalid Fresnica passcode"));
         assert!(!is_local_signing_error("tx_insufficient_balance"));
+    }
+
+    #[test]
+    fn persists_and_reads_dapp_icons_from_redb_without_network() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        let url = "https://cdn.example.org/blend.png";
+        assert_eq!(b.get_cached_dapp_icon(url.to_owned()).unwrap(), "");
+
+        let key = ops::dapp_icon_cache_key(url);
+        let sample_uri = "data:image/png;base64,iVBORw0KGgo=";
+        b.inner
+            .dapp_store
+            .set_cache(
+                &key,
+                &json!({ "uri": sample_uri, "url": url, "savedAt": 1700000000000u64 }).to_string(),
+            )
+            .unwrap();
+
+        assert_eq!(b.get_cached_dapp_icon(url.to_owned()).unwrap(), sample_uri);
+        let batch: serde_json::Value = serde_json::from_str(
+            &b.get_cached_dapp_icons(json!([url, "https://cdn.example.org/missing.png"]).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(batch[url].as_str(), Some(sample_uri));
+        assert!(batch.get("https://cdn.example.org/missing.png").is_none());
     }
 }

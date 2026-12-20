@@ -1,3 +1,4 @@
+import { decodeStellarPublicKeyBytes, identiconDataUri, sep0033IdenticonSvg, sep0033Matrix } from "./src/ui/icons";
 import { expect, open, test } from "nsh/test";
 import {
   estimateFiat,
@@ -11,12 +12,12 @@ const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWN
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("1. Settings About & General display v0.9.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
+test("1. Settings About & General display v0.10.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
   await app.press("About");
   const aboutText = app.texts().join("\n");
-  expect(aboutText).toContain("0.9.0");
+  expect(aboutText).toContain("0.10.0");
   expect(aboutText).toContain("v5");
 
   await app.press("Back");
@@ -507,4 +508,25 @@ test("20. Background lifecycle shows privacy cover and auto-locks on resume when
   await app.press("Unlock");
   expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
   expect(app.texts().join("\n")).toContain("PrivacyWallet");
+});
+
+test("21. SEP-0033 account identicon is deterministic, 7x7 symmetric, and legible in dark mode", () => {
+  const addrA = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
+  const addrB = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
+
+  expect(decodeStellarPublicKeyBytes(addrA).length).toBe(32);
+  const mA = sep0033Matrix(addrA);
+  const mB = sep0033Matrix(addrB);
+  expect(mA.matrix.length).toBe(7);
+  for (let row = 0; row < 7; row += 1) {
+    expect(mA.matrix[row]!.length).toBe(7);
+    for (let col = 0; col < 3; col += 1) {
+      expect(mA.matrix[row]![col]).toBe(mA.matrix[row]![6 - col]);
+    }
+  }
+  expect(sep0033IdenticonSvg(addrA, false)).toBe(sep0033IdenticonSvg(addrA, false));
+  expect(sep0033IdenticonSvg(addrA, false)).not.toBe(sep0033IdenticonSvg(addrB, false));
+  expect(sep0033IdenticonSvg(addrA, true)).toContain('viewBox="-1 -1 9 9"');
+  expect(identiconDataUri(addrA, false).startsWith("data:image/svg+xml;base64,")).toBe(true);
+  expect(identiconDataUri(addrA, true)).not.toBe(identiconDataUri(addrA, false));
 });
