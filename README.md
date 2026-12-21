@@ -1,6 +1,6 @@
 # Fresnica (NSH + Rust)
 
-NSH `0.10.1` + pure-Rust mobile implementation of **Fresnica Mobile** (`0.20.0`, build `25`), aligned with upstream React Native `Fresnica Mobile @ de7dbc40` and powered by `fresnica-ui-nsh` (`https://github.com/Fresnica/fresnica-ui-nsh`, `v1.1.1`) and `fresnica-client` / `fresnica-sdk` (`vendor/fresnica`, `native-sdk-v0.6.0`).
+NSH `0.10.1` + pure-Rust mobile implementation of **Fresnica Mobile** (`0.20.0`, build `26`), aligned with upstream React Native `Fresnica Mobile @ de7dbc40` and powered by `fresnica-ui-nsh` (`https://github.com/Fresnica/fresnica-ui-nsh`, `v1.2.0`) and `fresnica-client` / `fresnica-sdk` (`vendor/fresnica`, `native-sdk-v0.6.0`).
 
 ## Architecture Highlights
 

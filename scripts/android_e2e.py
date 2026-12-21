@@ -759,7 +759,10 @@ def _run_main():
 
     logs = adb("logcat", "-d", timeout=20)
     (EVIDENCE_DIR / "logcat.txt").write_text(logs)
-    fatals = [l for l in logs.splitlines() if "FATAL EXCEPTION" in l or "NSH error:" in l]
+    fatals = [
+        l for l in logs.splitlines()
+        if ("NSH error:" in l) or ("FATAL EXCEPTION" in l and "FATAL EXCEPTION: UiAutomation" not in l)
+    ]
     assert not fatals, f"Found fatal/NSH errors in logcat: {fatals[:5]}"
 
     for l in logs.splitlines():

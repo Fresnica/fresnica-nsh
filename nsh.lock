@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "fresnica-ui-nsh",
-      "version": "1.1.1",
-      "source": "git+https://github.com/Fresnica/fresnica-ui-nsh.git?tag=v1.1.1",
-      "commit": "eab53eda669eb08ad8fe5fcc8faa2cf98f50f9c7",
-      "dir": "github.com/Fresnica/fresnica-ui-nsh/1.1.1",
+      "version": "1.2.0",
+      "source": "git+https://github.com/Fresnica/fresnica-ui-nsh.git?tag=v1.2.0",
+      "commit": "b577ed7c6a6a31dfcede6e9c503d399ba72078c0",
+      "dir": "github.com/Fresnica/fresnica-ui-nsh/1.2.0",
       "exports": {
         "fresnica-ui-nsh": "src/index.ts",
         "fresnica-ui-nsh/locales": "src/locales.ts"

@@ -218,11 +218,6 @@ export function SendScreen() {
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title={step() === "recipient" ? t("send.stepRecipient") : t("send.title")}
-        subtitle={
-          selectedWallet()
-            ? `${walletDisplayName(selectedWallet()!)} · ${shortAddress(selectedWallet()!.address)}`
-            : undefined
-        }
         onBack={() => {
           if (step() === "recipient" && !paymentPrep() && !txResult()) {
             step.set("details");

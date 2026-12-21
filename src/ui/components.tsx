@@ -1,8 +1,8 @@
 import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
-import { Button, Input, Sheet, Switch } from "nsh/base";
+import { Button, Input, Switch } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
-import { Button as UiButton, Divider, Field as UiField, Header as UiHeader, IconButton as UiIconButton, InlineMessage, Progress, Screen, SegmentedControl as UiSegmentedControl, Skeleton, StateView as UiStateView, StatusBadge as UiStatusBadge, Typography, themes as uiThemes } from "fresnica-ui-nsh";
+import { Button as UiButton, Divider, Field as UiField, Header as UiHeader, IconButton as UiIconButton, InlineMessage, ListRow as UiListRow, Modal as UiModal, Progress, Screen, SegmentedControl as UiSegmentedControl, Skeleton, StateView as UiStateView, StatusBadge as UiStatusBadge, Typography, themes as uiThemes } from "fresnica-ui-nsh";
 import { toUiNshTheme } from "./toUiNshTheme";
 import { t } from "../i18n";
 import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
@@ -632,50 +632,9 @@ export function ListRow(props: {
   accessibilityLabel?: string;
 }) {
   const isSettings = props.appearance === "settings";
-  const rowContent = () => (
-    <View
-      style={{
-        minHeight: isSettings ? 60 : 56,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 11,
-        borderBottomWidth: props.last ? 0 : 1,
-        borderBottomColor: appTheme().colors.separatorSubtle,
-        backgroundColor: props.selected
-          ? appTheme().colors.actionPrimarySubtle
-          : appTheme().colors.surface,
-      }}
-    >
-      <If when={props.leading}>
-        {(lead) => <View style={{ alignItems: "center", justifyContent: "center" }}>{lead()}</View>}
-      </If>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text
-          style={{
-            fontSize: 15,
-            lineHeight: 20,
-            fontWeight: "600",
-            color: appTheme().colors.textPrimary,
-          }}
-        >
-          {props.title}
-        </Text>
-        <If when={props.subtitle}>
-          {(sub) => (
-            <Text
-              style={{
-                fontSize: 12,
-                lineHeight: 16,
-                color: appTheme().colors.textSecondary,
-              }}
-            >
-              {sub()}
-            </Text>
-          )}
-        </If>
-      </View>
+  const hasTrailing = Boolean(props.value || props.trailing || props.navigation);
+  const composedTrailing = hasTrailing ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <If when={props.value}>
         {(val) => (
           <Text
@@ -697,26 +656,35 @@ export function ListRow(props: {
           </If>
         }
       >
-        {(tr) => <View style={{ alignItems: "flex-end", justifyContent: "center" }}>{tr()}</View>}
+        {(tr) => tr()}
       </If>
     </View>
-  );
+  ) : undefined;
 
-  if (props.onPress) {
-    return (
-      <Button
-        accessibilityLabel={props.accessibilityLabel ?? props.title}
-        onPress={() => {
-          hapticLight();
-          props.onPress?.();
-        }}
-        style={{ width: "100%" }}
-      >
-        {rowContent()}
-      </Button>
-    );
-  }
-  return rowContent();
+  return (
+    <UiListRow
+      title={props.title}
+      description={props.subtitle}
+      leading={props.leading}
+      trailing={composedTrailing}
+      minHeight={isSettings ? 60 : 56}
+      paddingHorizontal={14}
+      paddingVertical={11}
+      borderBottomColor={appTheme().colors.separatorSubtle}
+      selected={props.selected}
+      selectedBackgroundColor={appTheme().colors.actionPrimarySubtle}
+      last={props.last}
+      accessibilityLabel={props.accessibilityLabel ?? props.title}
+      onPress={
+        props.onPress
+          ? () => {
+              hapticLight();
+              props.onPress?.();
+            }
+          : undefined
+      }
+    />
+  );
 }
 
 export function AppSwitchRow(props: {
@@ -790,82 +758,16 @@ export function BottomSheet(props: {
   children: JSX.Element;
 }) {
   return (
-    <Sheet
-      open={props.open}
-      side="bottom"
-      closeOnSwipe={true}
-      closeOnBackdropPress={true}
-      closeOnEscape={true}
-      grabber={true}
-      accessibilityLabel={props.title}
-      onOpenChange={(e) => {
-        if (!e.open) props.onClose();
-      }}
-      backdropStyle={{ backgroundColor: appTheme().colors.overlayBackdrop }}
-      grabberStyle={{
-        width: 38,
-        height: 4,
-        borderRadius: 2,
-        backgroundColor: appTheme().colors.border,
-        alignSelf: "center",
-        marginTop: 8,
-        marginBottom: 4,
-      }}
-      popupStyle={{
-        width: "100%",
-        maxHeight: "86%",
-        backgroundColor: appTheme().colors.surface,
-        borderTopLeftRadius: 20,
-        borderTopRightRadius: 20,
-        borderTopWidth: 1,
-        borderColor: appTheme().colors.separatorSubtle,
-        paddingTop: 6,
-        paddingBottom: "env(safe-area-inset-bottom)",
-      }}
+    <UiModal
+      visible={props.open}
+      title={props.title}
+      onRequestClose={props.onClose}
+      closeAccessibilityLabel={t("common.dismiss")}
+      headerTrailing={props.headerTrailing}
+      closeIcon={<AppIcon name="x" size={18} color={appTheme().colors.textSecondary} strokeWidth={2} />}
     >
-      <Scroll style={{ maxHeight: 560 }}>
-        <View
-          style={{
-            paddingHorizontal: 18,
-            paddingTop: 6,
-            paddingBottom: 28,
-            gap: 14,
-            backgroundColor: appTheme().colors.surface,
-          }}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 18,
-                lineHeight: 22,
-                fontWeight: "700",
-                color: appTheme().colors.textPrimary,
-              }}
-            >
-              {props.title}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              {props.headerTrailing}
-              <IconButton
-                icon="x"
-                accessibilityLabel={t("common.dismiss")}
-                onPress={props.onClose}
-                size={18}
-                color={appTheme().colors.textSecondary}
-              />
-            </View>
-          </View>
-          {props.children}
-        </View>
-      </Scroll>
-    </Sheet>
+      {props.children}
+    </UiModal>
   );
 }
 
