@@ -2,6 +2,8 @@ import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
 import { Button, Input, Sheet, Switch } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
+import { Button as UiButton, Divider, Field as UiField, Header as UiHeader, IconButton as UiIconButton, InlineMessage, Progress, Screen, SegmentedControl as UiSegmentedControl, Skeleton, StateView as UiStateView, StatusBadge as UiStatusBadge, Typography, themes as uiThemes } from "fresnica-ui-nsh";
+import { toUiNshTheme } from "./toUiNshTheme";
 import { t } from "../i18n";
 import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
 import { FRESNICA_MARK_URI, UNKNOWN_TOKEN_URI, XLM_MARK_DARK_INK_URI, XLM_MARK_LIGHT_INK_URI } from "./brandAssets";
@@ -186,29 +188,22 @@ export function IconButton(props: {
   disabled?: boolean;
 }) {
   return (
-    <Button
-      accessibilityLabel={props.accessibilityLabel}
+    <UiIconButton
+      label={props.accessibilityLabel}
       disabled={props.disabled}
       onPress={() => {
         hapticLight();
         props.onPress();
       }}
-      style={{
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: props.disabled ? 0.45 : 1,
-      }}
-    >
-      <AppIcon
-        name={props.icon}
-        size={props.size ?? 20}
-        color={props.color ?? appTheme().colors.textPrimary}
-        strokeWidth={1.85}
-      />
-    </Button>
+      icon={
+        <AppIcon
+          name={props.icon}
+          size={props.size ?? 20}
+          color={props.color ?? appTheme().colors.textPrimary}
+          strokeWidth={1.85}
+        />
+      }
+    />
   );
 }
 
@@ -288,27 +283,15 @@ export function SubpageHeader(props: {
   trailing?: JSX.Element;
 }) {
   return (
-    <Header
+    <UiHeader
       title={props.title}
       subtitle={props.subtitle}
-      leading={
-        <Button
-          accessibilityLabel={t("common.back")}
-          onPress={() => {
-            hapticLight();
-            props.onBack();
-          }}
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 22,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <AppIcon name="arrowLeft" size={22} color={appTheme().colors.textPrimary} strokeWidth={2} />
-        </Button>
-      }
+      backAccessibilityLabel={t("common.back")}
+      onBack={() => {
+        hapticLight();
+        props.onBack();
+      }}
+      leading={<AppIcon name="arrowLeft" size={22} color={appTheme().colors.textPrimary} strokeWidth={2} />}
       trailing={props.trailing}
     />
   );
@@ -420,67 +403,57 @@ export function FresnicaButton(props: {
   accessibilityLabel?: string;
 }) {
   const variant = props.variant ?? "primary";
-  const bg = () => {
-    const c = appTheme().colors;
-    if (variant === "primary") return props.disabled ? c.disabledPrimary : c.actionPrimary;
-    if (variant === "danger") return c.negative;
-    if (variant === "subtle") return c.actionPrimarySubtle;
-    if (variant === "dark") return c.surfaceStrong;
-    if (variant === "ghost") return "transparent";
-    return c.surface;
+  const mappedVariant = () => {
+    if (variant === "danger") return "danger" as const;
+    if (variant === "ghost") return "quiet" as const;
+    if (variant === "secondary" || variant === "surface" || variant === "outlinePrimary") return "secondary" as const;
+    return "primary" as const;
   };
-  const fg = () => {
+  const buttonTheme = () => {
+    const base = toUiNshTheme(appTheme(), uiThemes.light);
     const c = appTheme().colors;
-    if (variant === "primary") return props.disabled ? c.disabledPrimaryText : c.onActionPrimary;
+    if (variant === "subtle") {
+      return { ...base, colors: { ...base.colors, primary: c.actionPrimarySubtle, onPrimary: c.onActionPrimarySubtle } };
+    }
+    if (variant === "dark") {
+      return { ...base, colors: { ...base.colors, primary: c.surfaceStrong, onPrimary: c.onSurfaceStrong } };
+    }
+    if (variant === "secondary" || variant === "surface") {
+      return { ...base, colors: { ...base.colors, primary: c.textPrimary } };
+    }
+    if (variant === "ghost") {
+      return { ...base, colors: { ...base.colors, primary: c.textPrimary } };
+    }
+    return base;
+  };
+  const iconColor = () => {
+    const c = appTheme().colors;
+    if (variant === "primary") return c.onActionPrimary;
     if (variant === "danger") return c.onDanger;
     if (variant === "subtle") return c.onActionPrimarySubtle;
     if (variant === "dark") return c.onSurfaceStrong;
     if (variant === "outlinePrimary") return c.actionPrimary;
     return c.textPrimary;
   };
-  const border = () => {
-    const c = appTheme().colors;
-    if (variant === "outlinePrimary") return c.actionPrimary;
-    if (variant === "secondary" || variant === "surface") return c.border;
-    return bg();
-  };
+
   return (
-    <Button
+    <UiButton
+      theme={buttonTheme()}
+      label={props.label}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
+      variant={mappedVariant()}
+      size={props.compact ? "sm" : "md"}
       disabled={props.disabled}
+      icon={
+        props.icon ? (
+          <AppIcon name={props.icon} size={props.compact ? 15 : 18} color={iconColor()} strokeWidth={2} />
+        ) : undefined
+      }
       onPress={() => {
         hapticLight();
         props.onPress();
       }}
-      style={{
-        backgroundColor: bg(),
-        borderColor: border(),
-        borderWidth: variant === "primary" || variant === "danger" || variant === "subtle" || variant === "dark" || variant === "ghost" ? 0 : 1,
-        borderRadius: props.compact ? 10 : 14,
-        minHeight: props.compact ? 38 : 52,
-        paddingVertical: props.compact ? 8 : 14,
-        paddingHorizontal: props.compact ? 12 : 16,
-        alignItems: "center",
-        justifyContent: "center",
-        flexDirection: "row",
-        gap: 8,
-        opacity: props.disabled && variant !== "primary" ? 0.5 : 1,
-      }}
-    >
-      <If when={props.icon}>
-        {(ic) => <AppIcon name={ic()} size={props.compact ? 15 : 18} color={fg()} strokeWidth={2} />}
-      </If>
-      <Text
-        style={{
-          color: fg(),
-          fontSize: props.compact ? 13 : 15,
-          lineHeight: props.compact ? 17 : 19,
-          fontWeight: "600",
-        }}
-      >
-        {props.label}
-      </Text>
-    </Button>
+    />
   );
 }
 
@@ -488,31 +461,13 @@ export function StatusPill(props: {
   label: string;
   tone?: "primary" | "warning" | "danger" | "neutral";
 }) {
-  const tone = props.tone ?? "neutral";
-  const bg = () => {
-    if (tone === "primary") return appTheme().colors.actionPrimarySubtle;
-    if (tone === "warning") return appTheme().colors.warningMuted;
-    if (tone === "danger") return appTheme().colors.negativeMuted;
-    return appTheme().colors.surfaceMuted;
+  const mappedTone = () => {
+    if (props.tone === "primary") return "positive" as const;
+    if (props.tone === "warning") return "warning" as const;
+    if (props.tone === "danger") return "negative" as const;
+    return "neutral" as const;
   };
-  const fg = () => {
-    if (tone === "primary") return appTheme().colors.onActionPrimarySubtle;
-    if (tone === "warning") return appTheme().colors.warning;
-    if (tone === "danger") return appTheme().colors.negative;
-    return appTheme().colors.textSecondary;
-  };
-  return (
-    <View
-      style={{
-        backgroundColor: bg(),
-        borderRadius: appTheme().radii.pill,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-      }}
-    >
-      <Text style={{ color: fg(), fontSize: 11, fontWeight: "700" }}>{props.label}</Text>
-    </View>
-  );
+  return <UiStatusBadge label={props.label} tone={mappedTone()} />;
 }
 
 export function SelectPill(props: {
@@ -601,56 +556,18 @@ export function SegmentedControl<T extends string>(props: {
   options: { id: T; label: string }[];
   selected: T;
   onSelect: (id: T) => void;
+  accessibilityLabel?: string;
 }) {
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        padding: 4,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: appTheme().colors.separatorSubtle,
-        backgroundColor: appTheme().colors.surface,
-        gap: 2,
+    <UiSegmentedControl
+      accessibilityLabel={props.accessibilityLabel ?? (props.options.map((o) => o.label).join(" / ") || t("common.all"))}
+      segments={props.options.map((o) => ({ key: o.id, label: o.label }))}
+      selectedKey={props.selected}
+      onChange={(k) => {
+        hapticLight();
+        props.onSelect(k as T);
       }}
-    >
-      <Each of={props.options} key={(o) => o.id}>
-        {(opt) => (
-          <Button
-            accessibilityLabel={opt().label}
-            onPress={() => {
-              hapticLight();
-              props.onSelect(opt().id);
-            }}
-            style={{
-              flex: 1,
-              minHeight: 38,
-              borderRadius: 10,
-              alignItems: "center",
-              justifyContent: "center",
-              paddingHorizontal: 8,
-              backgroundColor:
-                props.selected === opt().id
-                  ? appTheme().colors.actionPrimarySubtle
-                  : appTheme().colors.surface,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 14,
-                fontWeight: props.selected === opt().id ? "600" : "500",
-                color:
-                  props.selected === opt().id
-                    ? appTheme().colors.textPrimary
-                    : appTheme().colors.textSecondary,
-              }}
-            >
-              {opt().label}
-            </Text>
-          </Button>
-        )}
-      </Each>
-    </View>
+    />
   );
 }
 
@@ -1149,23 +1066,16 @@ export function TransactionResult(props: {
 
 export function StateView(props: { title: string; message: string; icon?: AppIconName }) {
   return (
-    <View
-      style={{
-        padding: 20,
-        borderRadius: 16,
-        backgroundColor: appTheme().colors.surfaceMuted,
-        alignItems: "center",
-        gap: 6,
-      }}
-    >
-      <If when={props.icon}>
-        {(ic) => <AppIcon name={ic()} size={22} color={appTheme().colors.textTertiary} strokeWidth={1.8} />}
-      </If>
-      <Text style={{ fontSize: 15, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-        {props.title}
-      </Text>
-      <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>{props.message}</Text>
-    </View>
+    <UiStateView
+      title={props.title}
+      description={props.message}
+      tone="empty"
+      icon={
+        props.icon ? (
+          <AppIcon name={props.icon} size={24} color={appTheme().colors.textTertiary} strokeWidth={1.8} />
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -1178,18 +1088,14 @@ export function FieldInput(props: {
 }) {
   const revealed = signal(false);
   return (
-    <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text
-          style={{
-            fontSize: 12,
-            fontWeight: "600",
-            color: appTheme().colors.textSecondary,
-          }}
-        >
-          {props.label}
-        </Text>
-        <If when={Boolean(props.masked)}>
+    <UiField
+      label={props.label}
+      placeholder={props.placeholder}
+      value={props.value}
+      masked={Boolean(props.masked) && !revealed()}
+      onChange={props.onChange}
+      labelTrailing={
+        props.masked ? (
           <Button
             accessibilityLabel={t("common.toggleVisibility", { label: props.label })}
             onPress={() => revealed.set(!revealed())}
@@ -1211,27 +1117,9 @@ export function FieldInput(props: {
               {revealed() ? t("common.hide") : t("common.show")}
             </Text>
           </Button>
-        </If>
-      </View>
-      <Input
-        accessibilityLabel={props.label}
-        placeholder={props.placeholder}
-        value={props.value}
-        masked={Boolean(props.masked) && !revealed()}
-        onChange={(e) => props.onChange(e.value)}
-        style={{
-          borderColor: appTheme().colors.border,
-          borderWidth: 1,
-          borderRadius: 12,
-          paddingVertical: 11,
-          paddingHorizontal: 13,
-          color: appTheme().colors.textPrimary,
-          placeholderColor: appTheme().colors.textTertiary,
-          backgroundColor: appTheme().colors.background,
-          fontSize: 15,
-        }}
-      />
-    </View>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -1377,4 +1265,5 @@ export function StickyBottomBar(props: { children: JSX.Element }) {
   );
 }
 
+export { Divider, InlineMessage, Progress, Screen, Skeleton, Typography };
 export { FresnicaCard as Card, FresnicaButton as PrimaryButton };

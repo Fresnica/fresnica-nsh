@@ -2,7 +2,7 @@
   "name": "Fresnica",
   "id": "com.fresnica.app",
   "version": "0.20.0",
-  "build": 24,
+  "build": 25,
   "capabilities": {
     "clipboard": true,
     "network": {
@@ -151,6 +151,11 @@
     "nsh-scanner": "0.2.0",
     "nsh-privacy-shield": {
       "path": "ext/nsh-privacy-shield"
+    },
+    "fresnica-ui-nsh": {
+      "git": "https://github.com/Fresnica/fresnica-ui-nsh.git",
+      "tag": "v1.1.1",
+      "version": "^1.1.1"
     }
   },
   "theme": {

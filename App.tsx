@@ -4,7 +4,9 @@ import { BackHandler } from "nsh/mobile";
 import { flushQueuedDeepLinks, initDeepLinkListener } from "./src/state/deepLink";
 import { loadWcSessions } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
-import { t } from "./src/i18n";
+import { FresnicaUiProvider, enUS, themes as uiThemes, zhCN, zhTW } from "fresnica-ui-nsh";
+import { toUiNshTheme } from "./src/ui/toUiNshTheme";
+import { locale, t } from "./src/i18n";
 import { AccountDetailsScreen } from "./src/screens/AccountDetailsScreen";
 import { ActivityScreen } from "./src/screens/ActivityScreen";
 import { AssetDetailsScreen } from "./src/screens/AssetDetailsScreen";
@@ -255,7 +257,11 @@ function FresnicaApp() {
     }
   };
 
+  const uiTheme = () => toUiNshTheme(appTheme(), themeMode() === "dark" ? uiThemes.dark : uiThemes.light);
+  const uiLocale = () => (locale() === "zh" ? zhCN : locale() === "zh-TW" ? zhTW : enUS);
+
   return (
+    <FresnicaUiProvider theme={uiTheme()} locale={uiLocale()}>
     <ErrorBoundary
       fallback={(error, reset) => (
         <View
@@ -914,6 +920,7 @@ function FresnicaApp() {
         </View>
       </If>
     </ErrorBoundary>
+    </FresnicaUiProvider>
   );
 }
 
