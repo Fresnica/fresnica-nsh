@@ -1,8 +1,8 @@
 import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
-import { Button, Input, Switch } from "nsh/base";
+import { Button, Input } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
-import { Button as UiButton, Divider, Field as UiField, Header as UiHeader, IconButton as UiIconButton, InlineMessage, ListRow as UiListRow, Modal as UiModal, Progress, Screen, SegmentedControl as UiSegmentedControl, Skeleton, StateView as UiStateView, StatusBadge as UiStatusBadge, Typography, themes as uiThemes } from "fresnica-ui-nsh";
+import { Button as UiButton, Card as UiCard, Chip as UiChip, Dialog as UiDialog, Divider, Field as UiField, Header as UiHeader, IconButton as UiIconButton, InlineMessage, ListRow as UiListRow, Modal as UiModal, Progress, Screen, SearchField as UiSearchField, SegmentedControl as UiSegmentedControl, Skeleton, StateView as UiStateView, StatusBadge as UiStatusBadge, SwitchRow as UiSwitchRow, Toast as UiToast, Typography, themes as uiThemes } from "fresnica-ui-nsh";
 import { toUiNshTheme } from "./toUiNshTheme";
 import { t } from "../i18n";
 import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
@@ -299,34 +299,22 @@ export function SubpageHeader(props: {
 
 export function FresnicaCard(props: { children: JSX.Element; gap?: number; padding?: number }) {
   return (
-    <View
-      style={{
-        backgroundColor: appTheme().colors.surface,
-        borderColor: appTheme().colors.separatorSubtle,
-        borderWidth: 1,
-        borderRadius: appTheme().radii.lg,
-        padding: props.padding ?? 16,
-        gap: props.gap ?? 12,
-      }}
+    <UiCard
+      variant="default"
+      borderColor={appTheme().colors.separatorSubtle}
+      padding={props.padding ?? 16}
+      gap={props.gap ?? 12}
     >
       {props.children}
-    </View>
+    </UiCard>
   );
 }
 
 export function GroupedCard(props: { children: JSX.Element }) {
   return (
-    <View
-      style={{
-        backgroundColor: appTheme().colors.surface,
-        borderColor: appTheme().colors.separatorSubtle,
-        borderWidth: 1,
-        borderRadius: 16,
-        overflow: "hidden",
-      }}
-    >
+    <UiCard variant="grouped" borderColor={appTheme().colors.separatorSubtle}>
       {props.children}
-    </View>
+    </UiCard>
   );
 }
 
@@ -476,29 +464,16 @@ export function SelectPill(props: {
   accessibilityLabel?: string;
 }) {
   return (
-    <Button
+    <UiChip
+      label={props.label}
+      variant="select"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={() => {
         hapticLight();
         props.onPress();
       }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: appTheme().colors.border,
-        backgroundColor: appTheme().colors.surface,
-      }}
-    >
-      <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-        {props.label}
-      </Text>
-      <AppIcon name="chevronDown" size={15} color={appTheme().colors.textSecondary} strokeWidth={2} />
-    </Button>
+      trailing={<AppIcon name="chevronDown" size={15} color={appTheme().colors.textSecondary} strokeWidth={2} />}
+    />
   );
 }
 
@@ -509,46 +484,16 @@ export function SearchBar(props: {
   accessibilityLabel?: string;
 }) {
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        minHeight: 46,
-        paddingHorizontal: 14,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: appTheme().colors.separatorSubtle,
-        backgroundColor: appTheme().colors.surface,
-      }}
-    >
-      <AppIcon name="search" size={18} color={appTheme().colors.textSecondary} strokeWidth={1.9} />
-      <Input
-        accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        placeholder={props.placeholder}
-        value={props.value}
-        onChange={(e) => props.onChange(e.value)}
-        style={{
-          flex: 1,
-          borderWidth: 0,
-          paddingVertical: 8,
-          paddingHorizontal: 0,
-          fontSize: 15,
-          color: appTheme().colors.textPrimary,
-          placeholderColor: appTheme().colors.textTertiary,
-          backgroundColor: appTheme().colors.surface,
-        }}
-      />
-      <If when={props.value.length > 0}>
-        <Button
-          accessibilityLabel={t("common.clearSearch")}
-          onPress={() => props.onChange("")}
-          style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
-        >
-          <AppIcon name="x" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
-        </Button>
-      </If>
-    </View>
+    <UiSearchField
+      value={props.value}
+      placeholder={props.placeholder}
+      onChange={props.onChange}
+      accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
+      clearAccessibilityLabel={t("common.clearSearch")}
+      borderColor={appTheme().colors.separatorSubtle}
+      leading={<AppIcon name="search" size={18} color={appTheme().colors.textSecondary} strokeWidth={1.9} />}
+      clearIcon={<AppIcon name="x" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />}
+    />
   );
 }
 
@@ -578,43 +523,27 @@ export function SelectableChip(props: {
   removable?: boolean;
 }) {
   return (
-    <Button
-      accessibilityLabel={props.label}
+    <UiChip
+      label={props.label}
+      variant="selectable"
+      selected={props.selected}
+      selectedBorderColor={appTheme().colors.actionPrimary}
+      selectedTextColor={appTheme().colors.actionPrimary}
       onPress={() => {
         hapticLight();
         props.onPress();
       }}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        backgroundColor: appTheme().colors.surface,
-        borderColor: props.selected ? appTheme().colors.actionPrimary : appTheme().colors.border,
-        borderWidth: 1,
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        minHeight: 38,
-      }}
-    >
-      <Text
-        style={{
-          color: props.selected ? appTheme().colors.actionPrimary : appTheme().colors.textPrimary,
-          fontSize: 13,
-          fontWeight: "600",
-        }}
-      >
-        {props.label}
-      </Text>
-      <If when={Boolean(props.removable)}>
-        <AppIcon
-          name="x"
-          size={13}
-          color={props.selected ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary}
-          strokeWidth={2.2}
-        />
-      </If>
-    </Button>
+      trailing={
+        props.removable ? (
+          <AppIcon
+            name="x"
+            size={13}
+            color={props.selected ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary}
+            strokeWidth={2.2}
+          />
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -695,58 +624,17 @@ export function AppSwitchRow(props: {
   last?: boolean;
 }) {
   return (
-    <View
-      style={{
-        minHeight: 58,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 11,
-        borderBottomWidth: props.last ? 0 : 1,
-        borderBottomColor: appTheme().colors.separatorSubtle,
-        backgroundColor: appTheme().colors.surface,
+    <UiSwitchRow
+      title={props.title}
+      description={props.subtitle}
+      checked={props.checked}
+      last={props.last}
+      borderBottomColor={appTheme().colors.separatorSubtle}
+      onChange={(next) => {
+        hapticLight();
+        props.onChange(next);
       }}
-    >
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-          {props.title}
-        </Text>
-        <If when={props.subtitle}>
-          {(sub) => (
-            <Text style={{ fontSize: 12, lineHeight: 16, color: appTheme().colors.textSecondary }}>
-              {sub()}
-            </Text>
-          )}
-        </If>
-      </View>
-      <Switch
-        accessibilityLabel={props.title}
-        checked={props.checked}
-        onChange={(e) => {
-          hapticLight();
-          props.onChange(e.checked);
-        }}
-        trackStyle={{
-          width: 48,
-          height: 28,
-          borderRadius: appTheme().radii.pill,
-          padding: 3,
-          justifyContent: "center",
-          alignItems: props.checked ? "flex-end" : "flex-start",
-          backgroundColor: props.checked
-            ? appTheme().colors.actionPrimary
-            : appTheme().colors.border,
-        }}
-        thumbStyle={{
-          width: 22,
-          height: 22,
-          borderRadius: appTheme().radii.pill,
-          backgroundColor: "#FFFFFF",
-        }}
-      />
-    </View>
+    />
   );
 }
 
@@ -771,43 +659,42 @@ export function BottomSheet(props: {
   );
 }
 
+export function AppDialog(props: {
+  open: boolean;
+  title: string;
+  description?: string;
+  role?: "dialog" | "alertdialog";
+  actions?: JSX.Element;
+  onClose: () => void;
+  children?: JSX.Element;
+}) {
+  return (
+    <UiDialog
+      visible={props.open}
+      title={props.title}
+      description={props.description}
+      role={props.role}
+      actions={props.actions}
+      closeAccessibilityLabel={t("common.dismiss")}
+      closeIcon={<AppIcon name="x" size={18} color={appTheme().colors.textSecondary} strokeWidth={2} />}
+      onRequestClose={props.onClose}
+    >
+      {props.children}
+    </UiDialog>
+  );
+}
+
 export function StatusToast(props: { message: string; onDismiss: () => void }) {
   return (
-    <View
-      style={{
-        marginHorizontal: 12,
-        marginVertical: 6,
-        backgroundColor: appTheme().colors.surfaceStrong,
-        borderRadius: 12,
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        borderWidth: 1,
-        borderColor: appTheme().colors.border,
-      }}
-    >
-      <Text
-        style={{
-          flex: 1,
-          fontSize: 13,
-          lineHeight: 18,
-          color: appTheme().colors.onSurfaceStrong,
-          fontWeight: "500",
-        }}
-      >
-        {props.message}
-      </Text>
-      <Button
-        accessibilityLabel={t("common.dismissNotification")}
-        onPress={props.onDismiss}
-        style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
-      >
-        <AppIcon name="x" size={16} color={appTheme().colors.onSurfaceStrongMuted} strokeWidth={2} />
-      </Button>
-    </View>
+    <UiToast
+      message={props.message}
+      onDismiss={props.onDismiss}
+      dismissAccessibilityLabel={t("common.dismissNotification")}
+      surfaceColor={appTheme().colors.surfaceStrong}
+      textColor={appTheme().colors.onSurfaceStrong}
+      dismissIconColor={appTheme().colors.onSurfaceStrongMuted}
+      dismissIcon={<AppIcon name="x" size={16} color={appTheme().colors.onSurfaceStrongMuted} strokeWidth={2} />}
+    />
   );
 }
 
