@@ -205,6 +205,12 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
 
 export const biometricTxSigningEnabled = signal<boolean>(true);
 export const remoteDappIconsEnabled = signal<boolean>(true);
+export const externalTokenImagesEnabled = signal<boolean>(true);
+export const externalAccountAvatarsEnabled = signal<boolean>(false);
+export const avatarConsentAccepted = signal<boolean>(false);
+export const hideHomeBalances = signal<boolean>(false);
+export const themeModePref = signal<"system" | "light" | "dark">("light");
+export const favoriteDappUrls = signal<string[]>([]);
 export const activityFexShortcut = signal<boolean | undefined>(undefined);
 export const screenCaptureProtectionEnabled = signal<boolean>(true);
 export const privacyShieldCaps = signal(getPrivacyShieldCapabilities());
@@ -455,6 +461,12 @@ async function savePrefs(): Promise<void> {
         fiatCurrency: fiatCurrency(),
         biometricTxSigningEnabled: biometricTxSigningEnabled(),
         remoteDappIconsEnabled: remoteDappIconsEnabled(),
+        externalTokenImagesEnabled: externalTokenImagesEnabled(),
+        externalAccountAvatarsEnabled: externalAccountAvatarsEnabled(),
+        avatarConsentAccepted: avatarConsentAccepted(),
+        hideHomeBalances: hideHomeBalances(),
+        themeModePref: themeModePref(),
+        favoriteDappUrls: favoriteDappUrls(),
         activityFexShortcut: activityFexShortcut(),
         screenCaptureProtectionEnabled: screenCaptureProtectionEnabled(),
         hapticsEnabled: hapticsEnabled(),
@@ -657,6 +669,12 @@ export async function bootstrapWallet(): Promise<void> {
         fiatCurrency?: FiatCurrency;
         biometricTxSigningEnabled?: boolean;
         remoteDappIconsEnabled?: boolean;
+        externalTokenImagesEnabled?: boolean;
+        externalAccountAvatarsEnabled?: boolean;
+        avatarConsentAccepted?: boolean;
+        hideHomeBalances?: boolean;
+        themeModePref?: "system" | "light" | "dark";
+        favoriteDappUrls?: string[];
         activityFexShortcut?: boolean;
         screenCaptureProtectionEnabled?: boolean;
         hapticsEnabled?: boolean;
@@ -695,6 +713,24 @@ export async function bootstrapWallet(): Promise<void> {
       }
       if (typeof parsed.remoteDappIconsEnabled === "boolean") {
         remoteDappIconsEnabled.set(parsed.remoteDappIconsEnabled);
+      }
+      if (typeof parsed.externalTokenImagesEnabled === "boolean") {
+        externalTokenImagesEnabled.set(parsed.externalTokenImagesEnabled);
+      }
+      if (typeof parsed.externalAccountAvatarsEnabled === "boolean") {
+        externalAccountAvatarsEnabled.set(parsed.externalAccountAvatarsEnabled);
+      }
+      if (typeof parsed.avatarConsentAccepted === "boolean") {
+        avatarConsentAccepted.set(parsed.avatarConsentAccepted);
+      }
+      if (typeof parsed.hideHomeBalances === "boolean") {
+        hideHomeBalances.set(parsed.hideHomeBalances);
+      }
+      if (parsed.themeModePref === "system" || parsed.themeModePref === "light" || parsed.themeModePref === "dark") {
+        themeModePref.set(parsed.themeModePref);
+      }
+      if (Array.isArray(parsed.favoriteDappUrls)) {
+        favoriteDappUrls.set(parsed.favoriteDappUrls.filter((x): x is string => typeof x === "string"));
       }
       if (typeof parsed.hapticsEnabled === "boolean") {
         hapticsEnabled.set(parsed.hapticsEnabled);
@@ -1556,6 +1592,9 @@ export function hydrateCachedWalletState(net?: NetworkId, walletName?: string): 
     let hit = false;
     if (parsed.balances) {
       balanceSnapshot.set({ ...parsed.balances, fromCache: true });
+      for (const a of parsed.balances.assets ?? []) {
+        if (a.identity && a.identity !== "XLM") requestTokenIcon(a.identity);
+      }
       hit = true;
     }
     if (parsed.history?.operations) {
@@ -1594,78 +1633,86 @@ export async function refreshHorizon(opts?: { force?: boolean }): Promise<void> 
   // Fetch balances and history in parallel (non-blocking SWR background refresh)
   const histPromise = b.fetchHistory(reqNet, reqName, 20).catch(() => null);
   try {
-    const balRaw = await b.fetchBalances(reqNet, reqName);
-    if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
-      return;
-    }
-    const bal = JSON.parse(balRaw) as BalanceSnapshot;
-    balanceSnapshot.set(bal);
-    horizonHealth.set(classifyHorizonHealth(bal, activeHorizonUrl()));
-    if (bal.fromCache && bal.warning) {
-      statusBanner.set(t("wallet.statusOfflineCache", { warning: bal.warning }));
-    } else {
-      statusBanner.set(t("wallet.statusSyncedXlm", { amount: bal.xlmBalance }));
-    }
-    logEvent("horizon", `Synced ${w.name}: ${bal.xlmBalance} XLM`);
-    if (storagePersistent() || hasCustomXlmQuoteFetcher()) {
-      void refreshXlmQuote(false);
-    }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const lower = msg.toLowerCase();
-    if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
-      return;
-    }
-    if (lower.includes("404") || lower.includes("not found") || lower.includes("does not exist")) {
-      balanceSnapshot.set({
-        exists: false,
-        fromCache: false,
-        sequence: "0",
-        subentryCount: 0,
-        xlmBalance: "0",
-        assets: [],
-      });
-      horizonHealth.set({
-        status: "online",
-        primaryEndpoint: activeHorizonUrl(),
-        servedEndpoint: activeHorizonUrl(),
-        failoverUsed: false,
-        error: null,
-        updatedAt: Date.now(),
-      });
-      statusBanner.set(t("wallet.statusUnfunded", { addr: shortAddress(w.address), net: network() }));
-    } else {
-      horizonHealth.set({
-        status: "offline",
-        primaryEndpoint: activeHorizonUrl(),
-        servedEndpoint: null,
-        failoverUsed: false,
-        error: msg,
-        updatedAt: Date.now(),
-      });
-      errorBanner.set(msg);
-      statusBanner.set(null);
-      logEvent("horizon", msg, "error");
+    try {
+      const balRaw = await b.fetchBalances(reqNet, reqName);
+      if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
+        return;
+      }
+      const bal = JSON.parse(balRaw) as BalanceSnapshot;
+      balanceSnapshot.set(bal);
+      for (const a of bal.assets ?? []) {
+        if (a.identity && a.identity !== "XLM") requestTokenIcon(a.identity);
+      }
+      horizonHealth.set(classifyHorizonHealth(bal, activeHorizonUrl()));
+      if (bal.fromCache && bal.warning) {
+        statusBanner.set(t("wallet.statusOfflineCache", { warning: bal.warning }));
+      } else {
+        statusBanner.set(t("wallet.statusSyncedXlm", { amount: bal.xlmBalance }));
+      }
+      logEvent("horizon", `Synced ${w.name}: ${bal.xlmBalance} XLM`);
+      if (storagePersistent() || hasCustomXlmQuoteFetcher()) {
+        void refreshXlmQuote(false);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const lower = msg.toLowerCase();
+      if (reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
+        return;
+      }
+      if (lower.includes("404") || lower.includes("not found") || lower.includes("does not exist")) {
+        balanceSnapshot.set({
+          exists: false,
+          fromCache: false,
+          sequence: "0",
+          subentryCount: 0,
+          xlmBalance: "0",
+          assets: [],
+        });
+        horizonHealth.set({
+          status: "online",
+          primaryEndpoint: activeHorizonUrl(),
+          servedEndpoint: activeHorizonUrl(),
+          failoverUsed: false,
+          error: null,
+          updatedAt: Date.now(),
+        });
+        statusBanner.set(t("wallet.statusUnfunded", { addr: shortAddress(w.address), net: network() }));
+      } else {
+        horizonHealth.set({
+          status: "offline",
+          primaryEndpoint: activeHorizonUrl(),
+          servedEndpoint: null,
+          failoverUsed: false,
+          error: msg,
+          updatedAt: Date.now(),
+        });
+        errorBanner.set(msg);
+        statusBanner.set(null);
+        logEvent("horizon", msg, "error");
+        return;
+      }
+    } finally {
       if (reqEpoch === scopeEpoch) balanceLoading.set(false);
-      return;
     }
-  }
 
-  try {
-    const histRaw = await histPromise;
-    if (!histRaw || reqEpoch !== scopeEpoch || network() !== reqNet || selectedWallet()?.name !== reqName) {
-      return;
+    try {
+      const histRaw = await histPromise;
+      if (histRaw && reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+        const hist = JSON.parse(histRaw) as HistorySnapshot;
+        historyOps.set(hist.operations);
+      } else if (!histRaw && reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName && !balanceSnapshot()?.exists) {
+        historyOps.set([]);
+      }
+    } catch {
+      if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
+        historyOps.set([]);
+      }
     }
-    const hist = JSON.parse(histRaw) as HistorySnapshot;
-    historyOps.set(hist.operations);
-  } catch {
-    if (reqEpoch === scopeEpoch && network() === reqNet && selectedWallet()?.name === reqName) {
-      historyOps.set([]);
+    if (reqEpoch === scopeEpoch && network() === reqNet) {
+      pendingTxs.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
     }
-  }
-  if (reqEpoch === scopeEpoch && network() === reqNet) {
-    pendingTxs.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
-    balanceLoading.set(false);
+  } finally {
+    if (reqEpoch === scopeEpoch) balanceLoading.set(false);
   }
 }
 
@@ -2305,10 +2352,49 @@ export function removeContact(name: string): void {
 
 const inFlightTokenIcons = new Set<string>();
 
+/** Automatically resolves a token icon via explicit URL, redb cache, curated catalog, or issuer stellar.toml. */
+export function requestTokenIcon(identity: string, explicitImageUrl?: string | null): void {
+  if (!identity || identity === "XLM" || identity === "native:XLM") return;
+  if (!externalTokenImagesEnabled()) return;
+  if (tokenIconCache()[identity]) return;
+  if (explicitImageUrl && explicitImageUrl.startsWith("https://")) {
+    void ensureTokenIcon(identity, explicitImageUrl);
+    return;
+  }
+  const colonIdx = identity.indexOf(":");
+  if (colonIdx <= 0) return;
+  const code = identity.slice(0, colonIdx).trim();
+  const issuer = identity.slice(colonIdx + 1).trim();
+  if (!code || !issuer.startsWith("G") || issuer.length !== 56) return;
+  if (inFlightTokenIcons.has(identity)) return;
+  try {
+    const cached = getBridge().getCachedResolvedTokenIcon(network(), code, issuer);
+    if (cached && cached.startsWith("data:image/")) {
+      tokenIconCache.set({ ...tokenIconCache(), [identity]: cached });
+      return;
+    }
+  } catch {
+    // Ignore cache read miss
+  }
+  inFlightTokenIcons.add(identity);
+  const net = network();
+  void getBridge()
+    .resolveTokenIcon(net, code, issuer)
+    .then((uri) => {
+      if (uri && uri.startsWith("data:image/")) {
+        tokenIconCache.set({ ...tokenIconCache(), [identity]: uri });
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      inFlightTokenIcons.delete(identity);
+    });
+}
+
 /** Fetches, sanitizes, and caches a remote token icon in redb (R5). */
 export async function ensureTokenIcon(identity: string, imageUrl?: string | null): Promise<string | null> {
   if (!identity || identity === "XLM" || !imageUrl || !imageUrl.startsWith("https://")) return null;
-  if (!remoteDappIconsEnabled()) return null;
+  if (!externalTokenImagesEnabled()) return null;
   const existing = tokenIconCache()[identity];
   if (existing) return existing;
   if (inFlightTokenIcons.has(identity)) return null;
@@ -2350,6 +2436,45 @@ export async function preflightDappTx(xdrBase64: string): Promise<DappTxPrefligh
 
 export async function setActivityFexShortcut(enabled: boolean): Promise<void> {
   activityFexShortcut.set(enabled);
+  await savePrefs();
+}
+
+export async function setExternalTokenImagesEnabled(enabled: boolean): Promise<void> {
+  externalTokenImagesEnabled.set(enabled);
+  await savePrefs();
+}
+
+export async function setExternalAccountAvatarsEnabled(enabled: boolean, consentAccepted = false): Promise<void> {
+  if (consentAccepted) avatarConsentAccepted.set(true);
+  externalAccountAvatarsEnabled.set(enabled);
+  await savePrefs();
+}
+
+export async function setHideHomeBalances(hidden: boolean): Promise<void> {
+  hideHomeBalances.set(hidden);
+  await savePrefs();
+}
+
+export async function setThemeModePref(next: "system" | "light" | "dark"): Promise<void> {
+  themeModePref.set(next);
+  const resolved: ThemeMode = next === "system" ? "light" : next;
+  themeMode.set(resolved);
+  accentTheme.set("emerald");
+  syncNshTheme();
+  await savePrefs();
+}
+
+export async function toggleFavoriteDappUrl(url: string): Promise<void> {
+  const clean = url.trim();
+  if (!clean) return;
+  const cur = favoriteDappUrls();
+  const exists = cur.includes(clean);
+  favoriteDappUrls.set(exists ? cur.filter((u) => u !== clean) : [clean, ...cur]);
+  await savePrefs();
+}
+
+export async function clearRecentDappUrls(): Promise<void> {
+  recentDappUrls.set([]);
   await savePrefs();
 }
 

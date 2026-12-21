@@ -3195,6 +3195,96 @@ impl FresnicaBridge {
     }
 
     /// Fetches, sanitizes, and caches a remote token icon in `redb` (R5).
+    /// Synchronously reads a previously resolved token icon (`stellar.toml` / catalog) from `redb`.
+    pub fn get_cached_resolved_token_icon(
+        &self,
+        network: String,
+        code: String,
+        issuer: String,
+    ) -> Result<String, String> {
+        let key = format!("token_resolved:{}:{}:{}", network.trim(), code.trim(), issuer.trim());
+        if let Some(raw) = self.inner.dapp_store.get_cache(&key)? {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                    if uri.starts_with("data:image/") {
+                        return Ok(uri.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(String::new())
+    }
+
+    /// Resolves a classic token icon via `redb` cache -> curated catalog -> Horizon issuer `stellar.toml`.
+    pub async fn resolve_token_icon(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        code: String,
+        issuer: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let net = network.trim().to_owned();
+            let code = code.trim().to_owned();
+            let issuer = issuer.trim().to_owned();
+            let key = format!("token_resolved:{net}:{code}:{issuer}");
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+
+            if let Ok(Some(raw)) = inner.dapp_store.get_cache(&key) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
+                        if uri.starts_with("data:image/") {
+                            return Ok(uri.to_owned());
+                        }
+                    }
+                    if let Some(missing_at) = val.get("missingAt").and_then(serde_json::Value::as_u64) {
+                        if now_ms.saturating_sub(missing_at) < 10 * 60 * 1000 {
+                            return Ok(String::new());
+                        }
+                    }
+                }
+            }
+
+            let identity = format!("{code}:{issuer}");
+            if let Ok(client) = inner.build_client(&net) {
+                if let Ok(snap) = client.asset_catalog(50, false) {
+                    if let Some(entry) = snap.entries.iter().find(|e| e.identity == identity) {
+                        if let Some(img_url) = entry.image.as_deref() {
+                            if let Ok(uri) = ops::fetch_and_encode_dapp_icon(img_url) {
+                                let rec = json!({ "uri": uri, "savedAt": now_ms, "source": "catalog" }).to_string();
+                                let _ = inner.dapp_store.set_cache(&key, &rec);
+                                return Ok(uri);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Ok(candidates) = inner.candidate_horizons(&net) {
+                for hz in candidates {
+                    match ops::resolve_stellar_toml_token_icon(&hz, &code, &issuer) {
+                        Ok(Some(uri)) => {
+                            let rec = json!({ "uri": uri, "savedAt": now_ms, "source": "stellar.toml" }).to_string();
+                            let _ = inner.dapp_store.set_cache(&key, &rec);
+                            return Ok(uri);
+                        }
+                        Ok(None) => break,
+                        Err(_) => continue,
+                    }
+                }
+            }
+
+            let miss = json!({ "missingAt": now_ms }).to_string();
+            let _ = inner.dapp_store.set_cache(&key, &miss);
+            Ok(String::new())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
     pub async fn fetch_token_icon(
         this: Instance<FresnicaBridge>,
         icon_url: String,

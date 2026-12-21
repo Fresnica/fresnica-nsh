@@ -1,12 +1,17 @@
-import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, computed, signal } from "nsh";
 import { Button } from "nsh/base";
+import { FresnicaQr } from "fresnica/native";
+import { Share } from "nsh-extra";
 import { t } from "../i18n";
 import {
+  addAssetSheetOpen,
   homeStack,
   networkSheetOpen,
+  receiveSheetOpen,
   selectedAssetIdentity,
   sendPrefillAsset,
   swapPrefillAsset,
+  swapSelectSourceMode,
 } from "../state/navigation";
 import { filterHomeAssetBalances } from "../core/homeAssetFilters";
 import { formatContractBalance } from "../core/ref/contractAssets";
@@ -21,8 +26,10 @@ import {
   claimableBalances,
   contractTokens,
   deferPendingBackup,
+  developerMode,
   discreetMode,
   estimateFiat,
+  hideHomeBalances,
   favoriteAssetKeys,
   fetchClaimableBalances,
   fetchLiquidityPools,
@@ -43,12 +50,15 @@ import {
   prepareCancelOfferOp,
   prepareClaimBalanceOp,
   prepareLpWithdrawOp,
+  refreshContractToken,
   refreshHorizon,
+  removeContractToken,
   selectedWallet,
-  setDiscreet,
+  setHideHomeBalances,
   setHomeAssetFilters,
   shortAddress,
   statusBanner,
+  trackContractToken,
   submitCustomTxOp,
   submitCustomTxWithBiometrics,
   submitOfferOp,
@@ -58,8 +68,8 @@ import {
   verifyPendingBackup,
   walletDisplayName,
   xlmQuote,
-  homeNetworkBadgeLabel,
   horizonDotColor,
+  networkBadgeLabel,
 } from "../state/wallet";
 import type { CustomTxReview, OfferReview } from "../types";
 import {
@@ -81,9 +91,11 @@ import {
   hapticLight,
   showReserveValue,
 } from "../ui/components";
+import { AddAssetSheet } from "../ui/AddAssetSheet";
+import { CopyAddressButton } from "../ui/components";
 import { OnboardingScreen } from "./OnboardingScreen";
 
-type HomeCategory = "assets" | "claimable" | "pools" | "offers";
+type HomeCategory = "assets" | "claimable" | "pools" | "contracts";
 
 function QuickActionCard(props: {
   icon: AppIconName;
@@ -164,6 +176,17 @@ export function HomeScreen() {
   const lpAmount = signal("1");
   const lpMinA = signal("0");
   const lpMinB = signal("0");
+  const contractInput = signal("");
+  const contractError = signal<string | null>(null);
+  const receiveQrUri = computed(() => {
+    const addr = selectedWallet()?.address;
+    if (!addr || !receiveSheetOpen()) return null;
+    try {
+      return FresnicaQr.generateSvgDataUri(addr, 200);
+    } catch {
+      return null;
+    }
+  });
 
   const isActivated = computed(() => {
     const snap = balanceSnapshot();
@@ -176,7 +199,7 @@ export function HomeScreen() {
     const cat = category();
     if (cat === "claimable") return t("home.claimable");
     if (cat === "pools") return t("home.pools");
-    if (cat === "offers") return t("home.offers");
+    if (cat === "contracts") return t("home.contracts");
     return t("home.assets");
   });
 
@@ -184,14 +207,14 @@ export function HomeScreen() {
     const snap = balanceSnapshot();
     if (!snap || !snap.exists) return [];
     const base = snap.assets.filter((b) => b.identity !== "XLM");
-    const activeFilters = discreetMode()
+    const activeFilters = hideHomeBalances()
       ? { ...homeAssetFilters(), hideZero: false }
       : homeAssetFilters();
     return filterHomeAssetBalances(base, activeFilters, favoriteAssetKeys());
   });
 
   const nativeFiatText = computed(() => {
-    if (discreetMode()) return null;
+    if (hideHomeBalances()) return null;
     const snap = balanceSnapshot();
     const q = xlmQuote();
     if (!snap || !snap.exists || !q) return null;
@@ -222,8 +245,6 @@ export function HomeScreen() {
       await fetchClaimableBalances().catch(() => {});
     } else if (next === "pools") {
       await fetchLiquidityPools().catch(() => {});
-    } else if (next === "offers") {
-      await fetchOpenOffers().catch(() => {});
     }
   };
 
@@ -309,7 +330,7 @@ export function HomeScreen() {
         brand={true}
         trailing={
           <Button
-            accessibilityLabel={homeNetworkBadgeLabel()}
+            accessibilityLabel={networkBadgeLabel()}
             onPress={() => {
               hapticLight();
               networkSheetOpen.set(true);
@@ -338,7 +359,7 @@ export function HomeScreen() {
                 color: appTheme().colors.textPrimary,
               }}
             >
-              {homeNetworkBadgeLabel()}
+              {networkBadgeLabel()}
             </Text>
             <AppIcon
               name="chevronDown"
@@ -408,7 +429,7 @@ export function HomeScreen() {
                         color: appTheme().colors.textSecondary,
                       }}
                     >
-                      {shortAddress(wallet().address)}
+                      {discreetMode() ? "••••••" : shortAddress(wallet().address)}
                     </Text>
                   </View>
                   <AppIcon
@@ -495,17 +516,20 @@ export function HomeScreen() {
                     label={t("home.swap")}
                     variant="primary"
                     disabled={!canSign() || !isActivated()}
-                    onPress={() => homeStack.push("swap")}
+                    onPress={() => {
+                      swapSelectSourceMode.set(false);
+                      homeStack.push("swap");
+                    }}
                   />
                   <QuickActionCard
                     icon="arrowDownLeft"
                     label={t("home.receive")}
                     variant="outlinePrimary"
-                    onPress={() => homeStack.push("request")}
+                    onPress={() => receiveSheetOpen.set(true)}
                   />
                 </View>
 
-                {/* Section Header: Assets ⌄   [eye] [filter] */}
+                {/* Section Header: Assets ⌄ [clock N]   [+ Add] [filter] */}
                 <View
                   style={{
                     flexDirection: "row",
@@ -514,57 +538,96 @@ export function HomeScreen() {
                     paddingTop: 4,
                   }}
                 >
-                  <Button
-                    accessibilityLabel={categoryLabel()}
-                    onPress={() => {
-                      hapticLight();
-                      categorySheetOpen.set(true);
-                    }}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingVertical: 6,
-                    }}
-                  >
-                    <Text
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Button
+                      accessibilityLabel={categoryLabel()}
+                      onPress={() => {
+                        hapticLight();
+                        categorySheetOpen.set(true);
+                      }}
                       style={{
-                        fontSize: 18,
-                        lineHeight: 22,
-                        fontWeight: "700",
-                        color: appTheme().colors.textPrimary,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingVertical: 6,
                       }}
                     >
-                      {categoryLabel()}
-                    </Text>
-                    <AppIcon
-                      name="chevronDown"
-                      size={17}
-                      color={appTheme().colors.textPrimary}
-                      strokeWidth={2}
-                    />
-                  </Button>
-
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                    <IconButton
-                      icon={discreetMode() ? "eye" : "eyeOff"}
-                      size={19}
-                      color={appTheme().colors.textSecondary}
-                      accessibilityLabel={t("home.toggleDiscreet")}
-                      onPress={() => void setDiscreet(!discreetMode())}
-                    />
-                    <IconButton
-                      icon="listFilter"
-                      size={20}
-                      color={
-                        homeAssetFilters().starredOnly || homeAssetFilters().hideZero
-                          ? appTheme().colors.actionPrimary
-                          : appTheme().colors.textPrimary
-                      }
-                      accessibilityLabel={t("home.assetFilters")}
-                      onPress={() => filtersSheetOpen.set(true)}
-                    />
+                      <Text
+                        style={{
+                          fontSize: 18,
+                          lineHeight: 22,
+                          fontWeight: "700",
+                          color: appTheme().colors.textPrimary,
+                        }}
+                      >
+                        {categoryLabel()}
+                      </Text>
+                      <AppIcon
+                        name="chevronDown"
+                        size={17}
+                        color={appTheme().colors.textPrimary}
+                        strokeWidth={2}
+                      />
+                    </Button>
+                    <If when={category() === "assets" && claimableBalances().length > 0}>
+                      <Button
+                        accessibilityLabel={`${t("home.claimable")} ${claimableBalances().length}`}
+                        onPress={() => void loadCategory("claimable")}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 4,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: appTheme().colors.actionPrimarySubtle,
+                        }}
+                      >
+                        <AppIcon name="clock" size={13} color={appTheme().colors.actionPrimary} />
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.actionPrimary }}>
+                          {String(claimableBalances().length)}
+                        </Text>
+                      </Button>
+                    </If>
                   </View>
+
+                  <If when={category() === "assets"}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <If when={canSign() && isActivated()}>
+                        <Button
+                          accessibilityLabel={t("home.addAsset")}
+                          onPress={() => {
+                            hapticLight();
+                            addAssetSheetOpen.set(true);
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                            borderRadius: 8,
+                          }}
+                        >
+                          <AppIcon name="plus" size={17} color={appTheme().colors.actionPrimary} />
+                          <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.actionPrimary }}>
+                            {t("home.assetsAdd")}
+                          </Text>
+                        </Button>
+                      </If>
+                      <IconButton
+                        icon="listFilter"
+                        size={19}
+                        color={
+                          homeAssetFilters().starredOnly || (!hideHomeBalances() && homeAssetFilters().hideZero)
+                            ? appTheme().colors.actionPrimary
+                            : appTheme().colors.textSecondary
+                        }
+                        accessibilityLabel={t("home.assetOptionsTitle")}
+                        onPress={() => filtersSheetOpen.set(true)}
+                      />
+                    </View>
+                  </If>
                 </View>
 
                 {/* Syncing account card (avoid flashing "not activated" while loading) */}
@@ -664,7 +727,7 @@ export function HomeScreen() {
                               color: appTheme().colors.textPrimary,
                             }}
                           >
-                            {discreetMode()
+                            {hideHomeBalances()
                               ? "••••"
                               : formatDisplayAmount(balanceSnapshot()?.xlmBalance ?? "0")}
                           </Text>
@@ -699,7 +762,7 @@ export function HomeScreen() {
                                 color: appTheme().colors.textPrimary,
                               }}
                             >
-                              {discreetMode() ? "••••" : formatDisplayAmount(asset().balance)}
+                              {hideHomeBalances() ? "••••" : formatDisplayAmount(asset().balance)}
                             </Text>
                           }
                           onPress={() => selectedAssetIdentity.set(asset().identity)}
@@ -709,8 +772,94 @@ export function HomeScreen() {
                   </GroupedCard>
                 </If>
 
-                {/* Tracked Soroban Contract Tokens */}
-                <If when={category() === "assets" && contractTokens().length > 0}>
+                {/* Dedicated Soroban Contract Assets Panel (ref-mobile ContractAssetsPanel) */}
+                <If when={category() === "contracts"}>
+                  <View style={{ gap: 12 }}>
+                    <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                      <View style={{ flex: 1 }}>
+                        <FieldInput
+                          label={t("assets.contractId")}
+                          placeholder="C..."
+                          value={contractInput()}
+                          onChange={(v) => contractInput.set(v)}
+                        />
+                      </View>
+                      <FresnicaButton
+                        label={t("home.assetsAdd")}
+                        compact={true}
+                        disabled={busy() || !contractInput().trim()}
+                        onPress={() => {
+                          contractError.set(null);
+                          busy.set(true);
+                          void trackContractToken(contractInput().trim())
+                            .then(() => contractInput.set(""))
+                            .catch((err) => contractError.set(err instanceof Error ? err.message : String(err)))
+                            .finally(() => busy.set(false));
+                        }}
+                      />
+                    </View>
+                    <If when={contractError()}>
+                      {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
+                    </If>
+                    <If
+                      when={contractTokens().length > 0}
+                      else={
+                        <StateView
+                          icon="layers"
+                          title={t("home.contracts")}
+                          message={t("assets.contractEmptyDesc")}
+                        />
+                      }
+                    >
+                      <GroupedCard>
+                        <Each of={contractTokens()} key={(tok) => tok.contractId}>
+                          {(tok, idx) => {
+                            const balObj = tok().balance;
+                            const formatted = balObj
+                              ? formatContractBalance(balObj.baseUnits, tok().metadata.decimals)
+                              : undefined;
+                            const display = hideHomeBalances()
+                              ? "••••"
+                              : formatted
+                                ? formatDisplayAmount(formatted)
+                                : t("assets.balanceUnavailable");
+                            return (
+                              <ListRow
+                                leading={<TokenAvatar identity={`${tok().metadata.symbol}:${tok().contractId}`} size={40} />}
+                                title={tok().metadata.symbol}
+                                subtitle={`${tok().metadata.name} · ${shortAddress(tok().contractId)}`}
+                                last={idx() === contractTokens().length - 1}
+                                trailing={
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                    <Text style={{ fontSize: 15, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+                                      {display}
+                                    </Text>
+                                    <IconButton
+                                      icon="refreshCw"
+                                      size={15}
+                                      color={appTheme().colors.textSecondary}
+                                      accessibilityLabel={t("common.refresh")}
+                                      onPress={() => void refreshContractToken(tok().contractId)}
+                                    />
+                                    <IconButton
+                                      icon="trash2"
+                                      size={15}
+                                      color={appTheme().colors.negative}
+                                      accessibilityLabel={t("common.remove")}
+                                      onPress={() => void removeContractToken(tok().contractId)}
+                                    />
+                                  </View>
+                                }
+                              />
+                            );
+                          }}
+                        </Each>
+                      </GroupedCard>
+                    </If>
+                  </View>
+                </If>
+
+                <If when={false}>
                   <View style={{ gap: 8 }}>
                     <Text
                       style={{
@@ -729,7 +878,7 @@ export function HomeScreen() {
                           const formatted = balObj
                             ? formatContractBalance(balObj.baseUnits, tok().metadata.decimals)
                             : undefined;
-                          const display = discreetMode()
+                          const display = hideHomeBalances()
                             ? "••••"
                             : formatted
                               ? formatDisplayAmount(formatted)
@@ -846,8 +995,8 @@ export function HomeScreen() {
                   </View>
                 </If>
 
-                {/* Open offers */}
-                <If when={category() === "offers"}>
+                {/* Open offers (kept unreachable; Orders row routes to MarketsScreen) */}
+                <If when={false}>
                   <View style={{ gap: 10 }}>
                     <If
                       when={openOffers().length > 0}
@@ -903,7 +1052,7 @@ export function HomeScreen() {
         </View>
       </Scroll>
 
-      {/* Category Picker Sheet */}
+      {/* Category Picker Sheet (1:1 with ref-mobile AssetCategoryDialog) */}
       <BottomSheet
         open={categorySheetOpen()}
         title={t("home.categoryTitle")}
@@ -913,26 +1062,139 @@ export function HomeScreen() {
           <ListRow
             title={t("home.assets")}
             selected={category() === "assets"}
+            trailing={
+              <If when={category() === "assets"}>
+                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+              </If>
+            }
             onPress={() => void loadCategory("assets")}
           />
-          <ListRow
-            title={t("home.claimable")}
-            selected={category() === "claimable"}
-            onPress={() => void loadCategory("claimable")}
-          />
+          <If when={developerMode() || claimableBalances().length > 0}>
+            <ListRow
+              title={t("home.claimable")}
+              selected={category() === "claimable"}
+              trailing={
+                <If when={category() === "claimable"}>
+                  <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+                </If>
+              }
+              onPress={() => void loadCategory("claimable")}
+            />
+          </If>
           <ListRow
             title={t("home.pools")}
             selected={category() === "pools"}
+            trailing={
+              <If when={category() === "pools"}>
+                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+              </If>
+            }
             onPress={() => void loadCategory("pools")}
           />
           <ListRow
-            title={t("home.offers")}
-            selected={category() === "offers"}
+            title={t("home.contracts")}
+            selected={category() === "contracts"}
+            trailing={
+              <If when={category() === "contracts"}>
+                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+              </If>
+            }
+            onPress={() => void loadCategory("contracts")}
+          />
+          <ListRow
+            title={t("home.orders")}
+            navigation={true}
             last={true}
-            onPress={() => void loadCategory("offers")}
+            onPress={() => {
+              categorySheetOpen.set(false);
+              homeStack.push("markets");
+            }}
           />
         </GroupedCard>
       </BottomSheet>
+
+      {/* Receive Sheet (1:1 with ref-mobile ReceiveSheet) */}
+      <BottomSheet
+        open={receiveSheetOpen()}
+        title={t("home.receive")}
+        onClose={() => receiveSheetOpen.set(false)}
+      >
+        <If when={selectedWallet()}>
+          {(w) => (
+            <View style={{ gap: 14, alignItems: "center" }}>
+              <View style={{ alignItems: "center", gap: 4 }}>
+                <Text style={{ fontSize: 17, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                  {walletDisplayName(w())}
+                </Text>
+                <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+                  {network() === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull")}
+                </Text>
+              </View>
+              <If when={receiveQrUri()}>
+                {(uri) => (
+                  <View
+                    style={{
+                      padding: 16,
+                      borderRadius: 16,
+                      backgroundColor: "#FFFFFF",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Image src={uri()} style={{ width: 200, height: 200 }} />
+                  </View>
+                )}
+              </If>
+              <View
+                style={{
+                  width: "100%",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: appTheme().colors.surfaceMuted,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: 12,
+                    lineHeight: 17,
+                    color: appTheme().colors.textPrimary,
+                  }}
+                >
+                  {w().address}
+                </Text>
+                <CopyAddressButton address={w().address} />
+              </View>
+              <View style={{ width: "100%", gap: 8 }}>
+                <FresnicaButton
+                  label={t("receive.createRequestLink")}
+                  onPress={() => {
+                    receiveSheetOpen.set(false);
+                    homeStack.push("request");
+                  }}
+                />
+                <FresnicaButton
+                  label={t("receive.shareAddress")}
+                  variant="secondary"
+                  icon="share2"
+                  onPress={() => {
+                    void Share.show({ title: t("home.receive"), text: w().address }).catch(() => {
+                      void Clipboard.writeText(w().address);
+                      statusBanner.set(t("common.copied"));
+                    });
+                  }}
+                />
+              </View>
+            </View>
+          )}
+        </If>
+      </BottomSheet>
+
+      <AddAssetSheet />
 
       {/* Backup Verification Sheet */}
       <BottomSheet
@@ -1054,7 +1316,7 @@ export function HomeScreen() {
             const isStarred = !isNative && favoriteAssetKeys().includes(id());
             const reserveRows = bd
               ? [
-                  { label: t("asset.totalBalance"), value: discreetMode() ? "••••" : `${formatDisplayAmount(bd.total)} XLM` },
+                  { label: t("asset.totalBalance"), value: hideHomeBalances() ? "••••" : `${formatDisplayAmount(bd.total)} XLM` },
                   { label: t("asset.baseReserve"), value: `${formatDisplayAmount(bd.accountMinimum)} XLM` },
                   { label: `${t("asset.subentryReserve")} (${bd.subentryCount + bd.numSponsoring} × 0.5)`, value: `${formatDisplayAmount(bd.grossEntryReserve)} XLM` },
                   ...(bd.numSponsored > 0
@@ -1063,7 +1325,7 @@ export function HomeScreen() {
                   ...(bd.sellingLiabilities !== "0.0000000"
                     ? [{ label: t("asset.sellingLiabilities"), value: `${formatDisplayAmount(bd.sellingLiabilities)} XLM` }]
                     : []),
-                  { label: t("asset.availableToSpend"), value: discreetMode() ? "••••" : `${formatDisplayAmount(bd.available)} XLM` },
+                  { label: t("asset.availableToSpend"), value: hideHomeBalances() ? "••••" : `${formatDisplayAmount(bd.available)} XLM` },
                 ]
               : [];
             return (
@@ -1075,7 +1337,7 @@ export function HomeScreen() {
                       {isNative ? "XLM · Stellar Lumens" : code}
                     </Text>
                     <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                      {discreetMode() ? "••••" : `${formatDisplayAmount(bal)} ${code}`}
+                      {hideHomeBalances() ? "••••" : `${formatDisplayAmount(bal)} ${code}`}
                     </Text>
                   </View>
                   <If when={!isNative}>
@@ -1104,7 +1366,7 @@ export function HomeScreen() {
                         rows={[
                           {
                             label: t("asset.availableToSpend"),
-                            value: discreetMode()
+                            value: hideHomeBalances()
                               ? "••••"
                               : creditAvail?.available
                                 ? `${formatDisplayAmount(creditAvail.available)} ${code}`
@@ -1209,45 +1471,44 @@ export function HomeScreen() {
         </If>
       </BottomSheet>
 
-      {/* Home Asset Filters Sheet (aligned with official HomeAssetFiltersSheet) */}
+      {/* Home Asset Options Sheet (1:1 with ref-mobile HomeAssetFiltersSheet) */}
       <BottomSheet
         open={filtersSheetOpen()}
-        title={t("home.assetFilters")}
+        title={t("home.assetOptionsTitle")}
         onClose={() => filtersSheetOpen.set(false)}
       >
         <GroupedCard>
           <ListRow
+            leading={<AppIcon name={hideHomeBalances() ? "eyeOff" : "eye"} size={18} color={hideHomeBalances() ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary} />}
+            title={t("home.hideBalances")}
+            value={hideHomeBalances() ? t("home.filterOn") : t("home.filterOff")}
+            onPress={() => void setHideHomeBalances(!hideHomeBalances())}
+          />
+          <ListRow
+            leading={<AppIcon name="star" size={18} color={homeAssetFilters().starredOnly ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary} />}
             title={t("home.starredOnly")}
-            selected={homeAssetFilters().starredOnly}
-            trailing={
-              <If when={homeAssetFilters().starredOnly}>
-                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
-              </If>
-            }
+            value={homeAssetFilters().starredOnly ? t("home.filterOn") : t("home.filterOff")}
             onPress={() => void setHomeAssetFilters({ starredOnly: !homeAssetFilters().starredOnly })}
           />
           <ListRow
+            leading={<AppIcon name="wallet" size={18} color={!hideHomeBalances() && homeAssetFilters().hideZero ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary} />}
             title={t("home.hideZero")}
-            selected={homeAssetFilters().hideZero}
+            value={!hideHomeBalances() && homeAssetFilters().hideZero ? t("home.filterOn") : t("home.filterOff")}
+            onPress={() => {
+              if (!hideHomeBalances()) void setHomeAssetFilters({ hideZero: !homeAssetFilters().hideZero });
+            }}
+          />
+          <ListRow
+            leading={<AppIcon name="plus" size={18} color={appTheme().colors.actionPrimary} />}
+            title={t("home.addAsset")}
+            navigation={true}
             last={true}
-            trailing={
-              <If when={homeAssetFilters().hideZero}>
-                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
-              </If>
-            }
-            onPress={() => void setHomeAssetFilters({ hideZero: !homeAssetFilters().hideZero })}
+            onPress={() => {
+              filtersSheetOpen.set(false);
+              addAssetSheetOpen.set(true);
+            }}
           />
         </GroupedCard>
-        <FresnicaButton
-          label={t("home.manageAssets")}
-          variant="secondary"
-          icon="layers"
-          onPress={() => {
-            filtersSheetOpen.set(false);
-            homeStack.push("manage-assets");
-          }}
-        />
-        <FresnicaButton label={t("common.done")} onPress={() => filtersSheetOpen.set(false)} />
       </BottomSheet>
 
       {/* Prepared Action Review Sheet */}

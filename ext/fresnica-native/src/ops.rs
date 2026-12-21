@@ -590,6 +590,14 @@ pub fn encode_dapp_icon_bytes(bytes: &[u8], content_type: Option<&str>) -> Resul
         ));
     }
 
+    // Pass through WebP magic-byte payloads cleanly (our `image` crate only enables jpeg/png).
+    if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Ok(format!(
+            "data:image/webp;base64,{}",
+            STANDARD.encode(bytes)
+        ));
+    }
+
     let img = image::load_from_memory(bytes)
         .map_err(|e| format!("unsupported dApp icon image: {e}"))?;
     let resized = if img.width() > 96 || img.height() > 96 {
@@ -738,8 +746,208 @@ pub fn fetch_and_encode_dapp_icon(icon_url: &str) -> Result<String, String> {
     Err("too many redirects fetching dApp icon".to_owned())
 }
 
+/// Strips quotes from a single TOML key/value string assignment.
+fn parse_toml_quoted_value(line: &str, key: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix(key)?;
+    let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+    let quote = rest.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let inner = &rest[1..];
+    let end = inner.find(quote)?;
+    Some(inner[..end].trim().to_owned())
+}
+
+/// Extracts a safe HTTPS token icon URL from a `stellar.toml` document:
+/// checks matching `[[CURRENCIES]]` (`code` + optional `issuer`) `image`, falling back to `[DOCUMENTATION]` `ORG_LOGO`.
+pub fn extract_stellar_toml_token_icon_url(document: &str, code: &str, issuer: &str) -> Option<String> {
+    let mut section = String::new();
+    let mut cur_code: Option<String> = None;
+    let mut cur_issuer: Option<String> = None;
+    let mut cur_image: Option<String> = None;
+    let mut org_logo: Option<String> = None;
+    let mut matched_image: Option<String> = None;
+
+    let flush_currency = |cur_code: &mut Option<String>,
+                          cur_issuer: &mut Option<String>,
+                          cur_image: &mut Option<String>,
+                          matched: &mut Option<String>| {
+        if matched.is_none() {
+            let code_ok = cur_code.as_deref() == Some(code);
+            let issuer_ok = match cur_issuer.as_deref() {
+                Some(i) if !i.is_empty() => i == issuer,
+                _ => true,
+            };
+            if code_ok && issuer_ok {
+                if let Some(img) = cur_image.as_deref() {
+                    if let Ok(safe) = validate_public_https_icon_url(img) {
+                        *matched = Some(safe);
+                    }
+                }
+            }
+        }
+        *cur_code = None;
+        *cur_issuer = None;
+        *cur_image = None;
+    };
+
+    for raw_line in document.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            if section == "[[CURRENCIES]]" {
+                flush_currency(&mut cur_code, &mut cur_issuer, &mut cur_image, &mut matched_image);
+            }
+            if line.starts_with("[[CURRENCIES]]") {
+                section = "[[CURRENCIES]]".to_owned();
+            } else if line.starts_with("[DOCUMENTATION]") {
+                section = "[DOCUMENTATION]".to_owned();
+            } else {
+                section = line.to_owned();
+            }
+            continue;
+        }
+        if section == "[[CURRENCIES]]" {
+            if let Some(v) = parse_toml_quoted_value(line, "code") {
+                cur_code = Some(v);
+            } else if let Some(v) = parse_toml_quoted_value(line, "issuer") {
+                cur_issuer = Some(v);
+            } else if let Some(v) = parse_toml_quoted_value(line, "image") {
+                cur_image = Some(v);
+            }
+        } else if section == "[DOCUMENTATION]" && org_logo.is_none() {
+            if let Some(v) = parse_toml_quoted_value(line, "ORG_LOGO") {
+                if let Ok(safe) = validate_public_https_icon_url(&v) {
+                    org_logo = Some(safe);
+                }
+            }
+        }
+    }
+    if section == "[[CURRENCIES]]" {
+        flush_currency(&mut cur_code, &mut cur_issuer, &mut cur_image, &mut matched_image);
+    }
+    matched_image.or(org_logo)
+}
+
+/// Fetches a small UTF-8 text resource over public HTTPS with SSRF-validated redirects (<= 512 KB).
+fn fetch_public_https_text(url: &str, max_bytes: usize) -> Result<String, String> {
+    let mut current_url = validate_public_https_icon_url(url)?;
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+
+    for _hop in 0..=3 {
+        let mut resp = agent
+            .get(&current_url)
+            .call()
+            .map_err(|e| format!("HTTPS fetch error: {e}"))?;
+        let status = resp.status().as_u16();
+        if (300..400).contains(&status) {
+            let loc = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| format!("redirect ({status}) missing Location"))?;
+            current_url = validate_public_https_icon_url(loc)?;
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("HTTP {status}"));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(max_bytes as u64)
+            .read_to_vec()
+            .map_err(|e| format!("body read error: {e}"))?;
+        return String::from_utf8(bytes).map_err(|_| "invalid UTF-8 response".to_owned());
+    }
+    Err("too many redirects".to_owned())
+}
+
+/// Resolves a classic Stellar asset icon via Horizon issuer `home_domain` -> `/.well-known/stellar.toml`.
+pub fn resolve_stellar_toml_token_icon(
+    horizon_url: &str,
+    code: &str,
+    issuer: &str,
+) -> Result<Option<String>, String> {
+    let code = code.trim();
+    let issuer = issuer.trim();
+    if code.is_empty() || code.len() > 12 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("invalid asset code".to_owned());
+    }
+    stellar_strkey::ed25519::PublicKey::from_string(issuer)
+        .map_err(|_| "invalid issuer public key".to_owned())?;
+
+    let base = horizon_url.trim().trim_end_matches('/');
+    let acct_url = format!("{base}/accounts/{issuer}");
+    let acct_body = fetch_public_https_text(&acct_url, 256 * 1024)?;
+    let acct_val: Value = serde_json::from_str(&acct_body).map_err(|e| e.to_string())?;
+    let home_domain = match acct_val.get("home_domain").and_then(Value::as_str) {
+        Some(d) if !d.trim().is_empty() => d.trim().to_ascii_lowercase(),
+        _ => return Ok(None),
+    };
+    let toml_url = format!("https://{home_domain}/.well-known/stellar.toml");
+    let toml_text = fetch_public_https_text(&toml_url, 512 * 1024)?;
+    let Some(icon_url) = extract_stellar_toml_token_icon_url(&toml_text, code, issuer) else {
+        return Ok(None);
+    };
+    match fetch_and_encode_dapp_icon(&icon_url) {
+        Ok(uri) => Ok(Some(uri)),
+        Err(_) => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extracts_stellar_toml_token_icon_and_encodes_webp() {
+        let toml = r#"
+[DOCUMENTATION]
+ORG_LOGO = "https://example.org/org-logo.png"
+
+[[CURRENCIES]]
+code = "USDC"
+issuer = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+image = "https://www.centre.io/images/usdc/usdc-icon-86x86.png"
+
+[[CURRENCIES]]
+code = "NOIMG"
+issuer = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY"
+"#;
+        assert_eq!(
+            super::extract_stellar_toml_token_icon_url(
+                toml,
+                "USDC",
+                "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+            )
+            .as_deref(),
+            Some("https://www.centre.io/images/usdc/usdc-icon-86x86.png")
+        );
+        assert_eq!(
+            super::extract_stellar_toml_token_icon_url(
+                toml,
+                "NOIMG",
+                "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY"
+            )
+            .as_deref(),
+            Some("https://example.org/org-logo.png")
+        );
+        assert_eq!(
+            super::extract_stellar_toml_token_icon_url(toml, "USDC", DEST).as_deref(),
+            Some("https://example.org/org-logo.png")
+        );
+        let fake_webp = b"RIFF$   WEBPVP8    ";
+        let uri = super::encode_dapp_icon_bytes(fake_webp, Some("image/webp")).expect("webp ok");
+        assert!(uri.starts_with("data:image/webp;base64,"));
+    }
     use super::*;
     use stellar_xdr::{Limits, ReadXdr, WriteXdr};
 

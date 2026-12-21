@@ -3,8 +3,8 @@ import { Button, Input, Sheet, Switch } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
 import { t } from "../i18n";
-import { appTheme, hapticsEnabled, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
-import { FRESNICA_MARK_URI, XLM_AVATAR_URI } from "./brandAssets";
+import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
+import { FRESNICA_MARK_URI, UNKNOWN_TOKEN_URI, XLM_MARK_DARK_INK_URI, XLM_MARK_LIGHT_INK_URI } from "./brandAssets";
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
 
 export { AppIcon, type AppIconName } from "./icons";
@@ -81,65 +81,52 @@ export function AccountAvatar(props: { address: string; size?: number }) {
 }
 
 export function TokenAvatar(props: { identity: string; size?: number }) {
-  const size = props.size ?? 38;
-  if (props.identity === "XLM") {
-    const dark = () => themeMode() === "dark";
-    const inner = () => (dark() ? Math.round(size * 0.72) : size);
+  const size = props.size ?? 40;
+  const radius = Math.min(Math.round(size / 4), 16);
+  const frameBg = () => (themeMode() === "dark" ? appTheme().colors.surfaceMuted : appTheme().colors.background);
+  if (props.identity === "XLM" || props.identity === "native:XLM") {
+    const markSize = Math.round(size * 0.7);
     return (
       <View
         style={{
           width: size,
           height: size,
-          borderRadius: appTheme().radii.pill,
-          backgroundColor: dark() ? "#F4F7F5" : "transparent",
+          borderRadius: radius,
+          backgroundColor: frameBg(),
           alignItems: "center",
           justifyContent: "center",
         }}
       >
         <Image
-          src={XLM_AVATAR_URI}
-          style={{ width: inner(), height: inner(), borderRadius: appTheme().radii.pill }}
+          src={themeMode() === "dark" ? XLM_MARK_LIGHT_INK_URI : XLM_MARK_DARK_INK_URI}
+          style={{ width: markSize, height: markSize }}
         />
       </View>
     );
   }
-  const cachedUri = tokenIconCache()[props.identity];
-  if (cachedUri) {
-    return (
-      <Image
-        src={cachedUri}
-        style={{
-          width: size,
-          height: size,
-          borderRadius: appTheme().radii.pill,
-          backgroundColor: appTheme().colors.actionPrimarySubtle,
-        }}
-      />
-    );
-  }
-  const code = props.identity.split(":")[0] ?? props.identity;
+  const resolvedSrc = () => {
+    if (!externalTokenImagesEnabled()) return UNKNOWN_TOKEN_URI;
+    const cachedUri = tokenIconCache()[props.identity];
+    if (cachedUri) return cachedUri;
+    queueMicrotask(() => requestTokenIcon(props.identity));
+    return UNKNOWN_TOKEN_URI;
+  };
   return (
     <View
       style={{
         width: size,
         height: size,
-        borderRadius: appTheme().radii.pill,
-        backgroundColor: appTheme().colors.actionPrimarySubtle,
-        borderWidth: 1,
-        borderColor: appTheme().colors.separatorSubtle,
+        borderRadius: radius,
+        backgroundColor: frameBg(),
+        overflow: "hidden",
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text
-        style={{
-          color: appTheme().colors.onActionPrimarySubtle,
-          fontSize: 11,
-          fontWeight: "700",
-        }}
-      >
-        {code.slice(0, 4)}
-      </Text>
+      <Image
+        src={resolvedSrc()}
+        style={{ width: size, height: size, borderRadius: radius }}
+      />
     </View>
   );
 }
@@ -882,6 +869,7 @@ export function BottomSheet(props: {
   open: boolean;
   title: string;
   onClose: () => void;
+  headerTrailing?: JSX.Element;
   children: JSX.Element;
 }) {
   return (
@@ -946,13 +934,16 @@ export function BottomSheet(props: {
             >
               {props.title}
             </Text>
-            <IconButton
-              icon="x"
-              accessibilityLabel={t("common.dismiss")}
-              onPress={props.onClose}
-              size={18}
-              color={appTheme().colors.textSecondary}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              {props.headerTrailing}
+              <IconButton
+                icon="x"
+                accessibilityLabel={t("common.dismiss")}
+                onPress={props.onClose}
+                size={18}
+                color={appTheme().colors.textSecondary}
+              />
+            </View>
           </View>
           {props.children}
         </View>

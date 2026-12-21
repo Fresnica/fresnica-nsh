@@ -1,18 +1,27 @@
-import { disconnectWcSession, loadWcSessions, wcSessions } from "../state/walletConnect";
+import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcSessions } from "../state/walletConnect";
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
 import { Button } from "nsh/base";
 import { Share } from "nsh-extra";
 import { locale, t, tAccountCount } from "../i18n";
 import { clearSessionLogs, exportSessionLogsText, sessionId, sessionLogs } from "../state/logger";
-import { settingsStack } from "../state/navigation";
+import { globalScannerOpen, inspectedWalletName, settingsStack } from "../state/navigation";
 import {
   accentTheme,
   activityFexShortcut,
+  avatarConsentAccepted,
+  externalAccountAvatarsEnabled,
+  externalTokenImagesEnabled,
   privacyShieldCaps,
+  reprotectWalletPasscode,
   screenCaptureProtectionEnabled,
+  selectedWallet,
   setActivityFexShortcut,
+  setExternalAccountAvatarsEnabled,
+  setExternalTokenImagesEnabled,
   setScreenCaptureProtection,
+  setThemeModePref,
+  themeModePref,
   addContact,
   addHorizonNode,
   appLockEnabled,
@@ -258,6 +267,7 @@ export function AccountsSettingsPage() {
                     <Button
                       accessibilityLabel={walletDisplayName(w())}
                       onPress={() => {
+                        inspectedWalletName.set(w().name);
                         selectWallet(w().name);
                         settingsStack.push("account-details");
                       }}
@@ -480,12 +490,12 @@ export function GeneralSettingsPage() {
     return t("settings.quoteTapRefresh");
   });
 
-  const accentOptions: { id: ThemeAccentId; labelKey: string }[] = [
-    { id: "emerald", labelKey: "accent.emerald" },
-    { id: "ocean", labelKey: "accent.ocean" },
-    { id: "violet", labelKey: "accent.violet" },
-    { id: "amber", labelKey: "accent.amber" },
-  ];
+  const themeLabel = () => {
+    const p = themeModePref();
+    if (p === "system") return t("settings.themeSystem");
+    if (p === "dark") return t("settings.themeDark");
+    return t("settings.themeLight");
+  };
 
   return (
     <SettingsPageShell title={t("settings.general")}>
@@ -494,17 +504,10 @@ export function GeneralSettingsPage() {
         <ListRow
           appearance="settings"
           title={t("settings.theme")}
-          value={themeMode() === "dark" ? t("settings.dark") : t("settings.light")}
+          value={themeLabel()}
           navigation={true}
           onPress={() => themeSheetOpen.set(true)}
         />
-        <If when={supportsActivityFexShortcut(locale())}>
-          <AppSwitchRow
-            title={t("settings.activityFexShortcut")}
-            checked={activityFexShortcut() ?? true}
-            onChange={(checked) => void setActivityFexShortcut(checked)}
-          />
-        </If>
         <ListRow
           appearance="settings"
           title={t("settings.language")}
@@ -561,41 +564,41 @@ export function GeneralSettingsPage() {
         <AppSwitchRow
           title={t("settings.showReserve")}
           checked={showReserveValue()}
-          last={true}
+          last={!supportsActivityFexShortcut(locale())}
           onChange={(v) => void setShowReserveValue(v)}
         />
+        <If when={supportsActivityFexShortcut(locale())}>
+          <AppSwitchRow
+            title={t("settings.activityFexShortcut")}
+            checked={activityFexShortcut() ?? true}
+            last={true}
+            onChange={(checked) => void setActivityFexShortcut(checked)}
+          />
+        </If>
       </GroupedCard>
 
       <BottomSheet open={themeSheetOpen()} title={t("settings.theme")} onClose={() => themeSheetOpen.set(false)}>
         <GroupedCard>
           <ListRow
-            title={t("settings.light")}
-            selected={themeMode() === "light"}
-            trailing={<If when={themeMode() === "light"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
-            onPress={() => { void setThemeMode("light"); }}
+            title={t("settings.themeSystem")}
+            selected={themeModePref() === "system"}
+            trailing={<If when={themeModePref() === "system"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
+            onPress={() => { void setThemeModePref("system"); themeSheetOpen.set(false); }}
           />
           <ListRow
-            title={t("settings.dark")}
-            selected={themeMode() === "dark"}
+            title={t("settings.themeLight")}
+            selected={themeModePref() === "light"}
+            trailing={<If when={themeModePref() === "light"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
+            onPress={() => { void setThemeModePref("light"); themeSheetOpen.set(false); }}
+          />
+          <ListRow
+            title={t("settings.themeDark")}
+            selected={themeModePref() === "dark"}
             last={true}
-            trailing={<If when={themeMode() === "dark"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
-            onPress={() => { void setThemeMode("dark"); }}
+            trailing={<If when={themeModePref() === "dark"}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
+            onPress={() => { void setThemeModePref("dark"); themeSheetOpen.set(false); }}
           />
         </GroupedCard>
-        <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-          {t("settings.accent")}
-        </Text>
-        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          <Each of={accentOptions} key={(a) => a.id}>
-            {(a) => (
-              <SelectableChip
-                label={t(a().labelKey)}
-                selected={accentTheme() === a().id}
-                onPress={() => void setAccentTheme(a().id)}
-              />
-            )}
-          </Each>
-        </View>
       </BottomSheet>
 
       <BottomSheet open={langSheetOpen()} title={t("settings.language")} onClose={() => langSheetOpen.set(false)}>
@@ -1103,6 +1106,11 @@ export function AdvancedSettingsPage() {
 
 export function SecuritySettingsPage() {
   const timeoutSheetOpen = signal(false);
+  const captureConfirmOpen = signal(false);
+  const reprotectOpen = signal(false);
+  const curPasscode = signal("");
+  const newPasscode = signal("");
+  const secErr = signal<string | null>(null);
   const timeoutLabel = (sec: number) => {
     if (sec === 0) return t("security.settings.timeout0");
     if (sec === 60) return t("security.settings.timeout60000");
@@ -1173,6 +1181,48 @@ export function SecuritySettingsPage() {
         />
       </GroupedCard>
       <GroupedCard>
+        <If when={privacyShieldCaps().screenCaptureSupported}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              paddingLeft: 14,
+              borderBottomWidth: 1,
+              borderBottomColor: appTheme().colors.separatorSubtle,
+              backgroundColor: appTheme().colors.surface,
+            }}
+          >
+            <SettingsIconTile name="shieldCheck" />
+            <View style={{ flex: 1 }}>
+              <AppSwitchRow
+                title={t("privacy.screenCapture")}
+                subtitle={!developerMode() || screenCaptureProtectionEnabled() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
+                checked={!developerMode() || screenCaptureProtectionEnabled()}
+                last={true}
+                onChange={(checked) => {
+                  if (!developerMode()) return;
+                  if (checked) {
+                    void setScreenCaptureProtection(true);
+                  } else {
+                    captureConfirmOpen.set(true);
+                  }
+                }}
+              />
+            </View>
+          </View>
+        </If>
+        <If when={selectedWallet()?.protected}>
+          <ListRow
+            appearance="settings"
+            leading={<SettingsIconTile name="keyRound" />}
+            title={t("settings.changePassphrase")}
+            navigation={true}
+            onPress={() => {
+              secErr.set(null);
+              reprotectOpen.set(true);
+            }}
+          />
+        </If>
         <ListRow
           appearance="settings"
           leading={<SettingsIconTile name="lock" />}
@@ -1182,6 +1232,53 @@ export function SecuritySettingsPage() {
           onPress={lockAppNow}
         />
       </GroupedCard>
+
+      <BottomSheet
+        open={captureConfirmOpen()}
+        title={t("settings.captureDisableTitle")}
+        onClose={() => captureConfirmOpen.set(false)}
+      >
+        <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+          {t("settings.captureDisableBody")}
+        </Text>
+        <FresnicaButton
+          label={t("settings.captureDisableConfirm")}
+          variant="danger"
+          onPress={() => {
+            captureConfirmOpen.set(false);
+            void setScreenCaptureProtection(false);
+          }}
+        />
+        <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={() => captureConfirmOpen.set(false)} />
+      </BottomSheet>
+
+      <BottomSheet
+        open={reprotectOpen()}
+        title={t("settings.changePassphrase")}
+        onClose={() => {
+          curPasscode.set("");
+          newPasscode.set("");
+          reprotectOpen.set(false);
+        }}
+      >
+        <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
+        <FieldInput label={t("account.newPasscode")} placeholder="••••••" value={newPasscode()} masked={true} onChange={(v) => newPasscode.set(v)} />
+        <If when={secErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
+        <FresnicaButton
+          label={t("common.save")}
+          onPress={() => {
+            secErr.set(null);
+            try {
+              reprotectWalletPasscode(curPasscode(), newPasscode());
+              curPasscode.set("");
+              newPasscode.set("");
+              reprotectOpen.set(false);
+            } catch (err) {
+              secErr.set(String(err));
+            }
+          }}
+        />
+      </BottomSheet>
 
       <BottomSheet
         open={timeoutSheetOpen()}
@@ -1214,96 +1311,114 @@ export function SecuritySettingsPage() {
 }
 
 export function PrivacySettingsPage() {
+  const avatarPromptOpen = signal(false);
   return (
     <SettingsPageShell title={t("settings.privacy")}>
       <GroupedCard>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            paddingLeft: 14,
-            borderBottomWidth: 1,
-            borderBottomColor: appTheme().colors.separatorSubtle,
-            backgroundColor: appTheme().colors.surface,
-          }}
-        >
-          <SettingsIconTile name="eyeOff" />
-          <View style={{ flex: 1 }}>
-            <AppSwitchRow
-              title={t("settings.discreet")}
-              subtitle={t("settings.discreetSubtitle")}
-              checked={discreetMode()}
-              last={true}
-              onChange={(checked) => void setDiscreet(checked)}
-            />
-          </View>
-        </View>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            paddingLeft: 14,
-            backgroundColor: appTheme().colors.surface,
-          }}
-        >
-          <SettingsIconTile name="globe" />
-          <View style={{ flex: 1 }}>
-            <AppSwitchRow
-              title={t("settings.remoteDappIcons")}
-              subtitle={t("settings.remoteDappIconsDesc")}
-              checked={remoteDappIconsEnabled()}
-              last={true}
-              onChange={(checked) => void setRemoteDappIconsEnabled(checked)}
-            />
-          </View>
-        </View>
-      </GroupedCard>
-      <GroupedCard>
-        <If
-          when={privacyShieldCaps().screenCaptureSupported}
-          else={
-            <ListRow
-              appearance="settings"
-              leading={<SettingsIconTile name="shieldCheck" />}
-              title={t("privacy.screenCapture")}
-              subtitle={t("privacy.screenCaptureUnsupported", { platform: privacyShieldCaps().platform })}
-              value={t("common.partial")}
-            />
-          }
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14 }}>
-            <SettingsIconTile name="shieldCheck" />
-            <View style={{ flex: 1 }}>
-              <AppSwitchRow
-                title={t("privacy.screenCapture")}
-                subtitle={screenCaptureProtectionEnabled() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
-                checked={screenCaptureProtectionEnabled()}
-                onChange={(checked) => void setScreenCaptureProtection(checked)}
-              />
-            </View>
-          </View>
-        </If>
-        <ListRow
-          appearance="settings"
-          leading={<SettingsIconTile name="keyRound" />}
-          title={t("privacy.sensitiveClipboard")}
-          subtitle={
-            privacyShieldCaps().sensitiveClipboardSupported
-              ? t("privacy.sensitiveClipboardOn")
-              : t("privacy.sensitiveClipboardUnsupported", { platform: privacyShieldCaps().platform })
-          }
-          value={privacyShieldCaps().sensitiveClipboardSupported ? t("common.active") : t("common.inactive")}
+        <AppSwitchRow
+          title={t("settings.privacyTokenImages")}
+          subtitle={t("settings.privacyTokenImagesNote")}
+          checked={externalTokenImagesEnabled()}
           last={true}
+          onChange={(checked) => void setExternalTokenImagesEnabled(checked)}
         />
       </GroupedCard>
+      <GroupedCard>
+        <AppSwitchRow
+          title={t("settings.privacyAccountAvatars")}
+          subtitle={t("settings.privacyAccountAvatarsNote")}
+          checked={externalAccountAvatarsEnabled()}
+          last={true}
+          onChange={(checked) => {
+            if (checked && !avatarConsentAccepted()) {
+              avatarPromptOpen.set(true);
+            } else {
+              void setExternalAccountAvatarsEnabled(checked);
+            }
+          }}
+        />
+      </GroupedCard>
+      <GroupedCard>
+        <AppSwitchRow
+          title={t("settings.privacyDappLogos")}
+          subtitle={t("settings.privacyDappLogosNote")}
+          checked={remoteDappIconsEnabled()}
+          last={true}
+          onChange={(checked) => void setRemoteDappIconsEnabled(checked)}
+        />
+      </GroupedCard>
+      <GroupedCard>
+        <AppSwitchRow
+          title={t("settings.discreet")}
+          subtitle={t("settings.discreetSubtitle")}
+          checked={discreetMode()}
+          last={true}
+          onChange={(checked) => void setDiscreet(checked)}
+        />
+      </GroupedCard>
+
+      <BottomSheet
+        open={avatarPromptOpen()}
+        title={t("settings.privacyAvatarConsentTitle")}
+        onClose={() => avatarPromptOpen.set(false)}
+      >
+        <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
+          {t("settings.privacyAvatarConsentBody")}
+        </Text>
+        <FresnicaButton
+          label={t("settings.privacyAvatarAccept")}
+          onPress={() => {
+            avatarPromptOpen.set(false);
+            void setExternalAccountAvatarsEnabled(true, true);
+          }}
+        />
+        <FresnicaButton
+          label={t("common.cancel")}
+          variant="secondary"
+          onPress={() => avatarPromptOpen.set(false)}
+        />
+      </BottomSheet>
     </SettingsPageShell>
   );
 }
 
 export function ConnectedDappsPage() {
   loadWcSessions();
+  const wcUri = signal("");
+  const wcErr = signal<string | null>(null);
   return (
     <SettingsPageShell title={t("settings.connectedDapps")}>
+      <SectionTitle title={t("wc.title")} />
+      <FresnicaCard gap={10}>
+        <FieldInput
+          label={t("wc.pairUriLabel")}
+          placeholder={t("wc.pairPlaceholder")}
+          value={wcUri()}
+          onChange={(v) => { wcUri.set(v); if (wcErr()) wcErr.set(null); }}
+        />
+        <If when={wcErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <FresnicaButton
+              label={wcConnecting() ? t("wc.pairing") : t("wc.pairAction")}
+              disabled={wcConnecting() || !wcUri().trim()}
+              onPress={() => {
+                void pairWalletConnectUri(wcUri())
+                  .then(() => wcUri.set(""))
+                  .catch(() => wcErr.set(t("wc.invalidUri")));
+              }}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <FresnicaButton
+              label={t("wc.pairScanQr")}
+              variant="secondary"
+              icon="scanLine"
+              onPress={() => globalScannerOpen.set(true)}
+            />
+          </View>
+        </View>
+      </FresnicaCard>
       <SectionTitle title={t("wc.sessionsTitle")} />
       <If
         when={wcSessions().length > 0}

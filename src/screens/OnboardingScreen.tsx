@@ -4,11 +4,13 @@ import {
   addWatchOnlyWallet,
   appTheme,
   createProtectedWallet,
+  deriveHdWallet,
   importMnemonicWallet,
   importSecretWallet,
   network,
   showNetworkBadge,
   networkBadgeLabel,
+  wallets,
 } from "../state/wallet";
 import {
   AppBrandMark,
@@ -25,7 +27,7 @@ import {
   type AppIconName,
 } from "../ui/components";
 
-type AddMethod = "create" | "phrase" | "import" | "watch" | null;
+type AddMethod = "create" | "derive" | "phrase" | "import" | "watch" | null;
 
 function SecurityNote(props: { icon: AppIconName; text: string }) {
   return (
@@ -65,6 +67,7 @@ export function OnboardingScreen(props: {
   const phraseInput = signal("");
   const secretInput = signal("");
   const passcodeInput = signal("");
+  const hdIndexInput = signal("1");
 
   const resetInputs = () => {
     labelInput.set("");
@@ -83,6 +86,7 @@ export function OnboardingScreen(props: {
   const methodTitle = () => {
     const m = method();
     if (m === "create") return t("onboarding.create");
+    if (m === "derive") return t("onboarding.deriveExisting");
     if (m === "phrase") return t("onboarding.importPhraseTitle");
     if (m === "import") return t("onboarding.importSecretTitle");
     if (m === "watch") return t("onboarding.watchOnly");
@@ -134,6 +138,49 @@ export function OnboardingScreen(props: {
                   icon="plus"
                   onPress={() => {
                     if (createProtectedWallet(labelInput(), passcodeInput())) finish();
+                  }}
+                />
+              </FresnicaCard>
+            </If>
+
+            <If when={method() === "derive"}>
+              <FresnicaCard gap={14}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <SettingsIconTile name="gitFork" />
+                  <SectionTitle
+                    title={t("onboarding.deriveExisting")}
+                    subtitle={t("onboarding.deriveExistingDesc")}
+                  />
+                </View>
+                <FieldInput
+                  label={t("onboarding.walletName")}
+                  placeholder={t("onboarding.mainWalletPlaceholder")}
+                  value={labelInput()}
+                  onChange={(v) => labelInput.set(v)}
+                />
+                <FieldInput
+                  label={t("account.derivationIndex")}
+                  placeholder="1"
+                  value={hdIndexInput()}
+                  onChange={(v) => hdIndexInput.set(v)}
+                />
+                <FieldInput
+                  label={t("onboarding.passcode")}
+                  placeholder={t("common.enterWalletPasscode")}
+                  value={passcodeInput()}
+                  masked={true}
+                  onChange={(v) => passcodeInput.set(v)}
+                />
+                <FresnicaButton
+                  label={t("onboarding.deriveExisting")}
+                  icon="gitFork"
+                  onPress={() => {
+                    try {
+                      deriveHdWallet(labelInput(), Number(hdIndexInput()) || 1, passcodeInput());
+                      finish();
+                    } catch {
+                      // Wallet helper already publishes errorBanner
+                    }
                   }}
                 />
               </FresnicaCard>
@@ -338,6 +385,16 @@ export function OnboardingScreen(props: {
                 navigation={true}
                 onPress={() => method.set("create")}
               />
+              <If when={wallets().some((w) => w.protected)}>
+                <ListRow
+                  appearance="settings"
+                  leading={<SettingsIconTile name="gitFork" />}
+                  title={t("onboarding.deriveExisting")}
+                  subtitle={t("onboarding.deriveExistingDesc")}
+                  navigation={true}
+                  onPress={() => method.set("derive")}
+                />
+              </If>
               <ListRow
                 appearance="settings"
                 leading={<SettingsIconTile name="keyRound" />}

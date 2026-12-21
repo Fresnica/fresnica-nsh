@@ -1,8 +1,8 @@
-import { Scroll, Clipboard, Image, Text, View, computed, signal } from "nsh";
+import { Scroll, Clipboard, Image, Text, View, computed, effect, signal } from "nsh";
 import { FresnicaQr } from "fresnica/native";
 import { Share } from "nsh-extra";
 import { t } from "../i18n";
-import { homeStack } from "../state/navigation";
+import { globalScannerOpen, homeStack, requestInitialScan } from "../state/navigation";
 import {
   appTheme,
   buildSep7PayUri,
@@ -23,6 +23,14 @@ import {
 export function ReceiveScreen() {
   const amount = signal("");
   const memo = signal("");
+  effect(() => {
+    if (requestInitialScan()) {
+      queueMicrotask(() => {
+        requestInitialScan.set(false);
+        globalScannerOpen.set(true);
+      });
+    }
+  });
 
   const payUri = computed(() => {
     const w = selectedWallet();

@@ -2,14 +2,17 @@ import { Scroll, Text, View, computed, effect, signal } from "nsh";
 import { swapQuoteRate } from "../core/ref/swapDisplay";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
-import { homeStack, swapPrefillAsset } from "../state/navigation";
+import { homeStack, swapPrefillAsset, swapSelectSourceMode } from "../state/navigation";
 import {
   appTheme,
   assetCatalog,
   balanceSnapshot,
   canUseBiometricTxSigning,
   fetchAssetCatalog,
+  formatDisplayAmount,
+  historyOps,
   network,
+  pendingTxs,
   prepareSwapOp,
   quoteSwapOp,
   selectedWallet,
@@ -51,6 +54,51 @@ export function SwapScreen() {
   const pickerOpen = signal(false);
   const pickerQuery = signal("");
   const customInput = signal("");
+  const histFilter = signal<"all" | "successful" | "failed" | "pending">("all");
+
+  const heldSources = computed(() => {
+    const snap = balanceSnapshot();
+    if (!snap || !snap.exists) return [];
+    return [
+      { identity: "XLM", code: "XLM", issuer: "", balance: snap.xlmBalance },
+      ...snap.assets
+        .filter((a) => a.identity !== "XLM" && !a.identity.startsWith("LP:"))
+        .map((a) => ({
+          identity: a.identity,
+          code: a.identity.split(":")[0] ?? a.identity,
+          issuer: a.identity.split(":")[1] ?? "",
+          balance: a.balance,
+        })),
+    ];
+  });
+
+  const swapHistoryRows = computed(() => {
+    const f = histFilter();
+    const out: Array<{ key: string; title: string; subtitle: string; status: "successful" | "failed" | "pending" }> = [];
+    for (const p of pendingTxs()) {
+      if (p.kind.toLowerCase().includes("swap") || p.kind.toLowerCase().includes("path")) {
+        out.push({
+          key: `p:${p.tx_hash}`,
+          title: t("home.swap"),
+          subtitle: `${shortAddress(p.tx_hash)} · ${p.submitted_at.slice(0, 16).replace("T", " ")}`,
+          status: "pending",
+        });
+      }
+    }
+    for (const op of historyOps()) {
+      if (op.type.includes("path_payment")) {
+        const failed = op.entry && "successful" in op.entry && op.entry.successful === false;
+        out.push({
+          key: `h:${op.operationId}`,
+          title: op.summary || op.type,
+          subtitle: op.createdAt.slice(0, 16).replace("T", " "),
+          status: failed ? "failed" : "successful",
+        });
+      }
+    }
+    if (f === "all") return out;
+    return out.filter((r) => r.status === f);
+  });
 
   effect(() => {
     const pre = swapPrefillAsset();
@@ -179,6 +227,33 @@ export function SwapScreen() {
       />
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
+          <If when={swapSelectSourceMode()}>
+            <View style={{ gap: 12 }}>
+              <Text style={{ fontSize: 16, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                {t("swap.chooseSourceTitle")}
+              </Text>
+              <GroupedCard>
+                <Each of={heldSources()} key={(s) => s.identity}>
+                  {(src, idx) => (
+                    <ListRow
+                      leading={<TokenAvatar identity={src().identity} size={38} />}
+                      title={src().code}
+                      subtitle={src().issuer ? shortAddress(src().issuer) : "Stellar Lumens"}
+                      value={`${formatDisplayAmount(src().balance)} ${src().code}`}
+                      last={idx() === heldSources().length - 1}
+                      onPress={() => {
+                        sendAsset.set(src().identity);
+                        quote.set(null);
+                        swapSelectSourceMode.set(false);
+                      }}
+                    />
+                  )}
+                </Each>
+              </GroupedCard>
+            </View>
+          </If>
+          <If when={!swapSelectSourceMode()}>
+            <View style={{ gap: 14 }}>
           <If
             when={txResult()}
             else={
@@ -404,6 +479,40 @@ export function SwapScreen() {
                 }}
               />
             )}
+          </If>
+          <View style={{ gap: 10, paddingTop: 6 }}>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+              {t("swap.historyTitle")}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+              <SelectableChip label={t("swap.historyAll")} selected={histFilter() === "all"} onPress={() => histFilter.set("all")} />
+              <SelectableChip label={t("swap.historySuccess")} selected={histFilter() === "successful"} onPress={() => histFilter.set("successful")} />
+              <SelectableChip label={t("swap.historyFailed")} selected={histFilter() === "failed"} onPress={() => histFilter.set("failed")} />
+              <SelectableChip label={t("swap.historyPending")} selected={histFilter() === "pending"} onPress={() => histFilter.set("pending")} />
+            </View>
+            <If
+              when={swapHistoryRows().length > 0}
+              else={
+                <Text style={{ fontSize: 13, color: appTheme().colors.textTertiary }}>
+                  {t("swap.historyEmpty")}
+                </Text>
+              }
+            >
+              <GroupedCard>
+                <Each of={swapHistoryRows()} key={(r) => r.key}>
+                  {(row, idx) => (
+                    <ListRow
+                      title={row().title}
+                      subtitle={row().subtitle}
+                      value={row().status}
+                      last={idx() === swapHistoryRows().length - 1}
+                    />
+                  )}
+                </Each>
+              </GroupedCard>
+            </If>
+          </View>
+            </View>
           </If>
         </View>
       </Scroll>

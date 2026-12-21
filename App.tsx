@@ -42,26 +42,33 @@ import {
   networkSheetOpen,
   openDappInBrowser,
   openSettingsRoute,
+  requestInitialScan,
   settingsStack,
+  swapSelectSourceMode,
 } from "./src/state/navigation";
 import {
   accountPickerOpen,
   appLockEnabled,
   appLocked,
   appTheme,
+  balanceLoading,
+  balanceSnapshot,
   biometricsAvailable,
   bootstrapWallet,
+  dappCatalog,
+  dappIconCache,
   developerMode,
+  discreetMode,
+  ensureDappIcon,
   errorBanner,
+  fetchDappCatalog,
   grantDapp,
   hiddenWallets,
-  horizonDotColor,
-  horizonHealth,
+  isWalletBackupDeferred,
   network,
-  networkNodes,
-  selectHorizonNode,
   selectWallet,
   selectedWallet,
+  setDiscreet,
   showFexTab,
   setNetwork,
   recordAppBackground,
@@ -75,7 +82,9 @@ import {
   walletDisplayName,
   wallets,
 } from "./src/state/wallet";
+import { pairWalletConnectUri } from "./src/state/walletConnect";
 import type { TabId } from "./src/types";
+import { NetworkSwitchSheet } from "./src/ui/NetworkSwitchSheet";
 import { QrScannerSheet } from "./src/ui/QrScannerSheet";
 import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
@@ -508,17 +517,27 @@ function FresnicaApp() {
                     <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
                       <Button
                         accessibilityLabel={t("tab.actions")}
+                        disabled={!selectedWallet()}
                         onPress={() => {
+                          if (!selectedWallet()) return;
                           hapticLight();
                           actionsSheetOpen.set(true);
+                          if (dappCatalog().length === 0) {
+                            void fetchDappCatalog().then(() => {
+                              for (const d of dappCatalog().slice(0, 4)) {
+                                if (d.iconUrl) void ensureDappIcon(d.iconUrl);
+                              }
+                            });
+                          }
                         }}
                         style={{
                           width: 44,
                           height: 44,
                           borderRadius: 14,
-                          backgroundColor: themeMode() === "dark" ? "#101312" : "#101312",
+                          backgroundColor: "#101312",
                           borderWidth: themeMode() === "dark" ? 1 : 0,
                           borderColor: appTheme().colors.border,
+                          opacity: selectedWallet() ? 1 : 0.45,
                           alignItems: "center",
                           justifyContent: "center",
                         }}
@@ -540,296 +559,264 @@ function FresnicaApp() {
                   title={t("actions.title")}
                   onClose={() => actionsSheetOpen.set(false)}
                 >
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: "600",
-                      color: appTheme().colors.textSecondary,
-                    }}
-                  >
-                    {t("actions.quick")}
-                  </Text>
+                  {/* 1. Suggestions: horizontal featured dApps row (up to 4 unique entries) */}
+                  <If when={dappCatalog().length > 0}>
+                    <View style={{ gap: 10 }}>
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: "600",
+                          color: appTheme().colors.textSecondary,
+                        }}
+                      >
+                        {t("actions.suggestions")}
+                      </Text>
+                      <Scroll horizontal={true}>
+                        <View style={{ flexDirection: "row", gap: 12 }}>
+                          <Each of={dappCatalog().slice(0, 4)} key={(d) => d.id}>
+                            {(entry) => (
+                              <Button
+                                accessibilityLabel={entry().name}
+                                onPress={() => {
+                                  hapticLight();
+                                  actionsSheetOpen.set(false);
+                                  openDappInBrowser(entry().url);
+                                }}
+                                style={{
+                                  width: 72,
+                                  alignItems: "center",
+                                  gap: 6,
+                                  paddingVertical: 4,
+                                }}
+                              >
+                                <View
+                                  style={{
+                                    width: 48,
+                                    height: 48,
+                                    borderRadius: 12,
+                                    backgroundColor: appTheme().colors.surfaceMuted,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    overflow: "hidden",
+                                  }}
+                                >
+                                  <If
+                                    when={entry().iconUrl && dappIconCache()[entry().iconUrl!]}
+                                    else={<AppIcon name="globe" size={22} color={appTheme().colors.textSecondary} />}
+                                  >
+                                    <Image
+                                      src={dappIconCache()[entry().iconUrl!]!}
+                                      style={{ width: 48, height: 48, borderRadius: 12 }}
+                                    />
+                                  </If>
+                                </View>
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: "600",
+                                    color: appTheme().colors.textPrimary,
+                                    textAlign: "center",
+                                  }}
+                                >
+                                  {entry().name}
+                                </Text>
+                              </Button>
+                            )}
+                          </Each>
+                        </View>
+                      </Scroll>
+                    </View>
+                  </If>
+
+                  {/* 2. Quick actions: strictly Swap (+ Activity iff FEX shortcut replaces Activity tab) */}
                   <View style={{ gap: 10 }}>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: "600",
+                        color: appTheme().colors.textSecondary,
+                      }}
+                    >
+                      {t("actions.quick")}
+                    </Text>
                     <View style={{ flexDirection: "row", gap: 10 }}>
-                      <ActionTile
-                        icon="arrowUpRight"
-                        label={t("home.send")}
-                        disabled={!selectedWallet()}
-                        onPress={() => navigateToSend()}
-                      />
-                      <ActionTile
-                        icon="arrowLeftRight"
-                        label={t("home.swap")}
-                        disabled={!selectedWallet()}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("home");
-                          homeStack.setRoutes(["home", "swap"]);
-                        }}
-                      />
-                    </View>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      <ActionTile
-                        icon="arrowDownLeft"
-                        label={t("home.receive")}
-                        disabled={!selectedWallet()}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("home");
-                          homeStack.setRoutes(["home", "request"]);
-                        }}
-                      />
-                      <ActionTile
-                        icon="layers"
-                        label={t("home.manageAssets")}
-                        disabled={!selectedWallet()}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("home");
-                          homeStack.setRoutes(["home", "manage-assets"]);
-                        }}
-                      />
-                    </View>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      <ActionTile
-                        icon="trendingUp"
-                        label={t("home.markets")}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("home");
-                          homeStack.setRoutes(["home", "markets"]);
-                        }}
-                      />
-                      <ActionTile
-                        icon="wallet"
-                        label={t("home.details")}
-                        disabled={!selectedWallet()}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("home");
-                          homeStack.setRoutes(["home", "account-details"]);
-                        }}
-                      />
-                    </View>
-                    <If when={showFexTab()}>
-                      <View style={{ flexDirection: "row", gap: 10 }}>
-                        <ActionTile
-                          icon="history"
-                          label={t("tab.activity")}
+                      {(() => {
+                        const w = selectedWallet();
+                        const canSwap = Boolean(w?.protected && balanceSnapshot()?.exists);
+                        const reason = !canSwap
+                          ? !w?.protected
+                            ? t("actions.accountReadOnly")
+                            : balanceLoading()
+                              ? t("actions.accountChecking")
+                              : t("actions.accountUnavailable")
+                          : undefined;
+                        return (
+                          <Button
+                            accessibilityLabel={reason ? `${t("home.swap")}, ${reason}` : t("home.swap")}
+                            disabled={!canSwap}
+                            onPress={() => {
+                              hapticLight();
+                              actionsSheetOpen.set(false);
+                              swapSelectSourceMode.set(true);
+                              activeTab.set("home");
+                              homeStack.setRoutes(["home", "swap"]);
+                            }}
+                            style={{
+                              flex: 1,
+                              minHeight: 72,
+                              borderRadius: 14,
+                              paddingHorizontal: 14,
+                              paddingVertical: 12,
+                              backgroundColor: appTheme().colors.surfaceMuted,
+                              opacity: canSwap ? 1 : 0.55,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 10,
+                            }}
+                          >
+                            <AppIcon
+                              name="arrowLeftRight"
+                              size={21}
+                              color={canSwap ? appTheme().colors.actionPrimary : appTheme().colors.textTertiary}
+                            />
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text
+                                style={{
+                                  fontSize: 14,
+                                  fontWeight: "700",
+                                  color: canSwap ? appTheme().colors.textPrimary : appTheme().colors.textTertiary,
+                                }}
+                              >
+                                {t("home.swap")}
+                              </Text>
+                              <If when={reason}>
+                                {(r) => (
+                                  <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
+                                    {r()}
+                                  </Text>
+                                )}
+                              </If>
+                            </View>
+                          </Button>
+                        );
+                      })()}
+                      <If when={showFexTab()}>
+                        <Button
+                          accessibilityLabel={t("tab.activity")}
                           onPress={() => {
+                            hapticLight();
                             actionsSheetOpen.set(false);
                             activeTab.set("activity");
                           }}
-                        />
-                      </View>
-                    </If>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      <ActionTile
-                        icon="clock"
-                        label={t("home.claimable")}
-                        disabled={!selectedWallet()}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("home");
-                          homeStack.setRoutes(["home", "claimables"]);
-                        }}
-                      />
-                      <ActionTile
-                        icon="link2"
-                        label={t("dapps.title")}
-                        onPress={() => {
-                          actionsSheetOpen.set(false);
-                          activeTab.set("dapps");
-                        }}
-                      />
+                          style={{
+                            flex: 1,
+                            minHeight: 72,
+                            borderRadius: 14,
+                            paddingHorizontal: 14,
+                            paddingVertical: 12,
+                            backgroundColor: appTheme().colors.surfaceMuted,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 10,
+                          }}
+                        >
+                          <AppIcon name="history" size={21} color={appTheme().colors.actionPrimary} />
+                          <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                            {t("tab.activity")}
+                          </Text>
+                        </Button>
+                      </If>
                     </View>
+
+                    {/* 3. Full-width Scan QR -> Request flow initial scan */}
+                    <FresnicaButton
+                      label={t("common.scanQr")}
+                      variant="dark"
+                      icon="scanLine"
+                      onPress={() => {
+                        actionsSheetOpen.set(false);
+                        requestInitialScan.set(true);
+                        activeTab.set("home");
+                        homeStack.setRoutes(["home", "request"]);
+                      }}
+                    />
                   </View>
-                  <FresnicaButton
-                    label={t("common.scanQr")}
-                    variant="dark"
-                    icon="scanLine"
-                    onPress={() => {
-                      actionsSheetOpen.set(false);
-                      globalScannerOpen.set(true);
-                    }}
-                  />
                 </BottomSheet>
 
                 <BottomSheet
                   open={accountPickerOpen()}
                   title={t("home.selectWallet")}
                   onClose={() => accountPickerOpen.set(false)}
-                >
-                  <GroupedCard>
-                    <Each of={visibleWallets()} key={(w) => w.name}>
-                      {(w) => (
-                        <ListRow
-                          title={walletDisplayName(w())}
-                          subtitle={`${shortAddress(w().address)} · ${w().protected ? t("common.protected") : t("common.watchOnly")}`}
-                          leading={<AccountAvatar address={w().address} size={36} />}
-                          selected={selectedWallet()?.name === w().name}
-                          onPress={() => selectWallet(w().name)}
-                        />
-                      )}
-                    </Each>
-                    <If when={selectedWallet()}>
-                      <ListRow
-                        title={t("home.details")}
-                        leading={
-                          <View
-                            style={{
-                              width: 36,
-                              height: 36,
-                              borderRadius: 10,
-                              backgroundColor: appTheme().colors.surfaceMuted,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <AppIcon name="info" size={18} color={appTheme().colors.textSecondary} />
-                          </View>
-                        }
-                        navigation={true}
-                        last={true}
+                  headerTrailing={
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                      <IconButton
+                        icon={discreetMode() ? "eyeOff" : "eye"}
+                        size={18}
+                        color={discreetMode() ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary}
+                        accessibilityLabel={discreetMode() ? t("account.showAddresses") : t("account.hideAddresses")}
+                        onPress={() => void setDiscreet(!discreetMode())}
+                      />
+                      <IconButton
+                        icon="plus"
+                        size={18}
+                        color={appTheme().colors.textPrimary}
+                        accessibilityLabel={t("home.addWallet")}
                         onPress={() => {
                           accountPickerOpen.set(false);
                           activeTab.set("home");
-                          homeStack.push("account-details");
+                          homeStack.push("add-account");
                         }}
                       />
-                    </If>
-                  </GroupedCard>
-                  <FresnicaButton
-                    label={`+ ${t("home.addWallet")}`}
-                    variant="secondary"
-                    onPress={() => {
-                      accountPickerOpen.set(false);
-                      activeTab.set("home");
-                      homeStack.push("add-account");
-                    }}
-                  />
-                </BottomSheet>
-
-                <BottomSheet
-                  open={networkSheetOpen()}
-                  title={t("network.switchTitle")}
-                  onClose={() => networkSheetOpen.set(false)}
+                    </View>
+                  }
                 >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 8,
-                      paddingHorizontal: 14,
-                      paddingVertical: 10,
-                      borderRadius: 12,
-                      backgroundColor: appTheme().colors.surfaceMuted,
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: horizonDotColor(),
-                      }}
-                    />
-                    <Text
-                      style={{
-                        flex: 1,
-                        fontSize: 13,
-                        fontWeight: "500",
-                        color: appTheme().colors.textPrimary,
-                      }}
-                    >
-                      {(() => {
-                        const h = horizonHealth();
-                        if (h.status === "failover") return t("network.statusFailover", { endpoint: h.servedEndpoint ?? "" });
-                        if (h.status === "cached") return t("network.statusCached");
-                        if (h.status === "offline") return t("network.statusOffline");
-                        return t("network.statusOnline");
-                      })()}
-                    </Text>
-                  </View>
                   <GroupedCard>
-                    <Each
-                      of={[
-                        ...(networkNodes()
-                          ? [networkNodes()!.mainnet.defaultEndpoint, ...networkNodes()!.mainnet.customNodes]
-                          : ["https://horizon.stellar.org"]),
-                      ]}
-                      key={(ep) => `mainnet:${ep}`}
-                    >
-                      {(ep) => (
+                    <Each of={visibleWallets()} key={(w) => w.name}>
+                      {(w, idx) => (
                         <ListRow
-                          title={t("network.mainnetFull")}
-                          subtitle={
-                            horizonHealth().failoverUsed && horizonHealth().servedEndpoint === ep()
-                              ? `${ep()} · ${t("network.failoverTag")}`
-                              : ep()
+                          title={
+                            discreetMode()
+                              ? `${walletDisplayName(w())}`
+                              : walletDisplayName(w())
                           }
-                          selected={network() === "mainnet" && (networkNodes()?.mainnet.activeEndpoint ?? "https://horizon.stellar.org") === ep()}
+                          subtitle={
+                            [
+                              !w().protected ? t("common.readOnly") : null,
+                              isWalletBackupDeferred(w().name) ? t("home.backupPendingTitle") : null,
+                              !discreetMode() ? shortAddress(w().address) : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") || undefined
+                          }
+                          leading={<AccountAvatar address={w().address} size={40} />}
+                          selected={selectedWallet()?.name === w().name}
+                          last={idx() === visibleWallets().length - 1}
                           trailing={
-                            <If when={network() === "mainnet" && (networkNodes()?.mainnet.activeEndpoint ?? "https://horizon.stellar.org") === ep()}>
+                            <If when={selectedWallet()?.name === w().name}>
                               <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
                             </If>
                           }
                           onPress={() => {
-                            networkSheetOpen.set(false);
-                            void selectHorizonNode("mainnet", ep());
+                            selectWallet(w().name);
+                            accountPickerOpen.set(false);
                           }}
                         />
                       )}
                     </Each>
-                    <If when={developerMode()}>
-                      <Each
-                        of={[
-                          ...(networkNodes()
-                            ? [networkNodes()!.testnet.defaultEndpoint, ...networkNodes()!.testnet.customNodes]
-                            : ["https://horizon-testnet.stellar.org"]),
-                        ]}
-                        key={(ep) => `testnet:${ep}`}
-                      >
-                        {(ep) => (
-                          <ListRow
-                            title={t("network.testnetFull")}
-                            subtitle={
-                              horizonHealth().failoverUsed && horizonHealth().servedEndpoint === ep()
-                                ? `${ep()} · ${t("network.failoverTag")}`
-                                : ep()
-                            }
-                            selected={network() === "testnet" && (networkNodes()?.testnet.activeEndpoint ?? "https://horizon-testnet.stellar.org") === ep()}
-                            trailing={
-                              <If when={network() === "testnet" && (networkNodes()?.testnet.activeEndpoint ?? "https://horizon-testnet.stellar.org") === ep()}>
-                                <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
-                              </If>
-                            }
-                            onPress={() => {
-                              networkSheetOpen.set(false);
-                              void selectHorizonNode("testnet", ep());
-                            }}
-                          />
-                        )}
-                      </Each>
-                    </If>
-                    <ListRow
-                      title={t("network.manageServers")}
-                      navigation={true}
-                      last={true}
-                      onPress={() => {
-                        networkSheetOpen.set(false);
-                        openSettingsRoute("network-settings");
-                      }}
-                    />
                   </GroupedCard>
                 </BottomSheet>
+
+                <NetworkSwitchSheet />
 
                 <QrScannerSheet
                   open={globalScannerOpen()}
                   title={t("common.scanQr")}
                   onClose={() => globalScannerOpen.set(false)}
                   onDecoded={(raw) => {
-                    if (raw.startsWith("https://")) {
+                    if (raw.startsWith("wc:")) {
+                      void pairWalletConnectUri(raw);
+                      openSettingsRoute("connected-dapps");
+                    } else if (raw.startsWith("https://")) {
                       grantDapp(raw);
                       openDappInBrowser(raw);
                     } else {

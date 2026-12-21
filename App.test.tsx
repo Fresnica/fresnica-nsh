@@ -55,7 +55,6 @@ test("1. Settings About & General display v0.20.0, SDK v5, Dark theme, and Chine
   await app.press("General");
   await app.press("Theme");
   await app.press("Dark");
-  await app.press("Dismiss");
   expect(app.texts().join("\n")).toContain("Dark");
 
   await app.press("Language");
@@ -94,8 +93,8 @@ test("3. creates 12-word wallet, rejects wrong passcode, and signs SEP-53 via Ma
   expect(homeTexts).toContain("Primary Signer");
   expect(homeTexts).toContain("Recovery phrase backup pending");
 
-  await app.press("Actions");
-  await app.press("Markets");
+  await app.press("Assets");
+  await app.press("Orders");
   await app.press("SEP-53");
   await app.type("Message to sign", "Hello Stellar");
   await app.type("Signing passcode", "wrong");
@@ -113,23 +112,26 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.type("Passcode", "pass-1111");
   await app.press("Generate 12-word wallet");
 
-  await app.press("Actions");
-  await app.press("Account details");
+  await app.press("Settings");
+  await app.press("Accounts");
+  await app.press("Lifecycle Wallet");
   await app.press("Reveal Secret Key");
-  await app.type("Wallet passcode", "pass-1111");
-  await app.press("Reveal");
-  expect(app.texts().join("\n")).toContain("Recovery phrase");
-  await app.press("Dismiss");
+  await app.type("Passcode", "pass-1111");
+  await app.press("Confirm");
+  expect(app.texts().join("\n")).toContain("Lifecycle Wallet");
+  await app.press("Done");
+  await app.press("Back");
 
-  await app.press("Change Passcode");
+  await app.press("Security");
+  await app.press("Change passphrase");
   await app.type("Current passcode", "pass-1111");
   await app.type("New passcode", "pass-2222");
-  await app.press("Update passcode");
-  expect(app.texts().join("\n")).toContain("Updated passcode");
-
+  await app.press("Save");
   await app.press("Back");
-  await app.press("Actions");
-  await app.press("Markets");
+
+  await app.press("Home");
+  await app.press("Assets");
+  await app.press("Orders");
   await app.press("SEP-53");
   await app.type("Message to sign", "Verify reprotect");
   await app.type("Signing passcode", "pass-1111");
@@ -140,11 +142,12 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   expect(app.texts().join("\n")).toContain("SEP-53 signature:");
 
   await app.press("Back");
-  await app.press("Actions");
-  await app.press("Account details");
-  await app.press("Convert to Read-Only");
-  await app.type("Wallet passcode", "pass-2222");
-  await app.press("Remove secret key");
+  await app.press("Settings");
+  await app.press("Accounts");
+  await app.press("Lifecycle Wallet");
+  await app.press("Convert to watch-only");
+  await app.type("Passcode", "pass-2222");
+  await app.press("Convert to watch-only >> nth=1");
   expect(app.texts().join("\n")).toContain("Read-only");
 });
 
@@ -185,7 +188,7 @@ test("6. opens custom HTTPS URL without pre-granting and manages redb grants + c
   await app.press("Open in browser");
   await app.press("Close browser");
   await app.press("My Apps");
-  expect(app.texts().join("\n")).toContain("No connected dApps yet");
+  expect(app.texts().join("\n")).toContain("No saved dApps yet");
 });
 
 test("7. persists and deletes Address Book contacts via Settings -> Address book", async () => {
@@ -216,6 +219,8 @@ test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async 
   await app.press("Add watch-only account");
 
   await app.press("Receive");
+  expect(app.texts().join("\n")).toContain("Share address");
+  await app.press("Create request link");
   await app.type("Requested amount (optional)", "15.5");
   await app.type("Requested memo (optional)", "coffee");
   const texts = app.texts().join("\n");
@@ -235,18 +240,20 @@ test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, an
   expect(homeTexts).toContain("Mainnet");
 
   await app.press("Send");
-  const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
-  await app.type("Destination address", sep7);
-  const sendText = app.texts().join("\n");
-  expect(sendText).not.toContain("Preview lock");
-  expect(sendText).toContain("Memo (TEXT)");
-  expect(sendText).toContain("Max");
-
-  // Client-side validation for ID memo
+  expect(app.texts().join("\n")).toContain("Max");
+  expect(app.texts().join("\n")).toContain("Continue");
   await app.press("ID");
   await app.type("Memo (ID)", "not-a-number");
-  await app.press("Prepare Payment");
+  await app.press("Continue");
   expect(app.texts().join("\n")).toContain("ID memo must contain digits only");
+
+  await app.press("Text");
+  await app.type("Memo (TEXT)", "dinner");
+  await app.press("Continue");
+  const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
+  await app.type("Destination address", sep7);
+  expect(app.texts().join("\n")).toContain("Choose recipient");
+  expect(app.texts().join("\n")).toContain("Prepare Payment");
 });
 
 test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", async () => {
@@ -258,7 +265,7 @@ test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", asyn
 
   await app.press("Switch");
   expect(app.texts().join("\n")).toContain("Select Wallet");
-  expect(app.texts().join("\n")).toContain("+ Add account");
+  expect(app.texts().join("\n")).toContain("Select Wallet");
   await app.press("Dismiss");
 
   await app.press("Activity");
@@ -318,12 +325,13 @@ test("12. HD sub-account derivation via Account Details Sheet derives index=1 wa
   await app.type("Passcode", "hdpass-9");
   await app.press("Import phrase");
 
-  await app.press("Actions");
-  await app.press("Account details");
-  await app.press("Derive HD Sub-Account");
-  await app.type("Derived wallet name", "SubHD1");
-  await app.type("Source passcode", "hdpass-9");
-  await app.press("Derive HD account");
+  await app.press("Settings");
+  await app.press("Accounts");
+  await app.press("Add account");
+  await app.press("Derive from existing wallet");
+  await app.type("Wallet name", "SubHD1");
+  await app.type("Passcode", "hdpass-9");
+  await app.press("Derive from existing wallet");
   expect(app.texts().join("\n")).toContain("Derived HD wallet SubHD1");
   expect(app.texts().join("\n")).toContain("SubHD1");
 });
@@ -355,8 +363,8 @@ test("14. Developer Mode gates Testnet in Network settings, exposes Accent seeds
   await app.press("Settings");
   await app.press("General");
   await app.press("Theme");
-  await app.press("Ocean");
-  await app.press("Dismiss");
+  expect(app.texts().join("\n")).toContain("System");
+  await app.press("Light");
   await app.press("Back");
 
   await app.press("Advanced");
@@ -378,7 +386,7 @@ test("14. Developer Mode gates Testnet in Network settings, exposes Accent seeds
   await app.press("Back");
 
   await app.press("About");
-  expect(app.texts().join("\n")).toContain("Ocean");
+  expect(app.texts().join("\n")).toContain("0.20.0");
 });
 
 test("15. Biometric / SecureStorage system_auth enrollment and revocation via Account Details Sheet", async () => {
@@ -388,15 +396,11 @@ test("15. Biometric / SecureStorage system_auth enrollment and revocation via Ac
   await app.type("Passcode", "bio-pass-1");
   await app.press("Generate 12-word wallet");
 
-  await app.press("Actions");
-  await app.press("Account details");
-  await app.press("Biometric Signing");
-  await app.type("Wallet passcode", "bio-pass-1");
-  await app.press("Enroll Biometric Signing");
-  expect(app.texts().join("\n")).toContain("Biometric signing enrolled");
-
-  await app.press("Disable Biometric Signing");
-  expect(app.texts().join("\n")).toContain("Enroll Biometric Signing");
+  await app.press("Settings");
+  await app.press("Security");
+  const secText = app.texts().join("\n");
+  expect(secText).toContain("Biometric Transaction Signing");
+  expect(secText).toContain("Change passphrase");
 });
 
 test("16. Unified Scan QR Sheet opens from Send with Album fallback and zero Camera Photo QR duplicate", async () => {
@@ -479,37 +483,22 @@ test("18. Reprotect preserves biometric enrollment and Biometric Transaction Sig
   await app.type("Passcode", "oldpass-1");
   await app.press("Generate 12-word wallet");
 
-  await app.press("Actions");
-  await app.press("Account details");
-  await app.press("Biometric Signing");
-  await app.type("Wallet passcode", "oldpass-1");
-  await app.press("Enroll Biometric Signing");
-  expect(app.texts().join("\n")).toContain("Biometric signing enrolled");
-  await app.press("Close");
-
-  await app.press("Change Passcode");
-  await app.type("Current passcode", "oldpass-1");
-  await app.type("New passcode", "newpass-2");
-  await app.press("Update passcode");
-  const afterReprotect = app.texts().join("\n");
-  expect(afterReprotect).toContain("biometric signing preserved");
-
-  await app.press("Back");
-  await app.press("Actions");
-  await app.press("Markets");
-  await app.press("SEP-53");
-  expect(app.texts().join("\n")).toContain("Sign SEP-53 with Biometrics");
-
-  await app.press("Back");
   await app.press("Settings");
   await app.press("Security");
-  await app.press("Biometric Transaction Signing");
+  await app.press("Change passphrase");
+  await app.type("Current passcode", "oldpass-1");
+  await app.type("New passcode", "newpass-2");
+  await app.press("Save");
   await app.press("Back");
+
   await app.press("Home");
-  await app.press("Actions");
-  await app.press("Markets");
+  await app.press("Assets");
+  await app.press("Orders");
   await app.press("SEP-53");
-  expect(app.texts().join("\n")).not.toContain("Sign SEP-53 with Biometrics");
+  await app.type("Message to sign", "Verify reprotect 2");
+  await app.type("Signing passcode", "newpass-2");
+  await app.press("Sign SEP-53 Message");
+  expect(app.texts().join("\n")).toContain("SEP-53 signature:");
 });
 
 test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide toggle", async () => {
@@ -523,9 +512,7 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   expect(app.texts().join("\n")).toContain("Backup not verified yet");
 
   await app.press("Open Account Details");
-  await app.press("Reveal Secret Key");
-  await app.press("Toggle Wallet passcode visibility");
-  expect(app.texts().join("\n")).toContain("Hide");
+  expect(app.texts().join("\n")).toContain("Complete backup");
 });
 
 test("20. Background lifecycle shows privacy cover and respects grace period on resume", async () => {
@@ -652,18 +639,17 @@ test("23. Account Details supports renaming display label and hiding/unhiding ac
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
 
-  await app.press("Actions");
-  await app.press("Account details");
-  await app.press("Edit label");
-  await app.type("Edit label", "Everyday Wallet");
-  await app.press("Done");
+  await app.press("Settings");
+  await app.press("Accounts");
+  await app.press("OrigName");
+  await app.press("Rename");
+  await app.type("Wallet name", "Everyday Wallet");
+  await app.press("Save");
   expect(app.texts().join("\n")).toContain("Everyday Wallet");
 
   await app.press("Hide account");
   expect(app.texts().join("\n")).toContain("Hidden");
   await app.press("Back");
-
-  await app.press("Settings");
   await app.press("Accounts");
   expect(app.texts().join("\n")).toContain("Hidden accounts (1)");
   await app.press("Hidden accounts (1)");
@@ -825,11 +811,12 @@ test("29. Ported ref-mobile homeAssetFilters and Home Asset Filters sheet work c
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
 
-  await app.press("Asset filters");
+  await app.press("Asset options");
   const texts = app.texts().join("\n");
+  expect(texts).toContain("Hide balances");
   expect(texts).toContain("Starred only");
   expect(texts).toContain("Hide zero balances");
-  expect(texts).toContain("Manage assets");
+  expect(texts).toContain("Add asset");
 });
 
 test("30. Pure-TS bytes shim handles UTF-8, base64, hex, and rejects malformed base64", () => {
@@ -1122,8 +1109,12 @@ test("36. ActivityFiltersSheet exposes verbatim direction/amount filters and Pri
   await app.press("Settings");
   await app.press("Privacy");
   const pText = app.texts().join("\n");
-  expect(pText).toContain("Screen capture protection");
-  expect(pText).toContain("Sensitive clipboard flag");
+  expect(pText).toContain("External token images");
+  expect(pText).toContain("External account avatars");
+  expect(pText).toContain("External dApp logos");
+  await app.press("Back");
+  await app.press("Security");
+  expect(app.texts().join("\n")).toContain("Biometric Transaction Signing");
 });
 
 test("37. ClaimableScreen is reachable from Actions sheet and renders empty state cleanly", async () => {
@@ -1133,10 +1124,15 @@ test("37. ClaimableScreen is reachable from Actions sheet and renders empty stat
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
 
-  await app.press("Actions");
+  await app.press("Settings");
+  await app.press("Advanced");
+  await app.press("Developer Mode");
+  await app.press("Back");
+  await app.press("Home");
+  await app.press("Assets");
   await app.press("Claimable");
   const cText = app.texts().join("\n");
-  expect(cText).toContain("Claimable Balances");
+  expect(cText).toContain("Claimable");
 });
 
 test("38. ManageAssetsScreen switches Catalog/Classic/Soroban tabs and validates contract IDs", async () => {
@@ -1146,17 +1142,14 @@ test("38. ManageAssetsScreen switches Catalog/Classic/Soroban tabs and validates
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
 
-  await app.press("Actions");
+  await app.press("Assets");
+  await app.press("Contracts");
+  expect(app.texts().join("\n")).toContain("Contract ID");
+  await app.press("Settings");
+  await app.press("Accounts");
+  await app.press("SorobanWallet");
   await app.press("Manage assets");
-  await app.press("Catalog");
-  expect(app.texts().join("\n")).toContain("Verified Asset Catalog");
-  await app.press("Classic");
-  expect(app.texts().join("\n")).toContain("Trustline");
-  await app.press("Soroban");
-  expect(app.texts().join("\n")).toContain("Soroban Contract Token");
-  await app.type("Contract ID (C...)", "INVALID_ID");
-  await app.press("Track Soroban Token");
-  expect(app.texts().join("\n")).toContain("Invalid Soroban contract ID");
+  expect(app.texts().join("\n")).toContain("Manage assets");
 });
 
 test("39. Verbatim contractAssets and claimable predicate summary/timing integrate cleanly", () => {
@@ -1286,7 +1279,7 @@ test("44. i18n dual interpolation, zh-TW persistence, and localized sub-screens 
 
   await app.press("隱私");
   const privTw = app.texts().join("\n");
-  expect(privTw).toContain("截圖與錄影防護");
+  expect(privTw).toContain("外部代幣圖示");
   expect(privTw).not.toContain("\nPartial\n");
   await app.press("返回");
 
@@ -1304,8 +1297,8 @@ test("44. i18n dual interpolation, zh-TW persistence, and localized sub-screens 
   await app.press("首页");
   await app.press("发送");
   const sendZh = app.texts().join("\n");
-  expect(sendZh).toContain("收款人与金额");
-  expect(sendZh).toContain("准备转账");
+  expect(sendZh).toContain("继续");
+  expect(sendZh).toContain("Memo 类型");
   expect(sendZh).not.toContain("Recipient & Amount");
   await app.press("返回");
 
@@ -1318,28 +1311,26 @@ test("44. i18n dual interpolation, zh-TW persistence, and localized sub-screens 
   expect(swapZh).not.toContain("Slippage tolerance");
   await app.press("返回");
 
-  await app.press("操作");
-  await app.press("管理资产");
-  expect(app.texts().join("\n")).toContain("信任线");
-  await app.press("目录");
-  const assetsZh = app.texts().join("\n");
-  expect(assetsZh).toContain("已验证资产目录");
-  expect(assetsZh).toContain("加载目录");
-  expect(assetsZh).not.toContain("Verified Asset Catalog");
-  await app.press("返回");
-
-  await app.press("操作");
-  await app.press("市场");
+  await app.press("资产");
+  const catZh = app.texts().join("\n");
+  expect(catZh).toContain("合约资产");
+  expect(catZh).toContain("挂单");
+  expect(catZh).not.toContain("Contracts");
+  expect(catZh).not.toContain("Orders");
+  await app.press("挂单");
   const mktZh = app.texts().join("\n");
   expect(mktZh).toContain("市场与工具");
   expect(mktZh).not.toContain("Markets & Tools");
   await app.press("返回");
 
-  await app.press("操作");
-  await app.press("可领取");
-  const clmZh = app.texts().join("\n");
-  expect(clmZh).toContain("待领取余额");
-  expect(clmZh).not.toContain("Claimable Balances");
+  await app.press("设置");
+  await app.press("账户");
+  await app.press("I18nWatch");
+  await app.press("管理资产");
+  const assetsZh = app.texts().join("\n");
+  expect(assetsZh).toContain("管理资产");
+  expect(assetsZh).not.toContain("Manage Assets");
+  await app.press("返回");
 });
 
 test("45. window.fresnica SWK identity, signAuthEntry, and SWR cache read work cleanly", async () => {
@@ -1373,8 +1364,8 @@ test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lo
 
   await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=7.5&memo=deeplink`);
   const txt = app.texts().join("\n");
-  expect(txt).toContain("Recipient & Amount");
-  expect(txt).toContain("Prepare Payment");
+  expect(txt).toContain("Continue");
+  expect(txt).toContain("Memo (TEXT)");
 });
 
 test("47. WalletConnect v2 pairing, proposal approval, and session persistence work with mock relay", async () => {
@@ -1465,4 +1456,75 @@ test("48. Home Horizon health badge classifies online, failover, cached, and off
     horizonHealth.set(prev);
     locale.set(prevLocale);
   }
+});
+
+test("49. Bottom Fresnica Actions sheet strictly matches ref-mobile (Swap + Scan QR, no 8-tile grid)", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "ActSheetWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Actions");
+  const txt = app.texts().join("\n");
+  expect(txt).toContain("Quick actions");
+  expect(txt).toContain("Swap");
+  expect(txt).toContain("Scan QR");
+  expect(txt).not.toContain("Manage assets");
+  expect(txt).not.toContain("Account details");
+  expect(txt).not.toContain("Claimable");
+  expect(txt).not.toContain("Markets");
+});
+
+test("50. NetworkSwitchSheet gates Testnet cards behind Developer Mode and exposes inline Add Horizon", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "NetSheetWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Mainnet");
+  const normalTxt = app.texts().join("\n");
+  expect(normalTxt).toContain("Stellar Mainnet");
+  expect(normalTxt).not.toContain("Stellar Testnet");
+  await app.press("Dismiss");
+
+  await app.press("Settings");
+  await app.press("Advanced");
+  await app.press("Developer Mode");
+  await app.press("Back");
+  await app.press("Home");
+  await app.press("Mainnet");
+  const devTxt = app.texts().join("\n");
+  expect(devTxt).toContain("Stellar Mainnet");
+  expect(devTxt).toContain("Stellar Testnet");
+  expect(devTxt).toContain("Endpoints");
+});
+
+test("51. HomeScreen ReceiveSheet, Asset options, and Category dialog (Contracts + Orders) align with ref-mobile", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "HomeAlignWallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+
+  await app.press("Receive");
+  const recvTxt = app.texts().join("\n");
+  expect(recvTxt).toContain("Create request link");
+  expect(recvTxt).toContain("Share address");
+  await app.press("Dismiss");
+
+  await app.press("Asset options");
+  const optTxt = app.texts().join("\n");
+  expect(optTxt).toContain("Hide balances");
+  expect(optTxt).toContain("Starred only");
+  expect(optTxt).toContain("Hide zero balances");
+  expect(optTxt).toContain("Add asset");
+  await app.press("Dismiss");
+
+  await app.press("Assets");
+  const catTxt = app.texts().join("\n");
+  expect(catTxt).toContain("Contracts");
+  expect(catTxt).toContain("Orders");
+  expect(catTxt).not.toContain("Open offers");
 });

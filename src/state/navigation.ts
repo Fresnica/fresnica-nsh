@@ -44,6 +44,11 @@ export const activeDappUrl = signal<string | null>(null);
 export const globalScannerOpen = signal<boolean>(false);
 export const actionsSheetOpen = signal<boolean>(false);
 export const networkSheetOpen = signal<boolean>(false);
+export const receiveSheetOpen = signal<boolean>(false);
+export const addAssetSheetOpen = signal<boolean>(false);
+export const swapSelectSourceMode = signal<boolean>(false);
+export const requestInitialScan = signal<boolean>(false);
+export const inspectedWalletName = signal<string | null>(null);
 export const fexReturnTab = signal<TabId | null>(null);
 export const FEX_ORIGIN = "https://fex.fresnica.com";
 export const FEX_BROWSER_URL = "https://fex.fresnica.com/";
@@ -62,6 +67,10 @@ export function resetAllStacks(): void {
   activeDappUrl.set(null);
   actionsSheetOpen.set(false);
   networkSheetOpen.set(false);
+  receiveSheetOpen.set(false);
+  addAssetSheetOpen.set(false);
+  swapSelectSourceMode.set(false);
+  requestInitialScan.set(false);
 }
 
 export function navigateToSend(prefill?: string): void {

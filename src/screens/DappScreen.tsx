@@ -53,8 +53,11 @@ import {
   dappCatalog,
   dappGrants,
   dappIconCache,
+  clearRecentDappUrls,
   ensureDappIcon,
+  favoriteDappUrls,
   fetchDappCatalog,
+  toggleFavoriteDappUrl,
   grantDapp,
   inspectAuthEntryXdr,
   inspectExternalXdr,
@@ -283,6 +286,7 @@ export function DappDiscoverScreen() {
   const originInput = signal("https://app.stellar.org");
   const originError = signal<string | null>(null);
   const wcOpen = signal(false);
+  const clearRecentOpen = signal(false);
   const wcUriInput = signal("");
   const wcError = signal<string | null>(null);
   const wcSignPasscode = signal("");
@@ -418,15 +422,16 @@ export function DappDiscoverScreen() {
 
   const myAppsItems = computed(() => {
     const q = query().trim().toLowerCase();
-    return dappGrants()
-      .map((grant) => {
-        const meta = resolveCatalogMeta(grant.origin);
+    return favoriteDappUrls()
+      .map((url) => {
+        const meta = resolveCatalogMeta(url);
+        const origin = extractStrictHttpsOrigin(url) ?? url;
         return {
-          key: `${grant.walletName}:${grant.origin}`,
-          name: meta?.name ?? originHost(grant.origin),
-          origin: grant.origin,
-          url: meta?.url ?? grant.origin,
-          description: meta?.description ?? t("dapps.connected"),
+          key: `fav:${url}`,
+          name: meta?.name ?? originHost(url),
+          origin,
+          url: meta?.url ?? url,
+          description: meta?.description ?? originHost(url),
           color: meta?.color ?? "#0F7954",
           iconUrl: meta?.iconUrl,
         };
@@ -553,7 +558,7 @@ export function DappDiscoverScreen() {
               else={
                 <StateView
                   icon="link2"
-                  title={t("dapps.emptyMyApps")}
+                  title={t("dapps.emptyFavorites")}
                   message={t("dapps.connectHint")}
                 />
               }
@@ -570,7 +575,7 @@ export function DappDiscoverScreen() {
                         />
                       }
                       title={grant().name}
-                      subtitle={`${t("dapps.connected")} · ${originHost(grant().origin)}`}
+                      subtitle={originHost(grant().origin)}
                       trailing={
                         <IconButton
                           icon="ellipsis"
@@ -599,8 +604,15 @@ export function DappDiscoverScreen() {
                 />
               }
             >
-              <GroupedCard>
-                <Each of={recentItems()} key={(item) => item.url}>
+              <View style={{ gap: 10 }}>
+                <FresnicaButton
+                  label={t("dapps.clearRecent")}
+                  variant="secondary"
+                  compact={true}
+                  onPress={() => clearRecentOpen.set(true)}
+                />
+                <GroupedCard>
+                  <Each of={recentItems()} key={(item) => item.url}>
                   {(item) => (
                     <ListRow
                       leading={
@@ -625,7 +637,8 @@ export function DappDiscoverScreen() {
                     />
                   )}
                 </Each>
-              </GroupedCard>
+                </GroupedCard>
+              </View>
             </If>
           </If>
         </View>
@@ -678,15 +691,28 @@ export function DappDiscoverScreen() {
             />
           </View>
         </View>
+      </BottomSheet>
+
+      <BottomSheet
+        open={clearRecentOpen()}
+        title={t("dapps.clearRecent")}
+        onClose={() => clearRecentOpen.set(false)}
+      >
+        <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+          {t("dapps.clearRecentConfirm")}
+        </Text>
         <FresnicaButton
-          label={t("wc.pairButton")}
-          variant="secondary"
-          icon="link2"
+          label={t("dapps.clearRecent")}
+          variant="danger"
           onPress={() => {
-            addOpen.set(false);
-            wcError.set(null);
-            wcOpen.set(true);
+            void clearRecentDappUrls();
+            clearRecentOpen.set(false);
           }}
+        />
+        <FresnicaButton
+          label={t("common.cancel")}
+          variant="secondary"
+          onPress={() => clearRecentOpen.set(false)}
         />
       </BottomSheet>
 
@@ -881,6 +907,16 @@ export function DappDiscoverScreen() {
                   menuTarget.set(null);
                   openApp(url);
                 }}
+              />
+              <FresnicaButton
+                label={
+                  favoriteDappUrls().includes(target().url)
+                    ? t("dapps.removeFavorite")
+                    : t("dapps.addFavorite")
+                }
+                variant="secondary"
+                icon="star"
+                onPress={() => void toggleFavoriteDappUrl(target().url)}
               />
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1 }}>
