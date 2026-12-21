@@ -3,6 +3,7 @@
 // Business filtering & explorer URLs reuse verbatim src/core/ref/{activityQuantityFilter,activityAssetVisibility,transactionExplorer}.ts.
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { t } from "../i18n";
+import { activityStack, selectedOperation } from "../state/navigation";
 import { isDustHistory, isNormallyHiddenHistory, toHistoryEntry } from "../core/historyDisplayVisibility";
 import { entryAssetIdentities } from "../core/ref/activityAssetVisibility";
 import {
@@ -350,7 +351,8 @@ export function ActivityScreen() {
                         navigation={true}
                         onPress={() => {
                           hapticLight();
-                          selectedOp.set(op());
+                          selectedOperation.set(op());
+                          activityStack.push("operation-details");
                         }}
                       />
                     )}
@@ -446,55 +448,6 @@ export function ActivityScreen() {
         </View>
       </BottomSheet>
 
-      {/* Upgraded OperationDetailsSheet using verbatim ref-mobile transactionExplorerUrl */}
-      <BottomSheet
-        open={selectedOp() !== null}
-        title={t("activity.opDetails")}
-        onClose={() => selectedOp.set(null)}
-      >
-        <If when={selectedOp()}>
-          {(op) => (
-            <View style={{ gap: 12 }}>
-              <ReviewDetails
-                title={op().summary}
-                rows={[
-                  { label: t("activity.opId"), value: op().operationId },
-                  { label: t("activity.type"), value: op().type },
-                  { label: t("activity.timestamp"), value: op().createdAt },
-                  ...(op().amount
-                    ? [{ label: t("common.amount"), value: `${formatDisplayAmount(op().amount!)} ${op().asset ?? "XLM"}` }]
-                    : []),
-                  ...(op().from ? [{ label: t("activity.from"), value: resolveParticipantLabel(op().from) }] : []),
-                  ...(op().to ? [{ label: t("activity.to"), value: resolveParticipantLabel(op().to) }] : []),
-                  { label: t("activity.txHash"), value: shortAddress(op().txHash) },
-                ]}
-              />
-              <FresnicaButton
-                label={t("activity.copyTxHash")}
-                variant="secondary"
-                icon="copy"
-                onPress={() => {
-                  void Clipboard.writeText(op().txHash);
-                  statusBanner.set(t("activity.copiedTxHash"));
-                }}
-              />
-              <FresnicaButton
-                label={t("activity.viewExplorer")}
-                variant="secondary"
-                icon="globe"
-                onPress={() => {
-                  const netId = network() === "mainnet" ? "stellar-mainnet" : "stellar-testnet";
-                  const url = transactionExplorerUrl(netId, op().txHash);
-                  if (url) {
-                    void Clipboard.writeText(url);
-                    statusBanner.set(t("activity.copiedExplorer"));
-                  }
-                }}
-              />
-            </View>
-          )}
-        </If>
-      </BottomSheet>
     </View>
   );
 }

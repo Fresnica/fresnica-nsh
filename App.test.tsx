@@ -221,6 +221,7 @@ test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async 
   await app.press("Receive");
   expect(app.texts().join("\n")).toContain("Share address");
   await app.press("Create request link");
+  await app.press("Fixed amount");
   await app.type("Requested amount (optional)", "15.5");
   await app.type("Requested memo (optional)", "coffee");
   const texts = app.texts().join("\n");
@@ -304,10 +305,15 @@ test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending b
   await app2.press("Verify backup");
   const labels2 = app2.texts().filter((t) => /^Word #\d+$/.test(t));
   expect(labels2.length).toBe(3);
-  const phraseLine2 = app2
-    .texts()
-    .find((line) => /^[a-z]+(\s+[a-z]+){11}$/.test(line.trim()));
-  const words2 = phraseLine2!.trim().split(/\s+/);
+  const allNodes2 = app2.texts();
+  const words2: string[] = [];
+  for (let i = 0; i < allNodes2.length - 1; i++) {
+    const m = /^(\d+)\.$/.exec(allNodes2[i]!.trim());
+    if (m) {
+      words2[parseInt(m[1]!, 10) - 1] = allNodes2[i + 1]!.trim();
+    }
+  }
+  expect(words2.length).toBe(12);
   for (const lbl of labels2) {
     const idx = parseInt(lbl.replace("Word #", ""), 10) - 1;
     await app2.type(lbl, words2[idx]!);

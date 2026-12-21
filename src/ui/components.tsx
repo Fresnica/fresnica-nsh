@@ -457,8 +457,8 @@ export function FresnicaButton(props: {
         borderColor: border(),
         borderWidth: variant === "primary" || variant === "danger" || variant === "subtle" || variant === "dark" || variant === "ghost" ? 0 : 1,
         borderRadius: props.compact ? 10 : 14,
-        minHeight: props.compact ? 38 : 48,
-        paddingVertical: props.compact ? 8 : 12,
+        minHeight: props.compact ? 38 : 52,
+        paddingVertical: props.compact ? 8 : 14,
         paddingHorizontal: props.compact ? 12 : 16,
         alignItems: "center",
         justifyContent: "center",
@@ -1231,6 +1231,148 @@ export function FieldInput(props: {
           fontSize: 15,
         }}
       />
+    </View>
+  );
+}
+
+export function AmountHeroBox(props: {
+  label?: string;
+  labelTrailing?: JSX.Element;
+  accessibilityLabel: string;
+  value?: string;
+  placeholder?: string;
+  onChange?: (value: string) => void;
+  readOnlyDisplay?: string;
+  trailing: JSX.Element;
+  badge?: JSX.Element;
+  footer?: JSX.Element;
+}) {
+  return (
+    <View
+      style={{
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: appTheme().colors.border,
+        backgroundColor: appTheme().colors.surface,
+        padding: 14,
+        gap: 10,
+      }}
+    >
+      <If when={Boolean(props.label || props.labelTrailing)}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <If when={props.label}>
+            {(lbl) => (
+              <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textSecondary }}>
+                {lbl()}
+              </Text>
+            )}
+          </If>
+          <If when={props.labelTrailing}>{(el) => el()}</If>
+        </View>
+      </If>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <If
+          when={props.onChange !== undefined}
+          else={
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 28,
+                lineHeight: 36,
+                fontWeight: "700",
+                color:
+                  !props.readOnlyDisplay || props.readOnlyDisplay === "0"
+                    ? appTheme().colors.textTertiary
+                    : appTheme().colors.textPrimary,
+              }}
+            >
+              {props.readOnlyDisplay ?? "0"}
+            </Text>
+          }
+        >
+          <Input
+            accessibilityLabel={props.accessibilityLabel}
+            placeholder={props.placeholder ?? "0"}
+            value={props.value ?? ""}
+            onChange={(e) => props.onChange?.(e.value)}
+            style={{
+              flex: 1,
+              borderWidth: 0,
+              backgroundColor: "transparent",
+              paddingVertical: 4,
+              paddingHorizontal: 0,
+              fontSize: 28,
+              fontWeight: "700",
+              color: appTheme().colors.textPrimary,
+              placeholderColor: appTheme().colors.textTertiary,
+            }}
+          />
+        </If>
+        {props.trailing}
+      </View>
+      <If when={props.badge}>{(b) => b()}</If>
+      <If when={props.footer}>
+        {(f) => (
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: appTheme().colors.separatorSubtle,
+              paddingTop: 10,
+            }}
+          >
+            {f()}
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}
+
+export function ReviewAssetHero(props: {
+  identity: string;
+  amount: string;
+  code: string;
+  label?: string;
+  subtitle?: string;
+}) {
+  return (
+    <View style={{ alignItems: "center", paddingVertical: 10, gap: 6 }}>
+      <If when={props.label}>
+        {(lbl) => (
+          <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
+            {lbl()}
+          </Text>
+        )}
+      </If>
+      <TokenAvatar identity={props.identity} size={56} />
+      <Text style={{ fontSize: 28, lineHeight: 34, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+        {props.amount} {props.code}
+      </Text>
+      <If when={props.subtitle}>
+        {(sub) => (
+          <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
+            {sub()}
+          </Text>
+        )}
+      </If>
+    </View>
+  );
+}
+
+export function StickyBottomBar(props: { children: JSX.Element }) {
+  return (
+    <View
+      style={{
+        paddingHorizontal: 16,
+        paddingTop: 10,
+        paddingBottom: 14,
+        borderTopWidth: 1,
+        borderTopColor: appTheme().colors.separatorSubtle,
+        backgroundColor: appTheme().colors.surface,
+        gap: 8,
+      }}
+    >
+      {props.children}
     </View>
   );
 }

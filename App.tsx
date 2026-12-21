@@ -7,6 +7,8 @@ import { Window } from "nsh/desktop";
 import { t } from "./src/i18n";
 import { AccountDetailsScreen } from "./src/screens/AccountDetailsScreen";
 import { ActivityScreen } from "./src/screens/ActivityScreen";
+import { AssetDetailsScreen } from "./src/screens/AssetDetailsScreen";
+import { OperationDetailsScreen } from "./src/screens/OperationDetailsScreen";
 import { ClaimableScreen } from "./src/screens/ClaimableScreen";
 import { DappBrowserScreen, DappDiscoverScreen } from "./src/screens/DappScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
@@ -33,6 +35,7 @@ import { SwapScreen } from "./src/screens/SwapScreen";
 import {
   actionsSheetOpen,
   activeTab,
+  activityStack,
   dappsStack,
   globalScannerOpen,
   homeStack,
@@ -363,6 +366,9 @@ function FresnicaApp() {
                           <If when={route === "account-details"}>
                             <AccountDetailsScreen onBack={() => homeStack.pop()} />
                           </If>
+                          <If when={route === "asset-details"}>
+                            <AssetDetailsScreen />
+                          </If>
                           <If when={route === "claimables"}>
                             <ClaimableScreen />
                           </If>
@@ -372,7 +378,25 @@ function FresnicaApp() {
                   </If>
 
                   <If when={activeTab() === "activity"}>
-                    <ActivityScreen />
+                    <NavStack
+                      state={activityStack}
+                      style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                    >
+                      {(route) => (
+                        <NavPage
+                          headerVisible={false}
+                          statusBar={{ foreground: themeMode() === "dark" ? "light" : "dark" }}
+                          style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                        >
+                          <If when={route === "activity"}>
+                            <ActivityScreen />
+                          </If>
+                          <If when={route === "operation-details"}>
+                            <OperationDetailsScreen />
+                          </If>
+                        </NavPage>
+                      )}
+                    </NavStack>
                   </If>
 
                   <If when={activeTab() === "dapps"}>

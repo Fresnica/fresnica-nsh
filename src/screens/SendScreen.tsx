@@ -1,4 +1,5 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
+import { Button } from "nsh/base";
 import { t } from "../i18n";
 import { computeMaxSpendableAmount } from "../core/nativeBalanceBreakdown";
 import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
@@ -29,6 +30,7 @@ import type { PaymentMemoType, PaymentReview, SubmitResult } from "../types";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
   AccountAvatar,
+  AmountHeroBox,
   AppIcon,
   BottomSheet,
   GroupedCard,
@@ -36,10 +38,12 @@ import {
   FieldInput,
   FresnicaButton,
   FresnicaCard,
+  ReviewAssetHero,
   ReviewDetails,
   SectionTitle,
   SelectableChip,
   StatusPill,
+  StickyBottomBar,
   SubpageHeader,
   TokenAvatar,
   TransactionResult,
@@ -58,6 +62,8 @@ export function SendScreen() {
   const paymentPrep = signal<{ prepId: string; review: PaymentReview } | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const step = signal<"details" | "recipient">("details");
+  const assetPickerOpen = signal(false);
+  const customAssetDraft = signal("");
   const recipientPickerOpen = signal(false);
   const payerPickerOpen = signal(false);
 
@@ -289,181 +295,197 @@ export function SendScreen() {
             )}
           </If>
 
-          <If when={step() === "details"}>
+          <If when={step() === "details" && !paymentPrep()}>
             <View style={{ gap: 14 }}>
-              <FresnicaCard gap={12}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    <TokenAvatar identity={paymentAsset().trim() || "XLM"} size={34} />
-                    <View>
-                      <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                        {paymentAsset().split(":")[0] || "XLM"}
-                      </Text>
-                      <If when={selectedAssetBalance()}>
-                        {(bal) => (
-                          <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                            {discreetMode() ? t("send.availableMasked") : t("send.availableValue", { amount: bal() })}
-                          </Text>
-                        )}
-                      </If>
-                    </View>
-                  </View>
-                  <If when={showNetworkBadge()}><StatusPill label={networkBadgeLabel()} tone={network() === "mainnet" ? "warning" : "primary"} /></If>
-                </View>
-
-                <If when={(balanceSnapshot()?.assets.length ?? 0) > 0}>
-                  <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-                    <Each of={balanceSnapshot()!.assets.filter((a) => !a.identity.startsWith("LP:"))} key={(a) => a.identity}>
-                      {(a) => (
-                        <SelectableChip
-                          label={a().identity.split(":")[0] ?? a().identity}
-                          selected={paymentAsset() === a().identity}
-                          onPress={() => paymentAsset.set(a().identity)}
-                        />
-                      )}
-                    </Each>
-                  </View>
-                </If>
-
-                <FieldInput
-                  label={t("send.assetInput")}
-                  placeholder="XLM"
-                  value={paymentAsset()}
-                  onChange={(v) => paymentAsset.set(v)}
-                />
-
-                <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <FieldInput label={t("send.amountLabel")} placeholder="10" value={amount()} onChange={(v) => amount.set(v)} />
-                  </View>
-                  <FresnicaButton
-                    label={t("send.max")}
-                    variant="secondary"
-                    compact={true}
-                    onPress={() => amount.set(computeMaxAmount())}
-                  />
-                </View>
-
-                <If
-                  when={(() => {
-                    if (discreetMode() || paymentAsset().trim().toUpperCase() !== "XLM") return null;
-                    const q = freshXlmQuote();
-                    const raw = amount().trim();
-                    if (!q || !raw) return null;
-                    const est = estimateFiat(raw, q.rate);
-                    return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()} (${q.source})` : null;
-                  })()}
-                >
-                  {(label) => (
-                    <View
-                      style={{
-                        alignSelf: "flex-start",
-                        paddingHorizontal: 10,
-                        paddingVertical: 4,
-                        borderRadius: 8,
-                        backgroundColor: appTheme().colors.surfaceMuted,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-                        {label()}
-                      </Text>
-                    </View>
-                  )}
-                </If>
-
-                <View style={{ gap: 8 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-                    {t("send.memoType")}
+              {/* Asset Picker Row (ref-mobile AssetPicker) */}
+              <Button
+                accessibilityLabel={t("send.selectAsset")}
+                onPress={() => {
+                  customAssetDraft.set(paymentAsset());
+                  assetPickerOpen.set(true);
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: appTheme().colors.border,
+                  backgroundColor: appTheme().colors.surface,
+                }}
+              >
+                <TokenAvatar identity={paymentAsset().trim() || "XLM"} size={38} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                    {paymentAsset().split(":")[0] || "XLM"}
                   </Text>
-                  <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-                    <SelectableChip label={t("send.memoNone")} selected={memoType() === "none"} onPress={() => { memoType.set("none"); memo.set(""); }} />
-                    <SelectableChip label={t("send.memoText")} selected={memoType() === "text"} onPress={() => memoType.set("text")} />
-                    <SelectableChip label={t("send.memoId")} selected={memoType() === "id"} onPress={() => memoType.set("id")} />
-                    <SelectableChip label={t("send.memoHash")} selected={memoType() === "hash"} onPress={() => memoType.set("hash")} />
-                    <SelectableChip label={t("send.memoReturn")} selected={memoType() === "return"} onPress={() => memoType.set("return")} />
-                  </View>
-                  <If when={memoType() !== "none"}>
-                    <View style={{ gap: 4 }}>
-                      <FieldInput
-                        label={`Memo (${memoType().toUpperCase()})`}
-                        placeholder={memoHint(memoType())}
-                        value={memo()}
-                        onChange={(v) => memo.set(v)}
-                      />
-                      <Text style={{ fontSize: 11, color: appTheme().colors.textTertiary }}>
-                        {memoHint(memoType())}
-                      </Text>
-                    </View>
-                  </If>
+                  <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                    {paymentAsset().includes(":") ? shortAddress(paymentAsset().split(":")[1] ?? "") : t("asset.typeNative")}
+                  </Text>
                 </View>
+                <If when={showNetworkBadge()}>
+                  <StatusPill label={networkBadgeLabel()} tone={network() === "mainnet" ? "warning" : "primary"} />
+                </If>
+                <AppIcon name="chevronDown" size={18} color={appTheme().colors.textSecondary} />
+              </Button>
 
-                <FresnicaButton
-                  label={t("common.continue")}
-                  onPress={() => {
-                    const memoErr = validateMemoClient();
-                    if (memoErr) {
-                      reviewError.set(memoErr);
-                      return;
-                    }
-                    reviewError.set(null);
-                    step.set("recipient");
-                  }}
-                />
+              {/* Hero Amount Input Box (ref-mobile amountBox: 28px bold + Available/Max footer) */}
+              <AmountHeroBox
+                label={t("send.amountLabel")}
+                accessibilityLabel={t("send.amountLabel")}
+                value={amount()}
+                placeholder="0"
+                onChange={(v) => amount.set(v)}
+                trailing={
+                  <View
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: appTheme().colors.surfaceMuted,
+                    }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textSecondary }}>
+                      {paymentAsset().split(":")[0] || "XLM"}
+                    </Text>
+                  </View>
+                }
+                badge={
+                  <If
+                    when={(() => {
+                      if (discreetMode() || paymentAsset().trim().toUpperCase() !== "XLM") return null;
+                      const q = freshXlmQuote();
+                      const raw = amount().trim();
+                      if (!q || !raw) return null;
+                      const est = estimateFiat(raw, q.rate);
+                      return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()} (${q.source})` : null;
+                    })()}
+                  >
+                    {(label) => (
+                      <View
+                        style={{
+                          alignSelf: "flex-start",
+                          paddingHorizontal: 10,
+                          paddingVertical: 4,
+                          borderRadius: 8,
+                          backgroundColor: appTheme().colors.surfaceMuted,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
+                          {label()}
+                        </Text>
+                      </View>
+                    )}
+                  </If>
+                }
+                footer={
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                      {selectedAssetBalance()
+                        ? discreetMode()
+                          ? t("send.availableMasked")
+                          : t("send.availableValue", { amount: selectedAssetBalance()! })
+                        : ""}
+                    </Text>
+                    <FresnicaButton
+                      label={t("send.max")}
+                      variant="subtle"
+                      compact={true}
+                      onPress={() => amount.set(computeMaxAmount())}
+                    />
+                  </View>
+                }
+              />
+
+              {/* Memo Card */}
+              <FresnicaCard gap={10}>
+                <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
+                  {t("send.memoType")}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                  <SelectableChip label={t("send.memoNone")} selected={memoType() === "none"} onPress={() => { memoType.set("none"); memo.set(""); }} />
+                  <SelectableChip label={t("send.memoText")} selected={memoType() === "text"} onPress={() => memoType.set("text")} />
+                  <SelectableChip label={t("send.memoId")} selected={memoType() === "id"} onPress={() => memoType.set("id")} />
+                  <SelectableChip label={t("send.memoHash")} selected={memoType() === "hash"} onPress={() => memoType.set("hash")} />
+                  <SelectableChip label={t("send.memoReturn")} selected={memoType() === "return"} onPress={() => memoType.set("return")} />
+                </View>
+                <If when={memoType() !== "none"}>
+                  <View style={{ gap: 4 }}>
+                    <FieldInput
+                      label={`Memo (${memoType().toUpperCase()})`}
+                      placeholder={memoHint(memoType())}
+                      value={memo()}
+                      onChange={(v) => memo.set(v)}
+                    />
+                    <Text style={{ fontSize: 11, color: appTheme().colors.textTertiary }}>
+                      {memoHint(memoType())}
+                    </Text>
+                  </View>
+                </If>
               </FresnicaCard>
             </View>
           </If>
 
-          <If when={step() === "recipient"}>
-            <FresnicaCard gap={12}>
-              <SectionTitle title={t("send.recipientSection")} subtitle={t("send.recipientSubtitle")} />
-              <FieldInput
-                label={t("send.destLabel")}
-                placeholder="G... or web+stellar:pay?..."
-                value={destination()}
-                onChange={(v) => {
-                  if (v.trim().startsWith("web+stellar:")) {
-                    try {
-                      applySep7OrAddress(v);
-                      reviewError.set(null);
-                    } catch (err) {
+          <If when={step() === "recipient" && !paymentPrep()}>
+            <View style={{ gap: 14 }}>
+              <ReviewAssetHero
+                identity={paymentAsset().trim() || "XLM"}
+                amount={amount().trim() || "0"}
+                code={paymentAsset().split(":")[0] || "XLM"}
+              />
+              <FresnicaCard gap={12}>
+                <SectionTitle title={t("send.recipientSection")} subtitle={t("send.recipientSubtitle")} />
+                <FieldInput
+                  label={t("send.destLabel")}
+                  placeholder="G... or web+stellar:pay?..."
+                  value={destination()}
+                  onChange={(v) => {
+                    if (v.trim().startsWith("web+stellar:")) {
+                      try {
+                        applySep7OrAddress(v);
+                        reviewError.set(null);
+                      } catch (err) {
+                        destination.set(v);
+                        reviewError.set(err instanceof Error ? err.message : String(err));
+                      }
+                    } else {
                       destination.set(v);
-                      reviewError.set(err instanceof Error ? err.message : String(err));
                     }
-                  } else {
-                    destination.set(v);
-                  }
-                }}
-              />
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <FresnicaButton
-                    label={t("send.chooseRecipient")}
-                    variant="secondary"
-                    icon="bookUser"
-                    onPress={() => recipientPickerOpen.set(true)}
-                  />
+                  }}
+                />
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label={t("send.chooseRecipient")}
+                      variant="secondary"
+                      icon="bookUser"
+                      onPress={() => recipientPickerOpen.set(true)}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <FresnicaButton
+                      label={t("common.scanQr")}
+                      variant="secondary"
+                      icon="scanLine"
+                      onPress={() => scannerOpen.set(true)}
+                    />
+                  </View>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <FresnicaButton
-                    label={t("common.scanQr")}
-                    variant="secondary"
-                    icon="scanLine"
-                    onPress={() => scannerOpen.set(true)}
-                  />
-                </View>
-              </View>
-              <FresnicaButton
-                label={busy() ? t("send.preparing") : t("send.preparePayment")}
-                icon="send"
-                disabled={busy()}
-                onPress={() => void handlePreparePayment()}
-              />
-            </FresnicaCard>
+              </FresnicaCard>
+            </View>
           </If>
 
           <If when={paymentPrep()}>
             {(prep) => (
-              <View style={{ gap: 12 }}>
+              <View style={{ gap: 14 }}>
+                <ReviewAssetHero
+                  identity={paymentAsset().trim() || "XLM"}
+                  amount={prep().review.amount}
+                  code={prep().review.asset}
+                  label={prep().review.operation}
+                />
                 <ReviewDetails
                   title={t("send.reviewTitle")}
                   rows={[
@@ -476,13 +498,6 @@ export function SendScreen() {
                   ]}
                 />
                 <FresnicaCard gap={10}>
-                  <If when={reviewError()}>
-                    {(err) => (
-                      <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
-                        {err()}
-                      </Text>
-                    )}
-                  </If>
                   <FieldInput
                     label={t("common.signingPasscode")}
                     placeholder={t("common.enterWalletPasscode")}
@@ -495,12 +510,6 @@ export function SendScreen() {
                       {t("common.readOnlyCannotSign")}
                     </Text>
                   </If>
-                  <FresnicaButton
-                    label={network() === "mainnet" ? t("send.signSubmitMainnet") : t("send.signSubmitTestnet")}
-                    icon="shieldCheck"
-                    disabled={busy() || !selectedWallet()?.protected}
-                    onPress={() => void handleSubmitPayment()}
-                  />
                   <If when={canUseBiometricTxSigning()}>
                     <FresnicaButton
                       label={t("common.signBiometrics")}
@@ -532,8 +541,99 @@ export function SendScreen() {
               />
             )}
           </If>
+        </View>
+      </Scroll>
 
-          <BottomSheet
+      {/* Pinned Bottom Action Bar (1:1 with ref-mobile bottomBar) */}
+      <If when={!txResult()}>
+        <StickyBottomBar>
+          <If when={step() === "details" && !paymentPrep()}>
+            <FresnicaButton
+              label={t("common.continue")}
+              onPress={() => {
+                const memoErr = validateMemoClient();
+                if (memoErr) {
+                  reviewError.set(memoErr);
+                  return;
+                }
+                reviewError.set(null);
+                step.set("recipient");
+              }}
+            />
+          </If>
+          <If when={step() === "recipient" && !paymentPrep()}>
+            <FresnicaButton
+              label={busy() ? t("send.preparing") : t("send.preparePayment")}
+              icon="send"
+              disabled={busy()}
+              onPress={() => void handlePreparePayment()}
+            />
+          </If>
+          <If when={paymentPrep() !== null}>
+            <FresnicaButton
+              label={network() === "mainnet" ? t("send.signSubmitMainnet") : t("send.signSubmitTestnet")}
+              icon="shieldCheck"
+              disabled={busy() || !selectedWallet()?.protected}
+              onPress={() => void handleSubmitPayment()}
+            />
+          </If>
+        </StickyBottomBar>
+      </If>
+
+      <BottomSheet
+        open={assetPickerOpen()}
+        title={t("send.selectAsset")}
+        onClose={() => assetPickerOpen.set(false)}
+      >
+        <GroupedCard>
+          <ListRow
+            leading={<TokenAvatar identity="XLM" size={34} />}
+            title="XLM"
+            subtitle={t("asset.typeNative")}
+            selected={paymentAsset().trim().toUpperCase() === "XLM"}
+            last={(balanceSnapshot()?.assets.filter((a) => a.identity !== "XLM" && !a.identity.startsWith("LP:")).length ?? 0) === 0}
+            onPress={() => {
+              paymentAsset.set("XLM");
+              assetPickerOpen.set(false);
+            }}
+          />
+          <Each
+            of={(balanceSnapshot()?.assets ?? []).filter((a) => a.identity !== "XLM" && !a.identity.startsWith("LP:"))}
+            key={(a) => a.identity}
+          >
+            {(a, idx) => (
+              <ListRow
+                leading={<TokenAvatar identity={a().identity} size={34} />}
+                title={a().identity.split(":")[0] ?? a().identity}
+                subtitle={a().identity.includes(":") ? shortAddress(a().identity.split(":")[1] ?? "") : a().identity}
+                selected={paymentAsset() === a().identity}
+                last={idx() === (balanceSnapshot()?.assets ?? []).filter((x) => x.identity !== "XLM" && !x.identity.startsWith("LP:")).length - 1}
+                onPress={() => {
+                  paymentAsset.set(a().identity);
+                  assetPickerOpen.set(false);
+                }}
+              />
+            )}
+          </Each>
+        </GroupedCard>
+        <FieldInput
+          label={t("send.customAsset")}
+          placeholder="USDC:G..."
+          value={customAssetDraft()}
+          onChange={(v) => customAssetDraft.set(v)}
+        />
+        <FresnicaButton
+          label={t("common.done")}
+          variant="secondary"
+          disabled={!customAssetDraft().trim()}
+          onPress={() => {
+            paymentAsset.set(customAssetDraft().trim());
+            assetPickerOpen.set(false);
+          }}
+        />
+      </BottomSheet>
+
+      <BottomSheet
         open={recipientPickerOpen()}
         title={t("send.chooseRecipient")}
         onClose={() => recipientPickerOpen.set(false)}
@@ -596,20 +696,18 @@ export function SendScreen() {
       </BottomSheet>
 
       <QrScannerSheet
-            open={scannerOpen()}
-            title={t("send.scanQrTitle")}
-            onClose={() => scannerOpen.set(false)}
-            onDecoded={(raw) => {
-              try {
-                applySep7OrAddress(raw);
-                reviewError.set(null);
-              } catch (err) {
-                reviewError.set(err instanceof Error ? err.message : String(err));
-              }
-            }}
-          />
-        </View>
-      </Scroll>
+        open={scannerOpen()}
+        title={t("send.scanQrTitle")}
+        onClose={() => scannerOpen.set(false)}
+        onDecoded={(raw) => {
+          try {
+            applySep7OrAddress(raw);
+            reviewError.set(null);
+          } catch (err) {
+            reviewError.set(err instanceof Error ? err.message : String(err));
+          }
+        }}
+      />
     </View>
   );
 }

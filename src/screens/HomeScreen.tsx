@@ -746,7 +746,7 @@ export function HomeScreen() {
                           </If>
                         </View>
                       }
-                      onPress={() => selectedAssetIdentity.set("XLM")}
+                      onPress={() => { selectedAssetIdentity.set("XLM"); homeStack.push("asset-details"); }}
                     />
                     <Each of={nonNativeBalances()} key={(b) => b.identity}>
                       {(asset) => (
@@ -765,7 +765,7 @@ export function HomeScreen() {
                               {hideHomeBalances() ? "••••" : formatDisplayAmount(asset().balance)}
                             </Text>
                           }
-                          onPress={() => selectedAssetIdentity.set(asset().identity)}
+                          onPress={() => { selectedAssetIdentity.set(asset().identity); homeStack.push("asset-details"); }}
                         />
                       )}
                     </Each>
@@ -1208,20 +1208,71 @@ export function HomeScreen() {
               <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
                 {t("home.backupVerifyDesc")}
               </Text>
+              <View style={{ alignItems: "center", gap: 6, paddingVertical: 4 }}>
+                <View
+                  style={{
+                    width: 56,
+                    height: 56,
+                    borderRadius: 28,
+                    backgroundColor: appTheme().colors.actionPrimary,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <AppIcon name="check" size={26} color={appTheme().colors.onActionPrimary} strokeWidth={2.5} />
+                </View>
+                <Text style={{ fontSize: 18, fontWeight: "800", color: appTheme().colors.textPrimary }}>
+                  {t("onboarding.walletReadyTitle")}
+                </Text>
+                <Text style={{ fontSize: 12, lineHeight: 17, color: appTheme().colors.textSecondary, textAlign: "center" }}>
+                  {t("onboarding.walletReadyBody")}
+                </Text>
+              </View>
               <If when={lastCreatedMnemonic()?.phrase}>
-                {(phrase) => (
-                  <View
-                    style={{
-                      padding: 12,
-                      borderRadius: 12,
-                      backgroundColor: appTheme().colors.surfaceMuted,
-                    }}
-                  >
-                    <Text style={{ fontSize: 13, lineHeight: 20, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                      {phrase()}
-                    </Text>
-                  </View>
-                )}
+                {(phrase) => {
+                  const words = () => phrase().trim().split(/\s+/).filter(Boolean);
+                  const half = () => Math.ceil(words().length / 2);
+                  return (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        gap: 8,
+                        padding: 12,
+                        borderRadius: 14,
+                        backgroundColor: appTheme().colors.surfaceMuted,
+                      }}
+                    >
+                      <View style={{ flex: 1, gap: 6 }}>
+                        <Each of={words().slice(0, half()).map((w, i) => ({ idx: i + 1, word: w }))} key={(it) => String(it.idx)}>
+                          {(it) => (
+                            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+                              <Text style={{ width: 20, fontSize: 11, fontWeight: "700", color: appTheme().colors.textTertiary }}>
+                                {it().idx}.
+                              </Text>
+                              <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                                {it().word}
+                              </Text>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                      <View style={{ flex: 1, gap: 6 }}>
+                        <Each of={words().slice(half()).map((w, i) => ({ idx: half() + i + 1, word: w }))} key={(it) => String(it.idx)}>
+                          {(it) => (
+                            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+                              <Text style={{ width: 20, fontSize: 11, fontWeight: "700", color: appTheme().colors.textTertiary }}>
+                                {it().idx}.
+                              </Text>
+                              <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                                {it().word}
+                              </Text>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    </View>
+                  );
+                }}
               </If>
               <If when={backupPositions().length > 0}>
                 <View style={{ gap: 10 }}>
@@ -1288,186 +1339,6 @@ export function HomeScreen() {
               />
             </View>
           )}
-        </If>
-      </BottomSheet>
-
-      {/* Asset Details Sheet */}
-      <BottomSheet
-        open={selectedAssetIdentity() !== null}
-        title={selectedAssetIdentity() ? (selectedAssetIdentity()!.split(":")[0] ?? t("home.assetFallback")) : t("home.assetFallback")}
-        onClose={() => selectedAssetIdentity.set(null)}
-      >
-        <If when={selectedAssetIdentity()}>
-          {(id) => {
-            const isNative = id() === "XLM";
-            const code = id().split(":")[0] ?? id();
-            const issuer = id().includes(":") ? (id().split(":")[1] ?? "") : "";
-            const snap = balanceSnapshot();
-            const bal = isNative
-              ? (snap?.xlmBalance ?? "0")
-              : (snap?.assets.find((a) => a.identity === id())?.balance ?? "0");
-            const bd = isNative ? nativeBalanceBreakdown() : null;
-            const creditLine = !isNative && issuer
-              ? (snap?.balanceLines ?? []).find((l) => l.asset.kind === "credit" && l.asset.code === code && l.asset.issuer === issuer)
-              : undefined;
-            const creditAvail = creditLine ? projectCreditBalanceAvailability(creditLine) : null;
-            const sendAllowed = creditLine ? canSendBalance(creditLine) : true;
-            const removeAllowed = creditLine ? canRemoveIssuedBalance(creditLine) : true;
-            const isStarred = !isNative && favoriteAssetKeys().includes(id());
-            const reserveRows = bd
-              ? [
-                  { label: t("asset.totalBalance"), value: hideHomeBalances() ? "••••" : `${formatDisplayAmount(bd.total)} XLM` },
-                  { label: t("asset.baseReserve"), value: `${formatDisplayAmount(bd.accountMinimum)} XLM` },
-                  { label: `${t("asset.subentryReserve")} (${bd.subentryCount + bd.numSponsoring} × 0.5)`, value: `${formatDisplayAmount(bd.grossEntryReserve)} XLM` },
-                  ...(bd.numSponsored > 0
-                    ? [{ label: `${t("asset.sponsorshipOffset")} (${bd.numSponsored} × 0.5)`, value: `-${formatDisplayAmount(bd.sponsorshipOffset)} XLM` }]
-                    : []),
-                  ...(bd.sellingLiabilities !== "0.0000000"
-                    ? [{ label: t("asset.sellingLiabilities"), value: `${formatDisplayAmount(bd.sellingLiabilities)} XLM` }]
-                    : []),
-                  { label: t("asset.availableToSpend"), value: hideHomeBalances() ? "••••" : `${formatDisplayAmount(bd.available)} XLM` },
-                ]
-              : [];
-            return (
-              <View style={{ gap: 14 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                  <TokenAvatar identity={id()} size={48} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                      {isNative ? "XLM · Stellar Lumens" : code}
-                    </Text>
-                    <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                      {hideHomeBalances() ? "••••" : `${formatDisplayAmount(bal)} ${code}`}
-                    </Text>
-                  </View>
-                  <If when={!isNative}>
-                    <IconButton
-                      icon="star"
-                      size={20}
-                      color={isStarred ? appTheme().colors.warning : appTheme().colors.textTertiary}
-                      accessibilityLabel={isStarred ? t("asset.unstar") : t("asset.star")}
-                      onPress={() => void toggleFavoriteAsset(id())}
-                    />
-                  </If>
-                </View>
-
-                <If when={isNative && bd}>
-                  <ReviewDetails
-                    title={t("asset.reserveBreakdown")}
-                    rows={reserveRows}
-                  />
-                </If>
-
-                <If when={!isNative && issuer}>
-                  <View style={{ gap: 10 }}>
-                    <If when={creditAvail}>
-                      <ReviewDetails
-                        title={t("home.assetStatus")}
-                        rows={[
-                          {
-                            label: t("asset.availableToSpend"),
-                            value: hideHomeBalances()
-                              ? "••••"
-                              : creditAvail?.available
-                                ? `${formatDisplayAmount(creditAvail.available)} ${code}`
-                                : "—",
-                          },
-                          {
-                            label: t("home.authorization"),
-                            value: creditAvail?.authorization ?? "unknown",
-                          },
-                          ...(creditLine && creditLine.asset.kind === "credit" && creditLine.limit
-                            ? [{ label: t("home.trustlineLimit"), value: formatDisplayAmount(creditLine.limit) }]
-                            : []),
-                          ...(creditLine && creditLine.asset.kind === "credit" && creditLine.isClawbackEnabled
-                            ? [{ label: t("home.clawback"), value: t("common.enabled") }]
-                            : []),
-                          {
-                            label: t("home.removable"),
-                            value: removeAllowed ? t("common.yes") : t("home.removableNo"),
-                          },
-                        ]}
-                      />
-                    </If>
-                    <GroupedCard>
-                    <ListRow
-                      title={t("home.issuer")}
-                      subtitle={shortAddress(issuer)}
-                      last={true}
-                      trailing={
-                        <IconButton
-                          icon="copy"
-                          size={16}
-                          accessibilityLabel={t("home.copyIssuer")}
-                          onPress={() => {
-                            void Clipboard.writeText(issuer);
-                            statusBanner.set(t("home.copiedIssuer"));
-                          }}
-                        />
-                      }
-                    />
-                    </GroupedCard>
-                  </View>
-                </If>
-
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <FresnicaButton
-                      label={t("home.send")}
-                      icon="arrowUpRight"
-                      disabled={!sendAllowed}
-                      onPress={() => {
-                        const target = id();
-                        selectedAssetIdentity.set(null);
-                        sendPrefillAsset.set(target);
-                        homeStack.push("send-form");
-                      }}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <FresnicaButton
-                      label={t("home.receive")}
-                      variant="secondary"
-                      icon="arrowDownLeft"
-                      onPress={() => {
-                        selectedAssetIdentity.set(null);
-                        homeStack.push("request");
-                      }}
-                    />
-                  </View>
-                </View>
-
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <FresnicaButton
-                      label={t("home.swap")}
-                      variant="secondary"
-                      icon="arrowLeftRight"
-                      onPress={() => {
-                        const target = id();
-                        selectedAssetIdentity.set(null);
-                        swapPrefillAsset.set(target);
-                        homeStack.push("swap");
-                      }}
-                    />
-                  </View>
-                  <If when={!isNative}>
-                    <View style={{ flex: 1 }}>
-                      <FresnicaButton
-                        label={t("asset.manageTrustline")}
-                        variant="secondary"
-                        icon="layers"
-                        onPress={() => {
-                          selectedAssetIdentity.set(null);
-                          homeStack.push("manage-assets");
-                        }}
-                      />
-                    </View>
-                  </If>
-                </View>
-              </View>
-            );
-          }}
         </If>
       </BottomSheet>
 

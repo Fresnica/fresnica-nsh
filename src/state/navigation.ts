@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import { createNavStack } from "nsh/base";
-import type { TabId } from "../types";
+import type { HistoryOperation, TabId } from "../types";
 
 export type HomeRoute =
   | "home"
@@ -11,7 +11,10 @@ export type HomeRoute =
   | "manage-assets"
   | "markets"
   | "account-details"
+  | "asset-details"
   | "claimables";
+
+export type ActivityRoute = "activity" | "operation-details";
 
 export type DappRoute = "dapps" | "dapp-browser";
 
@@ -33,6 +36,7 @@ export type SettingsRoute =
 
 export const activeTab = signal<TabId>("home");
 export const homeStack = createNavStack<HomeRoute>(["home"]);
+export const activityStack = createNavStack<ActivityRoute>(["activity"]);
 export const dappsStack = createNavStack<DappRoute>(["dapps"]);
 export const settingsStack = createNavStack<SettingsRoute>(["settings-home"]);
 
@@ -40,6 +44,7 @@ export const sendPrefillUri = signal<string | null>(null);
 export const sendPrefillAsset = signal<string | null>(null);
 export const swapPrefillAsset = signal<string | null>(null);
 export const selectedAssetIdentity = signal<string | null>(null);
+export const selectedOperation = signal<HistoryOperation | null>(null);
 export const activeDappUrl = signal<string | null>(null);
 export const globalScannerOpen = signal<boolean>(false);
 export const actionsSheetOpen = signal<boolean>(false);
@@ -55,6 +60,7 @@ export const FEX_BROWSER_URL = "https://fex.fresnica.com/";
 
 export function isOnRootRoute(tab: TabId): boolean {
   if (tab === "home") return homeStack.routes().length <= 1;
+  if (tab === "activity") return activityStack.routes().length <= 1;
   if (tab === "dapps") return dappsStack.routes().length <= 1;
   if (tab === "settings") return settingsStack.routes().length <= 1;
   return true;
@@ -62,8 +68,11 @@ export function isOnRootRoute(tab: TabId): boolean {
 
 export function resetAllStacks(): void {
   homeStack.popToRoot();
+  activityStack.popToRoot();
   dappsStack.popToRoot();
   settingsStack.popToRoot();
+  selectedAssetIdentity.set(null);
+  selectedOperation.set(null);
   activeDappUrl.set(null);
   actionsSheetOpen.set(false);
   networkSheetOpen.set(false);

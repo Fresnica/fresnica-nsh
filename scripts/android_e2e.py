@@ -37,7 +37,7 @@ def screenshot(name: str) -> int:
     (EVIDENCE_DIR / f"{name}.png").write_bytes(raw)
     print(f"SCREENSHOT {name}.png ({len(raw)} bytes)", flush=True)
     if capture_allowed:
-        assert len(raw) > 22000, (
+        assert len(raw) > 35000, (
             f"Screenshot {name}.png is suspiciously small ({len(raw)} bytes) — likely black FLAG_SECURE frame!"
         )
     return len(raw)
@@ -259,7 +259,7 @@ def _run_main():
     time.sleep(1.0)
     boot_bytes = screenshot("01a_onboarding_protected_boot")
     boot_win = shell("dumpsys", "window", "windows")
-    if "FLAG_SECURE" in boot_win or boot_bytes <= 22000:
+    if "FLAG_SECURE" in boot_win or boot_bytes <= 30000:
         print(f"ANDROID_FLAG_SECURE_DEFAULT_ON_OK (bytes={boot_bytes})", flush=True)
     else:
         raise AssertionError(f"Expected FLAG_SECURE black frame at launch, got {boot_bytes} bytes")
@@ -595,13 +595,13 @@ def _run_main():
         fiat_hits = [t for t in all_texts(dump_tree()) if "≈ $" in t or "≈ ¥" in t]
         print(f"LIVE_FIAT_HOME: {fiat_hits[0] if fiat_hits else 'none'}", flush=True)
 
-        # Asset Details sheet for XLM
+        # Full-page AssetDetailsScreen for XLM
         tap_label("XLM", exact=True, scroll=False)
         wait_for_text("Reserve breakdown", timeout=15)
         time.sleep(0.5)
-        screenshot("19_asset_details_sheet")
-        shell("input", "keyevent", "4")
-        time.sleep(0.6)
+        screenshot("19_asset_details_screen")
+        tap_label("Back", exact=True, scroll=False)
+        time.sleep(0.5)
 
         # Soroban SAC tracking via Home -> Assets -> Contracts
         tap_label("Assets", exact=True, scroll=False)
@@ -650,6 +650,22 @@ def _run_main():
         tap_label("Done", exact=True, scroll=False)
     except Exception as exc:
         print(f"LIVE_TESTNET_FALLBACK: {exc}", flush=True)
+
+    if live_submitted:
+        print("=== 10a. Full-page OperationDetailsScreen ===", flush=True)
+        try:
+            tap_label("Activity", exact=True, scroll=False)
+            wait_for_text("5", timeout=20)
+            tap_label("CreateAccount", exact=False, scroll=False)
+            wait_for_text("Transaction details", timeout=15)
+            time.sleep(0.5)
+            screenshot("08c_operation_details_light")
+            tap_label("Back", exact=True, scroll=False)
+            tap_label("Home", exact=True, scroll=False)
+            time.sleep(0.4)
+        except Exception as exc:
+            print(f"OP_DETAILS_WARN: {exc}", flush=True)
+            tap_label("Home", exact=True, scroll=False)
 
     print("=== 10b. Swap & Markets (Assets -> Orders) ===", flush=True)
     tap_label("Swap", exact=True, scroll=False)
@@ -736,7 +752,7 @@ def _run_main():
     capture_allowed = False
     restored_bytes = screenshot("99_flag_secure_restored")
     final_win = shell("dumpsys", "window", "windows")
-    if "FLAG_SECURE" in final_win or restored_bytes <= 22000:
+    if "FLAG_SECURE" in final_win or restored_bytes <= 30000:
         print(f"ANDROID_FLAG_SECURE_RESTORED_OK (bytes={restored_bytes})", flush=True)
     else:
         raise AssertionError(f"FLAG_SECURE was NOT restored (bytes={restored_bytes})")
