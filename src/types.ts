@@ -45,6 +45,7 @@ export interface NetworkNodesState {
 }
 
 export interface WalletSummary {
+  backupPending?: boolean;
   name: string;
   label?: string | null;
   hidden?: boolean;

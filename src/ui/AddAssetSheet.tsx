@@ -116,6 +116,7 @@ export function AddAssetSheet() {
 
   return (
     <BottomSheet
+      sensitive={true}
       open={addAssetSheetOpen()}
       title={t("home.addAsset")}
       onClose={resetAndClose}

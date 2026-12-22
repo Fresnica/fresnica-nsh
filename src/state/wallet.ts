@@ -310,6 +310,7 @@ function syncLockState(next: SessionLockState): void {
   lockState = next;
   const locked = next.status === "locked";
   if (appLocked() !== locked) {
+    if (locked) discardBackupScreen();
     appLocked.set(locked);
     if (_bridge) {
       try {
@@ -374,6 +375,7 @@ function currentLockPolicy() {
 }
 
 export function recordAppBackground(atMs: number = Date.now()): void {
+  discardBackupScreen();
   clearSensitiveClipboardNow();
   syncLockState(recordSessionBackground(lockState, atMs));
 }
@@ -409,6 +411,14 @@ export function nodeProbeKey(net: NetworkId, endpoint: string): string {
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
 export const lastCreatedMnemonic = signal<{ name: string; address: string; phrase: string } | null>(null);
+// Epoch invalidates sensitive sheet drafts even if the app returns within its lock grace period.
+export const backupScreenEpoch = signal(0);
+function discardBackupScreen(): void {
+  lastCreatedMnemonic.set(null);
+  pendingBackupChallenge.set(null);
+  backupScreenEpoch.set(backupScreenEpoch() + 1);
+}
+
 export const pendingBackupChallenge = signal<BackupChallenge | null>(null);
 
 export function canUseBiometricTxSigning(walletName?: string): boolean {
@@ -418,7 +428,9 @@ export function canUseBiometricTxSigning(walletName?: string): boolean {
 export function isWalletBackupDeferred(walletName?: string): boolean {
   const target = walletName ?? selectedWallet()?.name;
   if (!target) return false;
-  return deferredBackupWalletNames().includes(target);
+  const wallet = wallets().find((candidate) => candidate.name === target);
+  return !!wallet && (wallet.backupPending === true ||
+    (wallet.backupPending === undefined && deferredBackupWalletNames().includes(target)));
 }
 
 function clearDeferredBackupFor(walletName: string): void {
@@ -1049,6 +1061,7 @@ export function clearHomeSubModes(): void {
 }
 
 export function selectWallet(name: string): void {
+  if (name !== selectedWalletName()) discardBackupScreen();
   scopeEpoch += 1;
   selectedWalletName.set(name);
   clearHomeSubModes();
@@ -1069,6 +1082,7 @@ export function selectWallet(name: string): void {
 
 export async function setNetwork(next: NetworkId): Promise<void> {
   if (network() === next) return;
+  discardBackupScreen();
   scopeEpoch += 1;
   network.set(next);
   dappsStack.popToRoot();
@@ -1352,6 +1366,17 @@ export function createProtectedWallet(nameInput: string, passcode: string): bool
   }
 }
 
+export function finishVerifiedBackup(walletName: string, address: string): void {
+  if (!getBridge().finishWalletBackup(walletName, address)) throw new Error(t("accounts.backup.unverified"));
+  // The record is authoritative; prefs are only a legacy compatibility cache.
+  clearDeferredBackupFor(walletName);
+  if (pendingBackupChallenge()?.walletName === walletName) pendingBackupChallenge.set(null);
+  if (lastCreatedMnemonic()?.name === walletName) lastCreatedMnemonic.set(null);
+  wallets.set(wallets().map((w) => w.name === walletName && w.address === address
+    ? { ...w, backupPending: false } : w));
+  statusBanner.set(t("wallet.statusBackupVerified", { name: walletName }));
+}
+
 export function updatePendingBackupAnswer(answerIndex: number, present: boolean): void {
   const ch = pendingBackupChallenge();
   if (!ch) return;
@@ -1363,13 +1388,13 @@ export function updatePendingBackupAnswer(answerIndex: number, present: boolean)
 
 export function verifyPendingBackup(answers: readonly string[]): boolean {
   const ch = pendingBackupChallenge();
-  if (!ch) return false;
+  if (!ch || selectedWallet()?.name !== ch.walletName || selectedWallet()?.address !== ch.address || appLocked()) return false;
   const evaluated = evaluateMnemonicBackupVerification(ch.phrase, ch.verification, answers);
   if (evaluated.verified) {
+    try { finishVerifiedBackup(ch.walletName, ch.address); }
+    catch { errorBanner.set(t("accounts.backup.unverified")); return false; }
     pendingBackupChallenge.set(null);
     lastCreatedMnemonic.set(null);
-    clearDeferredBackupFor(ch.walletName);
-    statusBanner.set(t("wallet.statusBackupVerified", { name: ch.walletName }));
     logEvent("security", `Proof-of-backup verified for ${ch.walletName}`);
     return true;
   }
@@ -1549,17 +1574,18 @@ export function reprotectWalletPasscode(
   return ok;
 }
 
-export function removeSelectedWallet(): void {
-  const w = selectedWallet();
-  if (!w) return;
+export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "address">): boolean {
+  const w = wallets().find((item) => item.name === expected.name && item.address === expected.address);
+  if (!w) { errorBanner.set(t("accounts.delete.error")); return false; }
   errorBanner.set(null);
   try {
+    // Do not revoke authorization or discard reminders if native deletion is refused.
+    if (!getBridge().removeWallet(network(), w.name, expected.address)) throw new Error(t("accounts.delete.error"));
     void revokeWalletBiometrics(w.name);
     clearDeferredBackupFor(w.name);
-    getBridge().removeWallet(network(), w.name);
     if (lastCreatedMnemonic()?.name === w.name) lastCreatedMnemonic.set(null);
     if (pendingBackupChallenge()?.walletName === w.name) pendingBackupChallenge.set(null);
-    selectedWalletName.set(null);
+    if (selectedWalletName() === w.name) selectedWalletName.set(null);
     clearHomeSubModes();
     balanceSnapshot.set(null);
     historyOps.set([]);
@@ -1570,8 +1596,14 @@ export function removeSelectedWallet(): void {
     void savePrefs();
     statusBanner.set(t("wallet.statusRemovedWallet", { name: w.name }));
     logEvent("wallet", `Removed wallet ${w.name}`);
+    return true;
   } catch (err) {
-    errorBanner.set(err instanceof Error ? err.message : String(err));
+    const code = String(err);
+    errorBanner.set(t(code.includes("account-delete-requires-verified-backup") ? "accounts.backup.beforeDelete"
+      : code.includes("account-delete-blocked-by-pending-submission") ? "accounts.delete.pendingError"
+      : code.includes("account-delete-requires-visible-account") ? "accounts.delete.visibleRequired"
+      : "accounts.delete.error"));
+    return false;
   }
 }
 

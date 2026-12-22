@@ -32,6 +32,7 @@ import {
 import { appLockEnabled, appTheme, classifyHorizonHealth, formatDisplayAmount, homeNetworkBadgeLabel, horizonDotColor, horizonHealth, shouldAutoLockOnResume, useSystemSeparators, wallets } from "./src/state/wallet";
 import { FresnicaBridge } from "fresnica/native";
 import { expect, open, test } from "nsh/test";
+import type { App } from "nsh/test";
 import {
   estimateFiat,
   formatFiatDisplay,
@@ -43,6 +44,19 @@ const WATCH_ADDRESS = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR"
 const CONTACT_ADDRESS = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+// The generated test phrase stays within this headless session. Do not include it in assertions or logs.
+function readGeneratedTestWords(app: App): string[] {
+  const rendered = app.texts();
+  const words = Array.from({ length: 12 }, (_, i) => {
+    const index = rendered.indexOf(`${i + 1}.`);
+    return index === -1 ? undefined : rendered[index + 1];
+  });
+  if (!words.every(word => word && /^[a-z]+$/.test(word))) {
+    throw new Error("Expected the twelve numbered recovery words");
+  }
+  return words as string[];
+}
 
 test("1. Settings About & General display v0.20.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
@@ -112,6 +126,13 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.type("Wallet name", "Lifecycle Wallet");
   await app.type("Passcode", "pass-1111");
   await app.press("Generate 12-word wallet");
+  await app.press("Verify backup");
+  const words = readGeneratedTestWords(app);
+  const labels = app.texts().filter(value => /^Word #\d+$/.test(value));
+  expect(labels.length).toBe(3);
+  for (const label of labels) await app.type(label, words[Number(label.slice(6)) - 1]!);
+  await app.press("Confirm backup");
+  expect(app.texts().join("\n")).not.toContain("Recovery phrase backup pending");
 
   await app.press("Settings");
   await app.press("Accounts");
@@ -174,7 +195,7 @@ test("6. opens custom HTTPS URL without pre-granting and manages redb grants + c
   b.revokeDappOrigin("mainnet", "dApp Wallet", "https://app.stellar.org");
   expect(JSON.parse(b.listDappGrants("mainnet", "dApp Wallet"))).toEqual([]);
   b.grantDappOrigin("mainnet", "dApp Wallet", "https://app.stellar.org", JSON.stringify(["getPublicKey"]));
-  b.removeWallet("mainnet", "dApp Wallet");
+  b.removeWallet("mainnet", "dApp Wallet", WATCH_ADDRESS);
   expect(JSON.parse(b.listDappGrants("mainnet", "dApp Wallet"))).toEqual([]);
 
   // Verify UI opening a custom URL does NOT pre-grant wallet access
@@ -514,12 +535,40 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   await app.type("Wallet name", "DeferWallet");
   await app.type("Passcode", "defer-123");
   await app.press("Generate 12-word wallet");
+  await app.press("Verify backup");
+  const originalWords = readGeneratedTestWords(app);
+  await app.press("Dismiss");
 
   await app.press("Backup later");
   expect(app.texts().join("\n")).toContain("Backup not verified yet");
 
   await app.press("Open Account Details");
   expect(app.texts().join("\n")).toContain("Complete backup");
+  await app.press("Remove from device");
+  await app.press("Delete local record");
+  expect(app.texts().join("\n")).toContain("Verify this account’s backup before removing it.");
+  await app.press("Cancel");
+  await app.press("Complete backup");
+  await app.type("Passcode", "incorrect-fixture");
+  await app.press("Confirm");
+  expect(app.texts().join("\n")).toContain("Incorrect wallet passphrase.");
+  // NSH's type adds to the existing value; the sheet retains a mistyped passphrase for editing.
+  await app.clear("Passcode");
+  await app.type("Passcode", "defer-123");
+  await app.press("Confirm");
+  const displayed = app.texts().map(value => value.trim()).find(value => value.split(/\s+/u).length === 12 && /^[a-z ]+$/.test(value));
+  if (!displayed) throw new Error("Recovered phrase not shown");
+  expect(displayed === originalWords.join(" ")).toBe(true);
+  const words = displayed.split(/\s+/u);
+  await app.press("Verify backup");
+  expect(app.texts().includes(displayed)).toBe(false);
+  await app.press("Verify recovery phrase");
+  expect(app.texts().join("\n")).toContain("One or more words do not match.");
+  const labels = app.texts().filter(value => /^Word \d+$/.test(value));
+  expect(labels.length).toBe(3);
+  for (const label of labels) await app.type(label, words[Number(label.slice(5)) - 1]!);
+  await app.press("Verify recovery phrase");
+  expect(app.texts().join("\n")).not.toContain("Complete backup");
 });
 
 test("20. Background lifecycle shows privacy cover and respects grace period on resume", async () => {

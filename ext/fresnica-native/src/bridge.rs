@@ -77,6 +77,7 @@ struct BridgeInner {
     blind_sign: BlindSignGate,
     fee_cache: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     prepared: Mutex<HashMap<String, PreparedOp>>,
+    active_submits: Mutex<HashMap<String, usize>>,
     prep_seq: AtomicU64,
     _temp_guard: TempHomeGuard,
 }
@@ -148,6 +149,7 @@ impl BridgeInner {
             blind_sign: BlindSignGate::new(),
             fee_cache: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
+            active_submits: Mutex::new(HashMap::new()),
             prep_seq: AtomicU64::new(1),
             _temp_guard: guard,
         })
@@ -237,9 +239,45 @@ impl BridgeInner {
             .ok_or_else(|| "prepared transaction expired or already consumed".to_owned())
     }
 
+    fn begin_submit(&self, name: &str, address: Option<&str>) -> Result<ActiveSubmit<'_>, String> {
+        let mut active = self.active_submits.lock().map_err(|_| "account-removal-state-unknown".to_owned())?;
+        let current = WalletStorage::new(&self.home)?.load(name)?;
+        if current.watch_only() || address.is_some_and(|expected| expected != current.address) {
+            return Err("account-signing-target-changed".to_owned());
+        }
+        *active.entry(current.address.clone()).or_default() += 1;
+        Ok(ActiveSubmit { inner: self, address: current.address })
+    }
+
     fn reinsert_prepared(&self, prep_id: String, op: PreparedOp) {
         if let Ok(mut map) = self.prepared.lock() {
             map.insert(prep_id, op);
+        }
+    }
+}
+
+struct ActiveSubmit<'a> { inner: &'a BridgeInner, address: String }
+impl Drop for ActiveSubmit<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.inner.active_submits.lock() {
+            if let Some(count) = active.get_mut(&self.address) {
+                *count -= 1;
+                if *count == 0 { active.remove(&self.address); }
+            }
+        }
+    }
+}
+
+fn custom_submit_error(
+    client: &FresnicaClient, address: &str, signed_xdr: &[u8], error: fresnica_client::SubmissionError,
+) -> String {
+    match error {
+        fresnica_client::SubmissionError::Rejected(reason) => reason,
+        fresnica_client::SubmissionError::Uncertain(reason) => {
+            match client.remember_uncertain_custom_submission(address, signed_xdr) {
+                Ok(()) => reason,
+                Err(err) => format!("Transaction status is uncertain and could not be recorded: {err}. {reason}"),
+            }
         }
     }
 }
@@ -268,6 +306,36 @@ fn decode_unlock_key_b64(unlock_key_b64: &str) -> Result<Zeroizing<Vec<u8>>, Str
     Ok(key_bytes)
 }
 
+// Pre-v28 records do not distinguish imported from generated mnemonics. Never
+// infer proof of backup from the presence of an encrypted signer.
+fn needs_backup(w: &WalletRecord) -> bool {
+    w.wallet_type == "mnemonic" && w.metadata.get("backupVerified").and_then(|v| v.as_bool()) != Some(true)
+}
+
+fn store_backup_state(w: &mut WalletRecord, verified: bool) {
+    w.metadata.insert("backupVerified".to_owned(), json!(verified));
+}
+
+fn ensure_no_pending_for(home: &std::path::Path, address: &str) -> Result<(), String> {
+    // WalletStorage removes the device-wide record, not just its active network.
+    let bytes = match fs::read(home.join("pending-transactions.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("account-removal-state-unknown".to_owned()),
+    };
+    #[derive(serde::Deserialize)]
+    struct PendingOwner { account: String }
+    let rows: Vec<PendingOwner> = serde_json::from_slice(&bytes)
+        .map_err(|_| "account-removal-state-unknown".to_owned())?;
+    if rows.iter().any(|row| row.account.trim().is_empty()) {
+        return Err("account-removal-state-unknown".to_owned());
+    }
+    if rows.iter().any(|row| row.account == address) {
+        return Err("account-delete-blocked-by-pending-submission".to_owned());
+    }
+    Ok(())
+}
+
 fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
     let label = w
         .metadata
@@ -288,6 +356,7 @@ fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
         "walletType": w.wallet_type,
         "network": w.network,
         "protected": !w.watch_only(),
+        "backupPending": needs_backup(w),
     })
 }
 
@@ -837,7 +906,7 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let passcode = Zeroizing::new(passcode);
         let storage = WalletStorage::new(&self.inner.home)?;
-        let (record, phrase) = create_mnemonic_record(
+        let (mut record, phrase) = create_mnemonic_record(
             name.trim(),
             &network,
             "",
@@ -846,6 +915,7 @@ impl FresnicaBridge {
             128,
             passcode.as_str(),
         )?;
+        store_backup_state(&mut record, false);
         storage.save(&record, false)?;
         Ok(json!({
             "wallet": wallet_to_json(&record),
@@ -886,7 +956,7 @@ impl FresnicaBridge {
         let phrase = Zeroizing::new(phrase);
         let passcode = Zeroizing::new(passcode);
         let storage = WalletStorage::new(&self.inner.home)?;
-        let record = import_mnemonic_record(
+        let mut record = import_mnemonic_record(
             name.trim(),
             &network,
             phrase.as_str().trim(),
@@ -895,6 +965,7 @@ impl FresnicaBridge {
             None,
             passcode.as_str(),
         )?;
+        store_backup_state(&mut record, true);
         storage.save(&record, false)?;
         serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
     }
@@ -928,7 +999,7 @@ impl FresnicaBridge {
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
-        let updated = attach_mnemonic_record(
+        let mut updated = attach_mnemonic_record(
             &record,
             phrase.as_str().trim(),
             "",
@@ -936,6 +1007,7 @@ impl FresnicaBridge {
             None,
             passcode.as_str(),
         )?;
+        store_backup_state(&mut updated, true);
         WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
         serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
     }
@@ -950,6 +1022,9 @@ impl FresnicaBridge {
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
         let record = client.resolve_wallet(Some(name.trim()))?;
+        if needs_backup(&record) {
+            return Err("account-delete-requires-verified-backup".to_owned());
+        }
         let updated = detach_signer_record(&record, passcode.as_str())?;
         WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
         serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
@@ -1052,10 +1127,38 @@ impl FresnicaBridge {
         serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
     }
 
-    /// Deletes a wallet from `WalletStorage` and atomically clears its `redb` dApp grants & cache across networks.
-    pub fn remove_wallet(&self, network: String, name: String) -> Result<bool, String> {
+    /// Called only after the existing backup reducer verifies the offline answers.
+    pub fn finish_wallet_backup(&self, name: String, address: String) -> Result<bool, String> {
+        self.inner.lock_gate.ensure_unlocked()?;
         let storage = WalletStorage::new(&self.inner.home)?;
+        let mut record = storage.load(name.trim())?;
+        if record.address != address || record.wallet_type != "mnemonic" {
+            return Err("account-backup-target-changed".to_owned());
+        }
+        store_backup_state(&mut record, true);
+        storage.save(&record, true)?;
+        Ok(true)
+    }
+
+    /// Remove only after checking the durable signer and transaction state.
+    pub fn remove_wallet(&self, network: String, name: String, expected_address: String) -> Result<bool, String> {
+        let storage = WalletStorage::new(&self.inner.home)?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        let record = storage.load(name.trim())?;
+        if record.address != expected_address { return Err("account-removal-target-changed".to_owned()); }
+        if needs_backup(&record) { return Err("account-delete-requires-verified-backup".to_owned()); }
+        let others: Vec<_> = storage.list()?.into_iter().filter(|w| w.name != record.name).collect();
+        let visible = |w: &WalletRecord| w.metadata.get("hidden").and_then(|v| v.as_bool()) != Some(true);
+        if visible(&record) && !others.is_empty() && !others.iter().any(visible) {
+            return Err("account-delete-requires-visible-account".to_owned());
+        }
+        let active = self.inner.active_submits.lock().map_err(|_| "account-removal-state-unknown".to_owned())?;
+        if active.contains_key(&record.address) {
+            return Err("account-delete-blocked-by-pending-submission".to_owned());
+        }
+        ensure_no_pending_for(&self.inner.home, &record.address)?;
         storage.delete(name.trim())?;
+        drop(active);
         let _ = self.inner.dapp_store.clear_wallet_scope(&network, name.trim());
         let _ = self.inner.dapp_store.clear_wallet_scope("mainnet", name.trim());
         let _ = self.inner.dapp_store.clear_wallet_scope("testnet", name.trim());
@@ -1263,6 +1366,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared payment network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let client = inner.build_client(&network)?;
             let key_vec = key_bytes.to_vec();
             let provider =
@@ -1310,6 +1414,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared trustline network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let client = inner.build_client(&network)?;
             let key_vec = key_bytes.to_vec();
             let provider =
@@ -1357,6 +1462,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared offer network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let client = inner.build_client(&network)?;
             let key_vec = key_bytes.to_vec();
             let provider =
@@ -1405,6 +1511,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared transaction network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&wallet_name, None)?;
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
             let signed_bytes = match sign_transaction_xdr_with_unlock_key(
@@ -1430,10 +1537,8 @@ impl FresnicaBridge {
             };
             let signed_b64 = STANDARD.encode(&signed_bytes);
             let gw = HorizonGateway::new(client.network_profile().horizon_url());
-            let resp = gw.submit_transaction(&signed_b64).map_err(|e| match e {
-                fresnica_client::SubmissionError::Rejected(m) => m,
-                fresnica_client::SubmissionError::Uncertain(m) => m,
-            })?;
+            let resp = gw.submit_transaction(&signed_b64)
+                .map_err(|e| custom_submit_error(&client, &record.address, &signed_bytes, e))?;
             let hash = resp.get("hash").and_then(|v| v.as_str()).unwrap_or("");
             let ledger = resp.get("ledger").and_then(|v| v.as_u64());
             Ok(json!({ "hash": hash, "ledger": ledger }).to_string())
@@ -1997,6 +2102,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared payment network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let client = inner.build_client(&network)?;
             match client.submit_payment(&prepared, passcode.as_str()) {
                 Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
@@ -2086,6 +2192,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared trustline network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let client = inner.build_client(&network)?;
             match client.submit_trustline(&prepared, passcode.as_str()) {
                 Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
@@ -2189,6 +2296,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared offer network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let client = inner.build_client(&network)?;
             match client.submit_offer(&prepared, passcode.as_str()) {
                 Ok(sub) => Ok(json!({ "hash": sub.hash, "ledger": sub.ledger }).to_string()),
@@ -2600,7 +2708,7 @@ impl FresnicaBridge {
         else {
             return Err("HD derivation requires a mnemonic-backed wallet".to_owned());
         };
-        let derived = import_mnemonic_record(
+        let mut derived = import_mnemonic_record(
             new_name.trim(),
             &network,
             mnemonic.as_str(),
@@ -2609,6 +2717,7 @@ impl FresnicaBridge {
             Some(&language),
             passcode.as_str(),
         )?;
+        store_backup_state(&mut derived, !needs_backup(&source));
         WalletStorage::new(&self.inner.home)?.save(&derived, false)?;
         serde_json::to_string(&wallet_to_json(&derived)).map_err(|e| e.to_string())
     }
@@ -3015,6 +3124,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared transaction network mismatch".to_owned());
             }
+            let _active = inner.begin_submit(&wallet_name, None)?;
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
             let signed_bytes = match sign_transaction_xdr_with_passcode(
@@ -3053,13 +3163,10 @@ impl FresnicaBridge {
                         passcode.as_str(),
                     )?;
                     retried_bad_seq = true;
-                    gw.submit_transaction(&STANDARD.encode(&resigned)).map_err(|e| match e {
-                        fresnica_client::SubmissionError::Rejected(m2) => m2,
-                        fresnica_client::SubmissionError::Uncertain(m2) => m2,
-                    })?
+                    gw.submit_transaction(&STANDARD.encode(&resigned))
+                        .map_err(|e| custom_submit_error(&client, &record.address, &resigned, e))?
                 }
-                Err(fresnica_client::SubmissionError::Rejected(m)) => return Err(m),
-                Err(fresnica_client::SubmissionError::Uncertain(m)) => return Err(m),
+                Err(e) => return Err(custom_submit_error(&client, &record.address, &signed_bytes, e)),
             };
             let hash = resp.get("hash").and_then(|v| v.as_str()).unwrap_or("");
             let ledger = resp.get("ledger").and_then(|v| v.as_u64());
@@ -3879,6 +3986,36 @@ mod tests {
     const CONTACT_ADDR: &str = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 
     #[test]
+    fn removal_guards_are_per_identity_across_networks_and_fail_closed() {
+        let b = FresnicaBridge { inner: Arc::new(BridgeInner::open(None).unwrap()) };
+        b.add_watch_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap();
+        b.add_watch_wallet("mainnet".into(), "Second".into(), CONTACT_ADDR.into()).unwrap();
+        let path = b.inner.home.join("pending-transactions.json");
+        fs::write(&path, "broken").unwrap();
+        assert_eq!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap_err(), "account-removal-state-unknown");
+        fs::write(&path, json!([{ "account": WATCH_ADDR, "network": "testnet" }]).to_string()).unwrap();
+        assert_eq!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap_err(), "account-delete-blocked-by-pending-submission");
+        assert!(b.remove_wallet("mainnet".into(), "Second".into(), CONTACT_ADDR.into()).unwrap());
+        fs::write(&path, "[]").unwrap();
+        b.inner.active_submits.lock().unwrap().insert(WATCH_ADDR.into(), 1);
+        assert_eq!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap_err(), "account-delete-blocked-by-pending-submission");
+        b.inner.active_submits.lock().unwrap().clear();
+        assert!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap());
+    }
+
+    #[test]
+    fn unknown_legacy_mnemonic_is_not_assumed_to_be_backed_up() {
+        let mut record = import_watch_record("fixture", "testnet", WATCH_ADDR).unwrap();
+        assert!(!needs_backup(&record));
+        record.wallet_type = "mnemonic".into();
+        assert!(needs_backup(&record));
+        store_backup_state(&mut record, false);
+        assert!(needs_backup(&record));
+        store_backup_state(&mut record, true);
+        assert!(!needs_backup(&record));
+    }
+
+    #[test]
     fn bridge_wraps_fresnica_client_wallets_contacts_sep53_and_dapps() {
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
@@ -3952,7 +4089,9 @@ mod tests {
             "[\"getPublicKey\"]".to_owned(),
         )
         .unwrap();
-        assert!(b.remove_wallet("testnet".to_owned(), "MainWallet".to_owned()).unwrap());
+        assert_eq!(b.remove_wallet("testnet".into(), "MainWallet".into(), w_val["wallet"]["address"].as_str().unwrap().into()).unwrap_err(), "account-delete-requires-verified-backup");
+        b.finish_wallet_backup("MainWallet".to_owned(), w_val["wallet"]["address"].as_str().unwrap().to_owned()).unwrap();
+        assert!(b.remove_wallet("testnet".into(), "MainWallet".into(), w_val["wallet"]["address"].as_str().unwrap().into()).unwrap());
         let grants: Vec<serde_json::Value> = serde_json::from_str(
             &b.list_dapp_grants("testnet".to_owned(), "MainWallet".to_owned())
                 .unwrap(),

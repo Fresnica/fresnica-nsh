@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import {
   addAssetSheetOpen,
   homeStack,
+  inspectedWalletName,
   networkSheetOpen,
   receiveSheetOpen,
   selectedAssetIdentity,
@@ -465,7 +466,7 @@ export function HomeScreen() {
                       label={t("home.openAccountDetails")}
                       variant="secondary"
                       compact={true}
-                      onPress={() => homeStack.push("account-details")}
+                      onPress={() => { inspectedWalletName.set(wallet().name); homeStack.push("account-details"); }}
                     />
                   </View>
                 </If>
@@ -1198,6 +1199,7 @@ export function HomeScreen() {
 
       {/* Backup Verification Sheet */}
       <BottomSheet
+        sensitive={true}
         open={backupSheetOpen()}
         title={t("home.backupNow")}
         onClose={() => backupSheetOpen.set(false)}

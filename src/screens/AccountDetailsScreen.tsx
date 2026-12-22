@@ -7,6 +7,7 @@ import {
   attachWalletSecret,
   copySecretWithAutoClear,
   detachWalletSigner,
+  errorBanner,
   isWalletBackupDeferred,
   network,
   removeSelectedWallet,
@@ -19,6 +20,7 @@ import {
   walletDisplayName,
   wallets,
 } from "../state/wallet";
+import { ResumeBackupSheet } from "./ResumeBackupSheet";
 import type { RevealedBackup } from "../types";
 import {
   AccountAvatar,
@@ -57,7 +59,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     const name = inspectedWalletName();
     if (name) {
       const found = wallets().find((item) => item.name === name);
-      if (found) return found;
+      return found ?? null;
     }
     return selectedWallet();
   });
@@ -77,7 +79,8 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const detachOpen = signal(false);
   const detachPasscode = signal("");
 
-  const deleteOpen = signal(false);
+  const resumeTarget = signal<{ name: string; address: string } | null>(null);
+  const deleteTarget = signal<{ name: string; address: string } | null>(null);
   const sheetMsg = signal<string | null>(null);
 
   const ensureSelectedTarget = () => {
@@ -141,9 +144,12 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   };
 
   const handleDelete = () => {
-    ensureSelectedTarget();
-    removeSelectedWallet();
-    deleteOpen.set(false);
+    const target = deleteTarget();
+    if (!target || !removeSelectedWallet(target)) {
+      sheetMsg.set(errorBanner() ?? t("accounts.delete.error"));
+      return;
+    }
+    deleteTarget.set(null);
     inspectedWalletName.set(null);
     props.onBack();
   };
@@ -266,9 +272,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                       label={t("account.completeBackup")}
                       variant="secondary"
                       onPress={() => {
-                        ensureSelectedTarget();
-                        activeTab.set("home");
-                        homeStack.setRoutes(["home"]);
+                        resumeTarget.set({ name: w().name, address: w().address });
                       }}
                     />
                   </If>
@@ -328,7 +332,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <FresnicaButton
                     label={t("account.removeFromDevice")}
                     variant="danger"
-                    onPress={() => deleteOpen.set(true)}
+                    onPress={() => { sheetMsg.set(null); deleteTarget.set({ name: w().name, address: w().address }); }}
                   />
                 </View>
               </View>
@@ -469,14 +473,19 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
         </View>
       </BottomSheet>
 
+      <If when={resumeTarget()}>
+        {(target) => <ResumeBackupSheet name={target().name} address={target().address} onClose={() => resumeTarget.set(null)} />}
+      </If>
+
       {/* Remove Account Sheet */}
-      <BottomSheet open={deleteOpen()} title={t("account.removeFromDevice")} onClose={() => deleteOpen.set(false)}>
+      <BottomSheet open={deleteTarget() !== null} title={t("account.removeFromDevice")} onClose={() => deleteTarget.set(null)}>
         <View style={{ gap: 12 }}>
           <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
             {t("account.deleteConfirmHint")}
           </Text>
-          <FresnicaButton label={t("account.removeFromDevice")} variant="danger" onPress={handleDelete} />
-          <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={() => deleteOpen.set(false)} />
+          <If when={sheetMsg()}>{(m) => <Text style={{ color: appTheme().colors.negative }}>{m()}</Text>}</If>
+          <FresnicaButton label={t("accounts.delete.confirm")} variant="danger" onPress={handleDelete} />
+          <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={() => deleteTarget.set(null)} />
         </View>
       </BottomSheet>
     </View>

@@ -358,6 +358,16 @@ pub(crate) fn sign_and_submit_with_providers(
     submit_signed_transaction(pending_transactions, record, network, envelope, horizon)
 }
 
+impl crate::FresnicaClient {
+    /// A custom operation already submitted through the product's Horizon gateway returned
+    /// an uncertain result. Use the same journal and transaction id as standard payments.
+    pub fn remember_uncertain_custom_submission(&self, address: &str, signed_xdr: &[u8]) -> Result<(), String> {
+        let envelope = parse_transaction_xdr(signed_xdr)?;
+        let id = hex(&transaction_hash_bytes(&envelope, self.network())?);
+        self.pending_transaction_store().remember(self.network(), address, &id, "transaction")
+    }
+}
+
 fn submit_signed_transaction(
     pending_transactions: &PendingTransactionStore,
     record: &WalletRecord,
