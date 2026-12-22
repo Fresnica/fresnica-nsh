@@ -973,6 +973,7 @@ export function DappDiscoverScreen() {
 }
 
 interface PendingPermissionUi {
+  revision: number;
   messageId: string | number;
   origin: string;
 }
@@ -1089,6 +1090,7 @@ export function DappBrowserScreen() {
     }
     if (decision.kind === "permission") {
       pendingPermission.set({
+        revision: selectionRevision,
         messageId: decision.messageId,
         origin: decision.origin,
       });
@@ -1259,20 +1261,20 @@ export function DappBrowserScreen() {
     }
   });
 
-  const handleAllowOnce = () => {
-    const dec = session?.resolvePermission(true);
-    pendingPermission.set(null);
-    if (dec && dec.kind === "respond") sendReply(dec.response);
-    if (session) connectedFlag.set(session.isReadConnected());
-  };
-
-  const handleAllowAlways = () => {
+  const allowPermission = (persist: boolean) => {
     const perm = pendingPermission();
-    if (perm) grantDapp(perm.origin);
-    const dec = session?.resolvePermission(true);
     pendingPermission.set(null);
-    if (dec && dec.kind === "respond") sendReply(dec.response);
-    if (session) connectedFlag.set(session.isReadConnected());
+    if (!perm || !session || !session.isLive() || perm.revision !== selectionRevision ||
+        perm.origin !== extractStrictHttpsOrigin(currentUrl())) return;
+    // Resolve the live request before touching durable permissions. A reset/closed
+    // session or an old sheet must never grant the newly selected wallet access.
+    const decision = session.resolvePermission(true);
+    if (decision?.kind !== "respond" || decision.response.messagedId !== perm.messageId) return;
+    if (persist && !grantDapp(perm.origin)) {
+      session.disconnectAccess();
+      sendReply({source: "FREIGHTER_EXTERNAL_MSG_RESPONSE", messagedId: perm.messageId, error: "permission-not-saved"});
+    } else sendReply(decision.response);
+    connectedFlag.set(session.isReadConnected());
   };
 
   const handleRejectPermission = () => {
@@ -1535,6 +1537,7 @@ export function DappBrowserScreen() {
           onLoadStart={(e) => {
             navLoading.set(true);
             updateNav(e);
+            pendingPermission.set(null);
             session?.reset();
             if (extractStrictHttpsOrigin(e.url)) {
               webViewRef?.injectJavaScript(FREIGHTER_BRIDGE_JS);
@@ -1861,13 +1864,13 @@ export function DappBrowserScreen() {
                   <FresnicaButton
                     label={t("dapps.permission.allowOnce")}
                     variant="secondary"
-                    onPress={handleAllowOnce}
+                    onPress={() => allowPermission(false)}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
                   <FresnicaButton
                     label={t("dapps.permission.allowAlways")}
-                    onPress={handleAllowAlways}
+                    onPress={() => allowPermission(true)}
                   />
                 </View>
               </View>

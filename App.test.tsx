@@ -1,3 +1,4 @@
+import { routeGlobalScan } from "./src/core/globalScan";
 import { entryAssetIdentities } from "./src/core/ref/activityAssetVisibility";
 import { matchesActivityQuantity } from "./src/core/ref/activityQuantityFilter";
 import { claimAvailability, parseClaimPredicate } from "./src/core/ref/claimablePredicate";
@@ -1533,4 +1534,19 @@ test("51. HomeScreen ReceiveSheet, Asset options, and Category dialog (Contracts
   expect(catTxt).toContain("Contracts");
   expect(catTxt).toContain("Orders");
   expect(catTxt).not.toContain("Open offers");
+});
+
+test("Scanning a site only navigates; invalid URLs do not navigate or become payments", () => {
+  const events: string[] = [];
+  const handlers = {
+    openSite: (value: string) => { events.push("visit " + value); },
+    invalidSite: () => { events.push("invalid"); },
+    pair: () => { events.push("pair"); },
+    send: () => { events.push("send"); },
+  };
+  routeGlobalScan(" https://scan.example/route?tab=1 ", handlers);
+  routeGlobalScan("http://scan.example", handlers);
+  routeGlobalScan("https://", handlers);
+  routeGlobalScan(WATCH_ADDRESS, handlers);
+  expect(events).toEqual(["visit https://scan.example/route?tab=1", "invalid", "invalid", "send"]);
 });

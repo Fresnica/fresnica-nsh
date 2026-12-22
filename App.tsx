@@ -1,6 +1,7 @@
 import { ErrorBoundary, Image, Scroll, Text, View, effect, lifecycle, mount, signal } from "nsh";
 import { Button, NavPage, NavStack } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
+import { routeGlobalScan } from "./src/core/globalScan";
 import { flushQueuedDeepLinks, initDeepLinkListener } from "./src/state/deepLink";
 import { loadWcSessions } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
@@ -67,7 +68,6 @@ import {
   ensureDappIcon,
   errorBanner,
   fetchDappCatalog,
-  grantDapp,
   hiddenWallets,
   isWalletBackupDeferred,
   network,
@@ -842,17 +842,15 @@ function FresnicaApp() {
                   open={globalScannerOpen()}
                   title={t("common.scanQr")}
                   onClose={() => globalScannerOpen.set(false)}
-                  onDecoded={(raw) => {
-                    if (raw.startsWith("wc:")) {
-                      void pairWalletConnectUri(raw);
+                  onDecoded={(raw) => routeGlobalScan(raw, {
+                    openSite: openDappInBrowser,
+                    invalidSite: () => errorBanner.set(t("dapps.invalidHttpsUrl")),
+                    pair: (uri) => {
+                      void pairWalletConnectUri(uri);
                       openSettingsRoute("connected-dapps");
-                    } else if (raw.startsWith("https://")) {
-                      grantDapp(raw);
-                      openDappInBrowser(raw);
-                    } else {
-                      navigateToSend(raw);
-                    }
-                  }}
+                    },
+                    send: navigateToSend,
+                  })}
                 />
               </View>
             }
