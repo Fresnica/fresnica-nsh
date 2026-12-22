@@ -234,7 +234,7 @@ export function ManageAssetsScreen() {
       </BottomSheet>
 
       {/* Review Trustline Sheet */}
-      <BottomSheet open={trustPrep() !== null} title={t("common.reviewTx")} onClose={() => trustPrep.set(null)}>
+      <BottomSheet sensitive={true} open={trustPrep() !== null} title={t("common.reviewTx")} onClose={() => trustPrep.set(null)}>
         <If when={trustPrep()}>
           {(p) => (
             <View style={{ gap: 12 }}>

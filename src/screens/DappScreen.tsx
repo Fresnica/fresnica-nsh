@@ -780,6 +780,7 @@ export function DappDiscoverScreen() {
       </BottomSheet>
 
       <BottomSheet
+        sensitive={true}
         open={wcPendingSign() !== null}
         title={t("dapps.sign.txTitle")}
         onClose={() => {
@@ -1269,7 +1270,12 @@ export function DappBrowserScreen() {
     // Resolve the live request before touching durable permissions. A reset/closed
     // session or an old sheet must never grant the newly selected wallet access.
     const decision = session.resolvePermission(true);
-    if (decision?.kind !== "respond" || decision.response.messagedId !== perm.messageId) return;
+    if (decision?.kind !== "respond") return;
+    if (decision.response.messagedId !== perm.messageId) {
+      session.disconnectAccess();
+      connectedFlag.set(false);
+      return;
+    }
     if (persist && !grantDapp(perm.origin)) {
       session.disconnectAccess();
       sendReply({source: "FREIGHTER_EXTERNAL_MSG_RESPONSE", messagedId: perm.messageId, error: "permission-not-saved"});
@@ -1881,6 +1887,7 @@ export function DappBrowserScreen() {
 
       {/* Official-style DappSignSheet */}
       <BottomSheet
+        sensitive={true}
         open={pendingSign() !== null}
         title={
           pendingSign()?.kind === "transaction"

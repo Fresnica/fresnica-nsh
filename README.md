@@ -51,6 +51,6 @@ bash scripts/build_release.sh --aab --keystore /path/to/release.jks --key-alias 
 
 ## Known Follow-ups
 
-- Android `<Sheet>` standalone `Dialog` window `FLAG_SECURE`.
+- Android system-capture/device validation for the guarded standalone `<Sheet>` dialog (including developer-mode capture-off).
 - One-tap `Fee-Bump` button on `ActivityScreen` (Rust/TS APIs implemented & tested; pending-tx inner XDR persistence queued).
 - Upstream `@creit.tech/stellar-wallets-kit` `FresnicaModule` PR, release keystore signing, iOS build, and real-device WalletConnect/deeplink QA.

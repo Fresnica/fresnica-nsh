@@ -1,3 +1,4 @@
+import type { ViewRef } from "nsh";
 import { PrivacyShield } from "nsh-privacy-shield/native";
 
 export interface PrivacyShieldCapabilities {
@@ -32,4 +33,9 @@ export function copySensitiveText(text: string): boolean {
   } catch {
     return false;
   }
+}
+
+export async function protectDialogOf(anchor: ViewRef): Promise<boolean> {
+  try { return await PrivacyShield.protectDialogOf(anchor); }
+  catch { return false; }
 }

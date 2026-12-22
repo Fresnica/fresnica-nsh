@@ -1384,6 +1384,7 @@ export function HomeScreen() {
 
       {/* Prepared Action Review Sheet */}
       <BottomSheet
+        sensitive={true}
         open={pendingAction() !== null}
         title={t("common.reviewTx")}
         onClose={() => pendingAction.set(null)}

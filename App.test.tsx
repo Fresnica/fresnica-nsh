@@ -1550,3 +1550,45 @@ test("Scanning a site only navigates; invalid URLs do not navigate or become pay
   routeGlobalScan(WATCH_ADDRESS, handlers);
   expect(events).toEqual(["visit https://scan.example/route?tab=1", "invalid", "invalid", "send"]);
 });
+
+test("Private sheet body waits for the native window and ignores late responses after close", async () => {
+  const { createSecureSheetGate } = await import("./src/core/secureSheetGate");
+  const events: string[] = [];
+  let finish: (ok: boolean) => void = () => {};
+  let retry: () => void = () => {};
+  const gate = createSecureSheetGate<number>({
+    confirm: () => new Promise<boolean>((resolve) => { finish = resolve; }),
+    ready: () => events.push("ready"),
+    unavailable: () => events.push("unavailable"),
+    retry: (task) => { retry = task; return () => {}; },
+  });
+  gate.open(1);
+  finish(false);
+  await Promise.resolve();
+  expect(events).toEqual([]);
+  retry();
+  finish(true);
+  await Promise.resolve();
+  expect(events).toEqual(["ready"]);
+  gate.open(2);
+  gate.close();
+  finish(true);
+  await Promise.resolve();
+  expect(events).toEqual(["ready"]);
+});
+
+test("Unavailable private sheet displays only its error after bounded native failures", async () => {
+  const { createSecureSheetGate } = await import("./src/core/secureSheetGate");
+  const events: string[] = [];
+  let retry: () => void = () => {};
+  const gate = createSecureSheetGate<number>({
+    confirm: async () => { throw new Error("unavailable"); },
+    ready: () => events.push("ready"),
+    unavailable: () => events.push("unavailable"),
+    retry: (task) => { retry = task; return () => {}; },
+  });
+  gate.open(1);
+  for (let i = 0; i < 6; ++i) { await Promise.resolve(); if (i < 5) retry(); }
+  expect(events).toEqual(["unavailable"]);
+  gate.close();
+});

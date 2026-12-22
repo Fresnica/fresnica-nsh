@@ -45,6 +45,7 @@
 - [ ] **TODO — 向 `@creit.tech/stellar-wallets-kit` 提交 `FresnicaModule` PR**：基于 `window.fresnica`（`isFresnica: true`）与 `window.stellar.wallet === "fresnica"` 探测提交官方支持。
 - [ ] **TODO — WalletConnect v2 外部 dApp 真机配对验收**：使用桌面浏览器 Stellar 测试 dApp 扫描/粘贴 `wc:` URI，确认提案、防盲签风险提示、`stellar_signXDR` 回传与断开会话。
 - [ ] **TODO — 系统级 Deeplink 真机拉起验收**：通过 `adb shell am start -a android.intent.action.VIEW -d "web+stellar:pay?..."` 与 `wc:` / `fresnica://` 验证冷启动、后台唤醒与锁屏暂存解锁后投递。
-- [ ] **TODO — Android `<Sheet>` 独立 `Dialog` 窗口 `FLAG_SECURE`**：主 `Activity` 窗口已拦截为黑屏，但 NSH `<Sheet>` 挂在独立 Android `Dialog` 窗口上，当前 E2E 弹窗截图仍可见内容，后续在 `ext/nsh-privacy-shield` 补齐对 `Dialog` 窗口的 `FLAG_SECURE` 覆盖。
+- [ ] **dApp 扫码授权**：扫描受控测试站点的 HTTPS 链接只打开网页；取消访问请求不保存，允许一次仅当前会话有效，明确选择持续授权后才出现对应账户/网络记录。
+- [ ] **Android 系统截图验收（仅用合成测试数据）**：普通页关闭全局保护后允许截图；恢复资料弹窗和签名口令弹窗仍须受保护；关闭弹窗后普通页恢复。重新打开弹窗、取消、旋转和回前台时均不得先露出敏感正文。不将模拟器宿主截图算作 Android 系统截图。
 - **系统级防截屏/录屏**：Android 主窗口已由独立模块 `ext/nsh-privacy-shield` 实现真实 `FLAG_SECURE`（需真机确认录屏/任务切换缩略图行为）；iOS / 桌面端后端待对应平台构建时补齐。
 - **剪贴板敏感标记**：Android 13+ 已由 `ext/nsh-privacy-shield` 实现 `EXTRA_IS_SENSITIVE`（需真机确认 Gboard/系统剪贴板弹窗隐藏明文）；其他平台待补齐。

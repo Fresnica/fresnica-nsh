@@ -346,6 +346,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
       {/* Reveal Recovery Phrase / Secret Key Sheet */}
       <BottomSheet
+        sensitive={true}
         open={revealOpen()}
         title={t("account.revealSecretKey")}
         onClose={() => {
@@ -398,6 +399,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
       {/* Add Signing Key Sheet */}
       <BottomSheet
+        sensitive={true}
         open={attachOpen()}
         title={t("account.addSigningKey")}
         onClose={() => {
@@ -446,6 +448,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
       {/* Convert to Watch-Only Sheet */}
       <BottomSheet
+        sensitive={true}
         open={detachOpen()}
         title={t("account.convertWatchOnly")}
         onClose={() => {

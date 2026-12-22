@@ -1,11 +1,13 @@
-import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, cleanup, platform, signal, type ViewRef } from "nsh";
+import { protectDialogOf } from "nsh-privacy-shield";
+import { createSecureSheetGate } from "../core/secureSheetGate";
 import { Button, Input } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { JSX } from "nsh/types";
 import { Button as UiButton, Card as UiCard, Chip as UiChip, Dialog as UiDialog, Divider, Field as UiField, Header as UiHeader, IconButton as UiIconButton, InlineMessage, ListRow as UiListRow, Modal as UiModal, Progress, Screen, SearchField as UiSearchField, SegmentedControl as UiSegmentedControl, Skeleton, StateView as UiStateView, StatusBadge as UiStatusBadge, SwitchRow as UiSwitchRow, Toast as UiToast, Typography, themes as uiThemes } from "fresnica-ui-nsh";
 import { toUiNshTheme } from "./toUiNshTheme";
 import { t } from "../i18n";
-import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
+import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, screenCaptureProtectionEnabled, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
 import { FRESNICA_MARK_URI, UNKNOWN_TOKEN_URI, XLM_MARK_DARK_INK_URI, XLM_MARK_LIGHT_INK_URI } from "./brandAssets";
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
 
@@ -638,7 +640,41 @@ export function AppSwitchRow(props: {
   );
 }
 
+// NSH renders Sheet as a separate Android Dialog; securing its Activity alone is insufficient.
+// The non-sensitive placeholder anchors the owning window before private content is mounted.
+function ProtectedSheetContent(props: { children: JSX.Element }) {
+  const ready = signal(false);
+  const failed = signal(false);
+  const gate = createSecureSheetGate<ViewRef>({
+    confirm: protectDialogOf,
+    ready: () => ready.set(true),
+    unavailable: () => failed.set(true),
+    retry: (task) => {
+      const timer = setTimeout(task, 50);
+      return () => clearTimeout(timer);
+    },
+  });
+  cleanup(() => gate.close());
+  return (
+    <View
+      nativeID="fresnica-secure-dialog-body"
+      ref={(node) => {
+        if (!node) return;
+        ready.set(false);
+        failed.set(false);
+        gate.open(node);
+      }}
+      style={{ gap: 14 }}
+    >
+      <If when={ready()} else={<If when={failed()}><Text>{t("privacy.dialogProtectionFailed")}</Text></If>}>
+        {props.children}
+      </If>
+    </View>
+  );
+}
+
 export function BottomSheet(props: {
+  sensitive?: boolean;
   open: boolean;
   title: string;
   onClose: () => void;
@@ -654,7 +690,12 @@ export function BottomSheet(props: {
       headerTrailing={props.headerTrailing}
       closeIcon={<AppIcon name="x" size={18} color={appTheme().colors.textSecondary} strokeWidth={2} />}
     >
-      {props.children}
+      <If when={props.open}>
+        <If when={platform.os === "android" && (props.sensitive || screenCaptureProtectionEnabled())}
+            else={props.children}>
+          <ProtectedSheetContent>{props.children}</ProtectedSheetContent>
+        </If>
+      </If>
     </UiModal>
   );
 }

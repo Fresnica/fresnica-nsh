@@ -252,3 +252,32 @@ pub fn copy_sensitive_text(text: &str) -> Result<bool, String> {
         Ok(ok)
     })
 }
+
+// This API runs on NSH's UI thread after mount. Use its surface-scoped anchor rather
+// than assuming the topmost application window belongs to this particular sheet.
+pub fn protect_dialog_of(node: nsh_core::NodeId) -> bool {
+    use nsh::jni::objects::{JClass, JValue};
+    nsh::with_env(|env| {
+        let Some(anchor) = nsh::native_view(env, node)? else {
+            return Ok(false);
+        };
+        let Some(activity) = nsh::presenting_activity(env)? else {
+            return Ok(false);
+        };
+        let loader = env
+            .call_method(activity.as_obj(), "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+            .l()?;
+        let name = env.new_string("nsh.privacy.DialogGuard")?;
+        let class = env
+            .call_method(loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+            .l()?;
+        env.call_static_method(
+            JClass::from(class),
+            "install",
+            "(Landroid/app/Activity;Landroid/view/View;)Z",
+            &[JValue::Object(activity.as_obj()), JValue::Object(anchor.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}

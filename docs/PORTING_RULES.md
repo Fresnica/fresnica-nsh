@@ -121,7 +121,7 @@
 - `SecureDappWebView` + `freighterInjection` → `DappBrowserScreen` + `src/core/dappBridgeScript.ts`（已完成；注意 NSH Android `WebBox` 在 `onPageStarted` 执行 `evaluateJavascript`，需双注 + 按文档幂等）
 - `RequestQrScannerView` → `nsh-scanner` + `FresnicaQr.decodeImageBase64`（已完成）
 - `sessionAuthentication` → `nsh-biometrics` + `nsh-secure-storage`（已完成）
-- `screenCaptureProtection` → **独立模块 `ext/nsh-privacy-shield`**：Android 端已通过 `nsh-privacy-shield.aar` (`activity.runOnUiThread`) 实现真实 `FLAG_SECURE`（默认开启，仅开发者模式允许关闭，已实测拦截系统截图）；注：NSH `Sheet` 使用独立 Android `Dialog` 窗口，暂未对弹窗单独加标；iOS/macOS/Windows/Linux 后端桩已预留
+- `screenCaptureProtection` → **独立模块 `ext/nsh-privacy-shield`**：Android 端已通过 `nsh-privacy-shield.aar` (`activity.runOnUiThread`) 实现真实 `FLAG_SECURE`（默认开启，仅开发者模式允许关闭，已实测拦截系统截图）；注：NSH `Sheet` 使用独立 Android `Dialog` 窗口，现用该 Sheet 内挂载的 View 确认自身窗口受保护后再显示敏感正文；原生验收待完成；iOS/macOS/Windows/Linux 后端桩已预留
 - `sensitiveClipboard` → **独立模块 `ext/nsh-privacy-shield`**：Android 13+ 已实现 `EXTRA_IS_SENSITIVE` 剪贴板敏感标记并接入助记词/私钥复制；其他平台回退普通剪贴板
 
 ### Batch 3（`0.15.0` UI 补齐项）
@@ -139,7 +139,7 @@
 
 ## 五、暂无法由应用层补齐的外部与发布缺口（诚实说明）
 
-- **系统级防截屏/录屏**：Android 主窗口已由独立模块 `ext/nsh-privacy-shield` 实现真实 `FLAG_SECURE`（NSH `Dialog`/`Sheet` 弹窗窗口后续可补）；iOS / macOS / Windows / Linux 后端待对应平台构建时补齐。
+- **系统级防截屏/录屏**：Android 主窗口已由独立模块 `ext/nsh-privacy-shield` 实现真实 `FLAG_SECURE`（NSH `Dialog`/`Sheet` 独立窗口保护候选已实现，待 Android 系统截图验收）；iOS / macOS / Windows / Linux 后端待对应平台构建时补齐。
 - **剪贴板敏感标记**：Android 13+ 已由 `ext/nsh-privacy-shield` 实现 `EXTRA_IS_SENSITIVE`；iOS / 桌面端待对应平台构建时补齐。
 - **正式发布签名与多端验收**：当前 APK 为 debug keystore 签名，且仅在 Android 35 模拟器验证；正式替换原 React Native 版前仍需真机手测、Release keystore 签名与 iOS 构建验收。
 - **未在线实测的外部协议路径**：已在线实测 Testnet Friendbot、真实转账、Blend dApp Freighter 连通及原生 XLM SAC 合约代币追踪；FeeBump / Soroban `SUBMIT_AUTH_ENTRY` 真实 dApp 签名与带时间锁 Claimable 领取目前由 Rust/TS 单测覆盖，待有对应测试网场景时补在线实测。

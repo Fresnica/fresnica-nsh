@@ -26,6 +26,21 @@ impl PrivacyShield {
         platform::set_screen_capture_protected(enabled)
     }
 
+    /// Confirms protection on this element's own Android dialog, not the Activity behind it.
+    pub async fn protect_dialog_of(anchor: nsh_core::element::NodeRef) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            run_on_main_thread(move || platform::protect_dialog_of(anchor.0))
+                .await
+                .unwrap_or(false)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = anchor;
+            false
+        }
+    }
+
     /// Copies sensitive text to the system clipboard with OS sensitivity flags when supported.
     pub fn copy_sensitive_text(text: String) -> Result<bool, String> {
         platform::copy_sensitive_text(&text)

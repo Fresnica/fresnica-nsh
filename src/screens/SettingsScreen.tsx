@@ -1253,6 +1253,7 @@ export function SecuritySettingsPage() {
       </BottomSheet>
 
       <BottomSheet
+        sensitive={true}
         open={reprotectOpen()}
         title={t("settings.changePassphrase")}
         onClose={() => {

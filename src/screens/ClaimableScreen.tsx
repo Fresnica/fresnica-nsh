@@ -268,6 +268,7 @@ export function ClaimableScreen() {
       </Scroll>
 
       <BottomSheet
+        sensitive={true}
         open={selected() !== null}
         title={t("claimable.claimTitle")}
         onClose={() => {
