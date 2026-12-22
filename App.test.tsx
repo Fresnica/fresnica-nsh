@@ -1275,6 +1275,8 @@ test("42. Full 3-language packs (zh-TW) and showFexTab shortcut replacing Activi
   await app.press("操作");
   expect(app.texts().join("\n")).toContain("活動");
   await app.press("關閉");
+  // The closing sheet still intercepts taps until it leaves the screen.
+  await app.waitFor("關閉", { state: "gone" });
 
   await app.press("一般");
   await app.press("將活動入口替換為 FEX");
