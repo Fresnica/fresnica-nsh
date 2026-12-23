@@ -55,6 +55,7 @@ export function SendScreen() {
   const amount = signal("");
   const memoType = signal<PaymentMemoType>("none");
   const memo = signal("");
+  let pickedRecipientAddress: string | undefined;
   const passcode = signal("");
   const scannerOpen = signal(false);
   const busy = signal(false);
@@ -119,22 +120,41 @@ export function SendScreen() {
     return hit?.balance ?? null;
   };
 
+  const applyRecipient = (address: string, value?: string | null, kind: PaymentMemoType = "text") => {
+    pickedRecipientAddress = value ? address : undefined;
+    destination.set(address);
+    memoType.set(value ? kind : "none");
+    memo.set(value ?? "");
+  };
+
+  const editRecipient = (value: string) => {
+    if (pickedRecipientAddress !== undefined && value.trim() !== pickedRecipientAddress) {
+      pickedRecipientAddress = undefined;
+      memoType.set("none");
+      memo.set("");
+    }
+    destination.set(value);
+  };
+
+  const editMemoType = (kind: PaymentMemoType) => {
+    if (kind === memoType()) return;
+    pickedRecipientAddress = undefined;
+    memoType.set(kind);
+    memo.set("");
+  };
+
   const applySep7OrAddress = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
     if (trimmed.startsWith("web+stellar:")) {
       const parsed = parseSep7Uri(trimmed);
-      destination.set(parsed.destination);
+      const mt = (parsed.memoType ?? "text").toLowerCase();
+      applyRecipient(parsed.destination, parsed.memo, mt === "id" || mt === "hash" || mt === "return" ? mt : "text");
       if (parsed.amount) amount.set(parsed.amount);
-      if (parsed.memo) {
-        const mt = (parsed.memoType ?? "text").toLowerCase();
-        memoType.set(mt === "id" || mt === "hash" || mt === "return" ? mt : "text");
-        memo.set(parsed.memo);
-      }
       paymentAsset.set("XLM");
       return;
     }
-    destination.set(trimmed);
+    applyRecipient(trimmed);
   };
 
   effect(() => {
@@ -400,11 +420,11 @@ export function SendScreen() {
                   {t("send.memoType")}
                 </Text>
                 <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-                  <SelectableChip label={t("send.memoNone")} selected={memoType() === "none"} onPress={() => { memoType.set("none"); memo.set(""); }} />
-                  <SelectableChip label={t("send.memoText")} selected={memoType() === "text"} onPress={() => memoType.set("text")} />
-                  <SelectableChip label={t("send.memoId")} selected={memoType() === "id"} onPress={() => memoType.set("id")} />
-                  <SelectableChip label={t("send.memoHash")} selected={memoType() === "hash"} onPress={() => memoType.set("hash")} />
-                  <SelectableChip label={t("send.memoReturn")} selected={memoType() === "return"} onPress={() => memoType.set("return")} />
+                  <SelectableChip label={t("send.memoNone")} selected={memoType() === "none"} onPress={() => editMemoType("none")} />
+                  <SelectableChip label={t("send.memoText")} selected={memoType() === "text"} onPress={() => editMemoType("text")} />
+                  <SelectableChip label={t("send.memoId")} selected={memoType() === "id"} onPress={() => editMemoType("id")} />
+                  <SelectableChip label={t("send.memoHash")} selected={memoType() === "hash"} onPress={() => editMemoType("hash")} />
+                  <SelectableChip label={t("send.memoReturn")} selected={memoType() === "return"} onPress={() => editMemoType("return")} />
                 </View>
                 <If when={memoType() !== "none"}>
                   <View style={{ gap: 4 }}>
@@ -412,7 +432,7 @@ export function SendScreen() {
                       label={`Memo (${memoType().toUpperCase()})`}
                       placeholder={memoHint(memoType())}
                       value={memo()}
-                      onChange={(v) => memo.set(v)}
+                      onChange={(v) => { pickedRecipientAddress = undefined; memo.set(v); }}
                     />
                     <Text style={{ fontSize: 11, color: appTheme().colors.textTertiary }}>
                       {memoHint(memoType())}
@@ -442,11 +462,11 @@ export function SendScreen() {
                         applySep7OrAddress(v);
                         reviewError.set(null);
                       } catch (err) {
-                        destination.set(v);
+                        editRecipient(v);
                         reviewError.set(err instanceof Error ? err.message : String(err));
                       }
                     } else {
-                      destination.set(v);
+                      editRecipient(v);
                     }
                   }}
                 />
@@ -641,11 +661,7 @@ export function SendScreen() {
                 subtitle={shortAddress(c().address)}
                 leading={<AccountAvatar address={c().address} size={34} />}
                 onPress={() => {
-                  destination.set(c().address);
-                  if (c().memo) {
-                    memoType.set("text");
-                    memo.set(c().memo!);
-                  }
+                  applyRecipient(c().address, c().memo);
                   recipientPickerOpen.set(false);
                 }}
               />
@@ -658,7 +674,7 @@ export function SendScreen() {
                 subtitle={shortAddress(w().address)}
                 leading={<AccountAvatar address={w().address} size={34} />}
                 onPress={() => {
-                  destination.set(w().address);
+                  applyRecipient(w().address);
                   recipientPickerOpen.set(false);
                 }}
               />

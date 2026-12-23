@@ -279,6 +279,54 @@ test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, an
   expect(app.texts().join("\n")).toContain("Prepare Payment");
 });
 
+test("Send replaces recipient-derived Memo when choosing or entering a different recipient", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Watch an address");
+  await app.type("Account label", "Memo Test Wallet");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Add watch-only account");
+  await app.press("Settings");
+  await app.press("Address book");
+  await app.press("Add contact");
+  await app.type("Contact name", "Invoice Contact");
+  await app.type("Public address (G...)", CONTACT_ADDRESS);
+  await app.type("Default memo (optional)", "invoice-7");
+  await app.press("Save contact");
+  await app.press("Add contact");
+  await app.type("Contact name", "Plain Contact");
+  await app.type("Public address (G...)", WATCH_ADDRESS);
+  await app.press("Save contact");
+
+  await app.press("Back");
+  await app.press("Home");
+  await app.press("Send");
+  await app.press("Continue");
+  await app.press("Choose recipient");
+  await app.press("Invoice Contact");
+  await app.press("Back");
+  expect(app.texts().join("\n")).toContain("Memo (TEXT)");
+
+  await app.press("Continue");
+  await app.press("Choose recipient");
+  await app.press("Plain Contact");
+  await app.press("Back");
+  expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
+
+  await app.press("Continue");
+  await app.press("Choose recipient");
+  await app.press("Invoice Contact");
+  await app.clear("Destination address");
+  await app.type("Destination address", WATCH_ADDRESS);
+  expect(app.value("Destination address")).toBe(WATCH_ADDRESS);
+  await app.press("Back");
+  expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
+
+  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&memo=invoice-8`);
+  expect(app.value("Memo (TEXT)")).toBe("invoice-8");
+  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}`);
+  expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
+});
+
 test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
