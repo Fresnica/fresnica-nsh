@@ -93,3 +93,19 @@
 - 合成账户：生成默认 24 词，先放弃草稿再用同一标签选择稍后验证；未备份标记如预期。随后在开发者模式将全局截图保护关闭，普通首页通过 Android 系统截图接口可见。
 - 从账户详情完成备份入口验证口令并显示恢复材料，系统截图中央和底部区域均为纯黑（接近黑色像素比例 1.0000，各只有 1 种颜色）；关闭敏感窗口后普通页面可截图（中央和底部比例均 0.0000）。未保存截图或恢复材料。
 - 这是指定旧构建的隔离 Android 模拟器实测，不能替代当前 HEAD 重新打包验收、真机录屏/任务切换、iOS 或其他敏感页面的独立验收。不影响日常原版模拟器，也未发送链上交易。
+
+
+### WalletConnect reconnect and request journal verification
+
+- Restored approvals only subscribe for the current, unlocked foreground signing
+  account and network. The relay is not treated as connected until all requested
+  session subscriptions acknowledge. Foreground recovery uses up to four
+  retries (1/2/4/8 seconds after failed attempts); an unstable socket does not
+  reset the limit. Scope loss or loss of the final approved session cancels retries.
+- The local store claims request IDs atomically before showing any review. Only
+  IDs and expiry are written, never XDR or signing credentials. Reloading Settings,
+  reconnecting, or restarting the app cannot reopen a request recorded by this build.
+  Without a request deadline the ID is retained until the session expires;
+  otherwise it is retained through expiry and the relay delivery window. Full or
+  unreadable journals fail closed. Requests from an older build that had no
+  durable journal cannot be recognized retrospectively.

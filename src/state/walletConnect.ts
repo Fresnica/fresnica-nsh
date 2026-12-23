@@ -41,14 +41,12 @@ export interface WcPendingSignRequest {
 }
 
 const REQUEST_REVIEW_TTL_MS = 120_000;
-const MAX_REQUESTS_PER_SESSION = 512;
 const MAX_XDR_BASE64_LENGTH = 128_000;
 const requestBindings = new WeakMap<WcPendingSignRequest, {
   session: WcSession;
   relay: WcRelay;
   epoch: number;
 }>();
-const seenRequests = new WeakMap<WcSession, Map<number, number>>();
 
 function wcChain(net: WcSession["network"]): string {
   return net === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
@@ -95,31 +93,32 @@ function receiveWcSignRequest(session: WcSession, id: number, params: Record<str
   const sessionExpiryMs = session.expiresAtSecs * 1000;
   if (!Number.isSafeInteger(sessionExpiryMs) || sessionExpiryMs <= now) return;
 
-  let seen = seenRequests.get(session);
-  if (!seen) { seen = new Map(); seenRequests.set(session, seen); }
-  for (const [key, expiry] of seen) if (expiry <= now) seen.delete(key);
-  if (seen.has(id)) return;
   const fail = (code: number, message: string) => {
     void publishWcSignOutcome(session, relay, id, { error: { code, message } }).catch(() => undefined);
   };
-  if (seen.size >= MAX_REQUESTS_PER_SESSION) { fail(-32000, "Too many outstanding requests"); return; }
-  // The relay's normal delivery TTL is 300 seconds. Do not reopen a recently
-  // rejected, cancelled, or completed request just because it is redelivered.
-  seen.set(id, Math.min(sessionExpiryMs, now + 300_000));
-
   const req = params?.request as { method?: unknown; params?: { xdr?: unknown; address?: unknown; account?: unknown }; expiry?: unknown } | undefined;
-  if (params?.chainId !== wcChain(session.network)) { fail(3005, "Unauthorized chain"); return; }
-  // Do not accept a submit request as a sign-only approval.
-  if (req?.method !== "stellar_signXDR") { fail(3001, "Unauthorized method"); return; }
-  const rawExpiry = req.expiry;
+  const rawExpiry = req?.expiry;
   const requestExpiryMs = rawExpiry === undefined
     ? sessionExpiryMs
     : typeof rawExpiry === "number" && Number.isSafeInteger(rawExpiry) ? rawExpiry * 1000 : NaN;
-  if (!Number.isSafeInteger(requestExpiryMs) || requestExpiryMs <= now || (rawExpiry !== undefined && requestExpiryMs > now + 604_800_000)) {
-    fail(8000, "Request expired or has an invalid deadline");
+  const validExpiry = Number.isSafeInteger(requestExpiryMs) && requestExpiryMs > now
+    && (rawExpiry === undefined || requestExpiryMs <= now + 604_800_000);
+  // An indefinite request may be replayed until its session expires. An
+  // explicitly expiring request must also remain retired across relay redelivery.
+  const retainUntil = Math.min(session.expiresAtSecs, Math.ceil(Math.max(
+    now + 300_000, validExpiry ? requestExpiryMs : 0,
+  ) / 1000));
+  try {
+    const claimed = getBridge().wcClaimSessionRequest(session.topic, String(id), String(retainUntil));
+    if (claimed === "duplicate") return;
+    if (claimed !== "recorded") { fail(-32000, "WalletConnect request limit reached"); return; }
+  } catch {
+    fail(-32000, "Unable to record WalletConnect request");
     return;
   }
-  if (rawExpiry !== undefined) seen.set(id, Math.min(sessionExpiryMs, Math.max(requestExpiryMs, now + 300_000)));
+  if (params?.chainId !== wcChain(session.network)) { fail(3005, "Unauthorized chain"); return; }
+  if (req?.method !== "stellar_signXDR") { fail(3001, "Unauthorized method"); return; }
+  if (!validExpiry) { fail(8000, "Request expired or has an invalid deadline"); return; }
   const xdr = req.params?.xdr;
   if (typeof xdr !== "string" || xdr.length === 0 || xdr.length > MAX_XDR_BASE64_LENGTH) {
     fail(-32602, "Invalid request parameters");
@@ -156,6 +155,8 @@ export const wcSessions = signal<WcSession[]>([]);
 export const wcPendingProposal = signal<WcPendingProposal | null>(null);
 export const wcPendingSign = signal<WcPendingSignRequest | null>(null);
 export const wcConnecting = signal(false);
+export type WcRelayState = "disconnected" | "connecting" | "reconnecting" | "connected";
+export const wcRelayState = signal<WcRelayState>("disconnected");
 export const wcRelayConnected = signal(false);
 export const wcApproving = signal(false);
 
@@ -170,28 +171,179 @@ const nowSecs = () => Math.floor(Date.now() / 1000);
 let transportFactory: WcRelayFactory | null = null;
 let settling: { topic: string; key: string; id: number; finish: (accepted: boolean) => void } | null = null;
 
-export function setWcTransportFactory(factory: WcRelayFactory | null): void {
-  activeTransport?.close();
+const RELAY_BACKOFF_MS = [1000, 2000, 4000, 8000] as const;
+let relayBackoff: readonly number[] = RELAY_BACKOFF_MS;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+let stableTimer: ReturnType<typeof setTimeout> | null = null;
+let retries = 0;
+let signerScope: string | null = null;
+let subscriptionSync: { relay: WcRelay; topics: string[] } | null = null;
+
+function setRelayState(value: WcRelayState): void {
+  wcRelayState.set(value);
+  wcRelayConnected.set(value === "connected");
+}
+
+function walletRelayScope(): string | null {
+  const signer = selectedWallet();
+  const net = network();
+  if (!WALLET_CONNECT_ENABLED || appLocked() || lifecycle() === "background" ||
+      !signer?.protected || signer.hidden || signer.network !== net ||
+      (net === "mainnet" && !mainnetWriteEnabled())) return null;
+  return JSON.stringify([net, signer.name, signer.address]);
+}
+
+function desiredRelaySessions(): WcSession[] {
+  const scope = walletRelayScope();
+  if (!scope) return [];
+  const now = nowSecs();
+  return wcSessions().filter((s) => s.expiresAtSecs > now &&
+    JSON.stringify([s.network, s.walletName, s.walletAddress]) === scope);
+}
+
+function pauseRelay(): void {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  if (stableTimer !== null) clearTimeout(stableTimer);
+  retryTimer = expiryTimer = stableTimer = null;
+  const relay = activeTransport;
+  activeTransport = null;
+  subscriptionSync = null;
+  for (const topic of pairingKeys.keys()) clearPairing(topic);
+  settling?.finish(false);
+  wcPendingSign.set(null);
+  relay?.close();
+  setRelayState("disconnected");
+}
+
+function retryRelay(): void {
+  if (retryTimer !== null || activeTransport || !desiredRelaySessions().length) return;
+  const delay = relayBackoff[retries];
+  if (delay === undefined) { setRelayState("disconnected"); return; }
+  retries += 1;
+  setRelayState("reconnecting");
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (!desiredRelaySessions().length) { setRelayState("disconnected"); return; }
+    try { ensureRelayConnected(); }
+    catch { setRelayState("disconnected"); } // Missing project ID cannot recover via retries.
+  }, delay);
+}
+
+function syncRelaySubscriptions(relay: WcRelay): void {
+  if (activeTransport !== relay) return;
+  const targets = desiredRelaySessions().map((s) => s.topic).sort();
+  const prior = subscriptionSync;
+  if (prior?.relay === relay && prior.topics.join(",") === targets.join(",")) {
+    if (!targets.length && relay.isOpen) setRelayState("connected");
+    return;
+  }
+  if (prior?.relay === relay) {
+    for (const topic of prior.topics) if (!targets.includes(topic)) void relay.unsubscribe(topic).catch(() => {});
+  }
+  const sync = { relay, topics: targets };
+  subscriptionSync = sync;
+  if (!targets.length) {
+    if (relay.isOpen) setRelayState("connected");
+    return;
+  }
+  setRelayState(retries ? "reconnecting" : "connecting");
+  void Promise.all(targets.map((topic) => relay.subscribe(topic))).then(() => {
+    if (activeTransport !== relay || subscriptionSync !== sync || !relay.isOpen ||
+        !walletRelayScope() || !desiredRelaySessions().length) return;
+    setRelayState("connected");
+    // A flapping socket cannot reset the bounded retry sequence merely by ACKing.
+    if (retries > 0 && stableTimer === null) {
+      stableTimer = setTimeout(() => {
+        stableTimer = null;
+        if (activeTransport === relay && relay.isOpen && wcRelayConnected()) retries = 0;
+      }, 30_000);
+    }
+  }).catch(() => {
+    if (activeTransport === relay && subscriptionSync === sync) relay.close();
+  });
+}
+
+/** Call from the app shell when signer, lock, foreground, or saved sessions change. */
+export function syncWcRelayLifetime(): void {
+  const scope = walletRelayScope();
+  if (scope !== signerScope) {
+    pauseRelay();
+    retries = 0;
+    signerScope = scope;
+  }
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  const live = desiredRelaySessions();
+  if (!scope || !live.length) {
+    if (!scope || !pairingKeys.size) pauseRelay();
+    if (!live.length) retries = 0;
+    return;
+  }
+  expiryTimer = setTimeout(loadWcSessions, Math.max(1, Math.min(
+    2_147_483_647, Math.min(...live.map((s) => s.expiresAtSecs * 1000)) - Date.now(),
+  )));
+  if (activeTransport) { syncRelaySubscriptions(activeTransport); return; }
+  if (retryTimer !== null || retries > 0) return;
+  try { ensureRelayConnected(); }
+  catch { setRelayState("disconnected"); }
+}
+
+export function stopWcRelayLifetime(): void {
+  pauseRelay();
+  signerScope = null;
+  retries = 0;
+}
+
+export function setWcTransportFactory(factory: WcRelayFactory | null, backoff = RELAY_BACKOFF_MS as readonly number[]): void {
+  pauseRelay();
+  retries = 0;
   transportFactory = factory;
+  relayBackoff = backoff;
+}
+
+function sameSession(a: WcSession, b: WcSession): boolean {
+  return a.topic === b.topic && a.symKeyHex === b.symKeyHex && a.network === b.network &&
+    a.walletName === b.walletName && a.walletAddress === b.walletAddress &&
+    a.peerName === b.peerName && a.peerUrl === b.peerUrl &&
+    a.createdAtMs === b.createdAtMs && a.expiresAtSecs === b.expiresAtSecs;
 }
 
 export function loadWcSessions(): void {
   if (!WALLET_CONNECT_ENABLED) return;
+  const current = wcSessions();
+  const next: WcSession[] = [];
   try {
     const b = getBridge();
     const loaded = JSON.parse(b.wcListSessions()) as WcSession[];
-    const valid = loaded.filter((session) =>
-      isHexKey(session.topic) && isHexKey(session.symKeyHex) && b.wcSessionTopic(session.symKeyHex) === session.topic &&
-      Number.isSafeInteger(session.expiresAtSecs) && session.expiresAtSecs > nowSecs(),
-    );
-    wcSessions.set(valid);
-    if (valid.length) {
-      const relay = ensureRelayConnected();
-      for (const session of valid) void relay.subscribe(session.topic).catch(() => {});
+    const unique = new Set<string>();
+    for (const session of loaded) {
+      if (!session || !isHexKey(session.topic) || !isHexKey(session.symKeyHex) ||
+          b.wcSessionTopic(session.symKeyHex) !== session.topic ||
+          !Number.isSafeInteger(session.expiresAtSecs) || session.expiresAtSecs <= nowSecs() ||
+          (session.network !== "mainnet" && session.network !== "testnet") ||
+          typeof session.walletName !== "string" || typeof session.walletAddress !== "string" ||
+          typeof session.peerName !== "string" || typeof session.peerUrl !== "string" ||
+          !Number.isSafeInteger(session.createdAtMs) || unique.has(session.topic)) continue;
+      unique.add(session.topic);
+      // Only copy the session metadata. Request IDs/deadlines remain in redb.
+      const { topic, peerName, peerUrl, walletName, walletAddress, network, symKeyHex, createdAtMs, expiresAtSecs } = session;
+      const clean = { topic, peerName, peerUrl, walletName, walletAddress, network, symKeyHex, createdAtMs, expiresAtSecs };
+      next.push(current.find((saved) => sameSession(saved, clean)) ?? clean);
     }
   } catch {
-    // A missing project ID or relay failure must not turn stored approvals into fresh pairings.
+    // Unreadable persisted state must not keep using potentially revoked approvals.
+    next.length = 0;
+    pauseRelay();
   }
+  if (current.length !== next.length || next.some((session, index) => session !== current[index])) wcSessions.set(next);
+  const pending = wcPendingSign();
+  if (pending) {
+    const boundSession = requestBindings.get(pending)?.session;
+    if (!boundSession || !next.includes(boundSession)) wcPendingSign.set(null);
+  }
+  syncWcRelayLifetime();
 }
 
 function clearPairing(topic: string): void {
@@ -203,32 +355,38 @@ function clearPairing(topic: string): void {
 
 function ensureRelayConnected(): WcRelay {
   requireWalletConnectEnabled();
+  if (!walletRelayScope()) throw new Error(t("wc.relayError"));
   if (activeTransport) return activeTransport;
   const b = getBridge();
   const projectId = b.wcRelayProjectId();
   if (!transportFactory && !/^[0-9a-f]{32}$/i.test(projectId)) throw new Error(t("wc.relayConfig"));
+  if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
   const auth = b.wcBuildRelayAuthJwt(DEFAULT_RELAY_URL);
   const url = `${DEFAULT_RELAY_URL}/?auth=${encodeURIComponent(auth)}&projectId=${encodeURIComponent(projectId)}`;
   const connect = transportFactory ?? defaultWcRelayConnect;
+  setRelayState(retries ? "reconnecting" : "connecting");
   const relay = new WcRelay(url, connect, (topic, body) => {
-    if (activeTransport === relay) handleRelayMessage(topic, body);
+    if (activeTransport === relay && walletRelayScope()) handleRelayMessage(topic, body);
   }, (connected) => {
-    // Even a synchronous mock close during construction is attributed to the correct socket.
     void Promise.resolve().then(() => {
       if (activeTransport !== relay) return;
-      wcRelayConnected.set(connected && relay.isOpen);
-      if (!connected) {
+      if (connected && relay.isOpen) {
+        syncRelaySubscriptions(relay);
+      } else {
         activeTransport = null;
+        subscriptionSync = null;
+        if (stableTimer !== null) clearTimeout(stableTimer);
+        stableTimer = null;
         for (const topic of pairingKeys.keys()) clearPairing(topic);
         settling?.finish(false);
         wcPendingSign.set(null);
+        setRelayState("disconnected");
+        retryRelay();
       }
     });
   });
   activeTransport = relay;
-  for (const session of wcSessions()) {
-    if (session.expiresAtSecs > nowSecs()) void relay.subscribe(session.topic).catch(() => {});
-  }
+  syncRelaySubscriptions(relay);
   return relay;
 }
 
@@ -251,7 +409,7 @@ export async function publishWcEnvelope(
 function handleRelayMessage(topic: string, envelope: string): void {
   if (!WALLET_CONNECT_ENABLED || envelope.length > 200_000) return;
   const pairing = pairingKeys.get(topic);
-  const session = wcSessions().find((s) => s.topic === topic && s.expiresAtSecs > nowSecs());
+  const session = desiredRelaySessions().find((s) => s.topic === topic);
   const settlingSession = settling?.topic === topic ? settling : null;
   const symKey = session?.symKeyHex ?? settlingSession?.key ??
     (pairing && pairing.expiresAtSecs > nowSecs() ? pairing.symKeyHex : undefined);
@@ -326,7 +484,10 @@ function handleRelayMessage(topic: string, envelope: string): void {
         const payload = JSON.stringify({ id: inner.id, jsonrpc: "2.0", result: true });
         const encoded = getBridge().wcEncryptEnvelope(session.symKeyHex, payload, "");
         void publishWcEnvelope(topic, encoded, 1113, 86_400, relay).catch(() => {})
-          .finally(() => { void relay.unsubscribe(topic).catch(() => {}); });
+          .finally(async () => {
+            await relay.unsubscribe(topic).catch(() => {});
+            if (activeTransport === relay) syncWcRelayLifetime();
+          });
       }
     } catch {
       statusBanner.set(t("wc.relayError"));
@@ -349,6 +510,8 @@ export async function pairWalletConnectUri(rawUri: string): Promise<void> {
   }
   if (wcConnecting() || wcApproving() || wcPendingProposal() || pairingKeys.size > 0 ||
       wcSessions().some((session) => session.topic === parsed.topic)) throw new Error(t("wc.relayError"));
+  const scope = walletRelayScope();
+  if (scope !== signerScope) syncWcRelayLifetime();
   const relay = ensureRelayConnected();
   wcConnecting.set(true);
   const pairing: WcPairing = {
@@ -517,6 +680,11 @@ export function disconnectWcSession(topic: string): void {
     });
     const envelope = getBridge().wcEncryptEnvelope(session.symKeyHex, payload, "");
     void publishWcEnvelope(topic, envelope, 1112, 86_400, relay).catch(() => {})
-      .finally(() => { void relay.unsubscribe(topic).catch(() => {}); });
+      .finally(async () => {
+        await relay.unsubscribe(topic).catch(() => {});
+        if (activeTransport === relay) syncWcRelayLifetime();
+      });
+  } else {
+    syncWcRelayLifetime();
   }
 }

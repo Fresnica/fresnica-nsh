@@ -1,11 +1,11 @@
-import { ErrorBoundary, Image, Scroll, Text, View, effect, lifecycle, mount, signal } from "nsh";
+import { ErrorBoundary, Image, Scroll, Text, View, cleanup, effect, lifecycle, mount, signal } from "nsh";
 import { Button, NavPage, NavStack } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { routeGlobalScan } from "./src/core/globalScan";
 import type { DappBrowserChrome } from "./src/core/dappBrowserChrome";
 import { WALLET_CONNECT_ENABLED } from "./src/core/walletConnectPolicy";
 import { flushQueuedDeepLinks, handleIncomingDeepLink, initDeepLinkListener } from "./src/state/deepLink";
-import { loadWcSessions } from "./src/state/walletConnect";
+import { loadWcSessions, stopWcRelayLifetime, syncWcRelayLifetime } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
 import { FresnicaUiProvider, enUS, themes as uiThemes, zhCN, zhTW } from "fresnica-ui-nsh";
 import { toUiNshTheme } from "./src/ui/toUiNshTheme";
@@ -193,7 +193,13 @@ function TabButton(props: {
 }
 
 function FresnicaApp() {
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+    if (WALLET_CONNECT_ENABLED) stopWcRelayLifetime();
+  });
   void bootstrapWallet().then(() => {
+    if (disposed) return;
     if (WALLET_CONNECT_ENABLED) loadWcSessions();
     initDeepLinkListener();
   });
@@ -204,6 +210,10 @@ function FresnicaApp() {
     ? dappChrome()
     : null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  if (WALLET_CONNECT_ENABLED) {
+    effect(() => { syncWcRelayLifetime(); });
+  }
 
   effect(() => {
     const st = lifecycle();

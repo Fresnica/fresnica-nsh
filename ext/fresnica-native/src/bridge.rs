@@ -4322,6 +4322,22 @@ impl FresnicaBridge {
         self.inner.dapp_store.upsert_wc_session(topic.trim(), &session_json)
     }
 
+    /// Durably claims a request ID for this session, without storing the payload.
+    pub fn wc_claim_session_request(
+        &self, topic: String, request_id: String, retain_until_secs: String,
+    ) -> Result<String, String> {
+        let request_id = request_id.parse::<u64>()
+            .ok().filter(|id| *id <= 9_007_199_254_740_991)
+            .ok_or_else(|| "Invalid WalletConnect request ID".to_owned())?;
+        let retain_until_secs = retain_until_secs.parse::<u64>()
+            .map_err(|_| "Invalid WalletConnect expiry".to_owned())?;
+        let now = u64::try_from(policy::now_unix_secs())
+            .map_err(|_| "Invalid local time for WalletConnect".to_owned())?;
+        self.inner.dapp_store
+            .claim_wc_session_request(topic.trim(), request_id, retain_until_secs, now)
+            .map(str::to_owned)
+    }
+
     /// Removes a WalletConnect v2 session from `redb`.
     pub fn wc_remove_session(&self, topic: String) -> Result<bool, String> {
         self.inner.dapp_store.remove_wc_session(topic.trim())

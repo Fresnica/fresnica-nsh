@@ -410,6 +410,52 @@ impl DappStore {
         Ok(())
     }
 
+    /// Claim a wallet request ID before letting it become an approval prompt.
+    /// Existing WC_SESSIONS JSON is extended in place, under one redb writer.
+    pub fn claim_wc_session_request(
+        &self, topic: &str, id: u64, until: u64, now: u64,
+    ) -> Result<&'static str, String> {
+        const MAX_REQUESTS: usize = 512;
+        let txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = txn.open_table(WC_SESSIONS).map_err(|e| e.to_string())?;
+            let raw = table.get(topic).map_err(|e| e.to_string())?
+                .ok_or_else(|| "WalletConnect session not found".to_owned())?
+                .value().to_owned();
+            let mut session: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let expiry = session["expiresAtSecs"].as_u64()
+                .filter(|expiry| *expiry > now && session["topic"].as_str() == Some(topic))
+                .ok_or_else(|| "Invalid or expired WalletConnect session".to_owned())?;
+            let map = session.as_object_mut()
+                .ok_or_else(|| "Invalid WalletConnect session".to_owned())?;
+            let mut seen: std::collections::BTreeMap<u64, u64> = match map.get("requestReplay") {
+                Some(value) => serde_json::from_value(value.clone())
+                    .map_err(|_| "Invalid WalletConnect request journal".to_owned())?,
+                None => std::collections::BTreeMap::new(),
+            };
+            if seen.len() > MAX_REQUESTS || seen.values().any(|deadline| *deadline > expiry) {
+                return Err("Invalid WalletConnect request journal".to_owned());
+            }
+            seen.retain(|_, deadline| *deadline > now);
+            if seen.contains_key(&id) {
+                return Ok("duplicate");
+            }
+            if seen.len() >= MAX_REQUESTS {
+                return Ok("full");
+            }
+            let retain_until = until.min(expiry);
+            if retain_until <= now {
+                return Err("WalletConnect request is already expired".to_owned());
+            }
+            seen.insert(id, retain_until);
+            map.insert("requestReplay".to_owned(), serde_json::to_value(seen).map_err(|e| e.to_string())?);
+            let encoded = session.to_string();
+            table.insert(topic, encoded.as_str()).map_err(|e| e.to_string())?;
+        }
+        txn.commit().map_err(|e| e.to_string())?;
+        Ok("recorded")
+    }
+
     pub fn remove_wc_session(&self, topic: &str) -> Result<bool, String> {
         let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
         let existed = {
@@ -445,6 +491,27 @@ fn delete_by_prefix(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wc_request_journal_is_durable_bounded_and_uses_safe_expiry() {
+        let store = DappStore::open_in_memory().unwrap();
+        store.upsert_wc_session("topic", r#"{"topic":"topic","expiresAtSecs":1000}"#).unwrap();
+        assert_eq!(store.claim_wc_session_request("topic", 1, 120, 100).unwrap(), "recorded");
+        assert_eq!(store.claim_wc_session_request("topic", 1, 800, 119).unwrap(), "duplicate");
+        let stored = store.list_wc_sessions().unwrap().pop().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(value["requestReplay"]["1"], 120);
+        assert_eq!(store.claim_wc_session_request("topic", 1, 800, 120).unwrap(), "recorded");
+        for id in 2..=512 {
+            assert_eq!(store.claim_wc_session_request("topic", id, 800, 121).unwrap(), "recorded");
+        }
+        assert_eq!(store.claim_wc_session_request("topic", 513, 900, 799).unwrap(), "full");
+        assert_eq!(store.claim_wc_session_request("topic", 513, 900, 800).unwrap(), "recorded");
+        assert!(store.claim_wc_session_request("topic", 1, 2000, 1000).is_err());
+        assert!(store.remove_wc_session("topic").unwrap());
+        assert!(store.claim_wc_session_request("topic", 1, 800, 100).is_err());
+    }
+
+
     use super::*;
 
     #[test]

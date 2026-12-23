@@ -1,5 +1,5 @@
 import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
-import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcSessions } from "../state/walletConnect";
+import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcRelayState, wcSessions } from "../state/walletConnect";
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
 import { Button } from "nsh/base";
@@ -1449,6 +1449,16 @@ export function ConnectedDappsPage() {
           </View>
         </FresnicaCard>
         <SectionTitle title={t("wc.sessionsTitle")} />
+        <If when={wcSessions().length > 0}>
+          <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+            {t(({
+              disconnected: "wc.relayDisconnected",
+              connecting: "wc.relayConnecting",
+              reconnecting: "wc.relayReconnecting",
+              connected: "wc.relayConnected",
+            } as const)[wcRelayState()])}
+          </Text>
+        </If>
         <If
           when={wcSessions().length > 0}
           else={<Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>{t("wc.emptySessions")}</Text>}

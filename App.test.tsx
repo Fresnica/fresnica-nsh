@@ -1542,8 +1542,8 @@ test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lo
 
 test("47. WalletConnect separates socket, pairing subscription, consent and peer settlement", async () => {
   const {
-    approveWcProposal, disconnectWcSession, pairWalletConnectUri, setWcTransportFactory,
-    wcPendingProposal, wcRelayConnected, wcSessions,
+    approveWcProposal, disconnectWcSession, loadWcSessions, pairWalletConnectUri, respondWcSignRequest,
+    setWcTransportFactory, syncWcRelayLifetime, wcPendingProposal, wcPendingSign, wcRelayConnected, wcRelayState, wcSessions,
   } = await import("./src/state/walletConnect");
   const { handleIncomingDeepLink, pendingWcPairUri } = await import("./src/state/deepLink");
   const { activeTab, dappsStack } = await import("./src/state/navigation");
@@ -1554,6 +1554,7 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
   let receive = (_message: string) => {};
   let closeSocket = () => {};
   let delivery = 1;
+  let connections = 0;
   let candidateTopic: string | undefined;
   const drain = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
   const respond = (id: string, result: unknown) => receive(JSON.stringify({ id, jsonrpc: "2.0", result }));
@@ -1562,11 +1563,12 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
     params: { id: `sub-${topic}`, data: { topic, message: b.wcEncryptEnvelope(symKey, JSON.stringify(payload), "") } },
   }));
   setWcTransportFactory((_url, onMessage, onClose, onOpen) => {
+    connections += 1;
     receive = onMessage;
     openSocket = onOpen;
     closeSocket = onClose;
     return { send: (raw) => sent.push(JSON.parse(raw)), close: () => {} };
-  });
+  }, [0, 0]);
   try {
     await bootstrapWallet();
     expect(importMnemonicWallet("WalletConnect Fixture", TEST_MNEMONIC, "test-passcode-47")).toBe(true);
@@ -1657,7 +1659,56 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
     expect(session.topic).toBe(derivedTopic);
     expect(JSON.parse(getBridge().wcListSessions()).some((record: { topic: string }) => record.topic === derivedTopic)).toBe(true);
 
+    // A request is retired durably before review and remains retired after a
+    // Settings reload, user rejection, and a replacement relay subscription.
+    const request = {
+      id: 101, jsonrpc: "2.0", method: "wc_sessionRequest",
+      params: { chainId: chain, request: { method: "stellar_signXDR", params: { xdr: "fixture-xdr" } } },
+    };
+    packet(derivedTopic, sessionKey, request);
+    await drain();
+    const pending = wcPendingSign();
+    expect(pending?.id).toBe(101);
+    loadWcSessions();
+    expect(wcPendingSign()).toBe(pending);
+    expect(getBridge().wcClaimSessionRequest(derivedTopic, "101", String(session.expiresAtSecs))).toBe("duplicate");
+    const decline = respondWcSignRequest(pending!, null);
+    await drain();
+    const declineFrame = sent.find((message) => message.params?.tag === 1109)!;
+    respond(declineFrame.id, true);
+    await decline;
+    loadWcSessions();
+    packet(derivedTopic, sessionKey, request);
+    await drain();
+    expect(wcPendingSign()).toBe(null);
+    const sessionSubs = sent.filter((message) =>
+      message.method === "irn_subscribe" && message.params?.topic === derivedTopic).length;
+    closeSocket();
+    await drain();
+    expect(wcRelayState()).toBe("reconnecting");
+    expect(wcRelayConnected()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    await drain();
+    expect(connections).toBe(2);
+    openSocket();
+    await drain();
+    const newSub = sent.filter((message) =>
+      message.method === "irn_subscribe" && message.params?.topic === derivedTopic).at(-1)!;
+    expect(sent.filter((message) => message.method === "irn_subscribe" &&
+      message.params?.topic === derivedTopic).length).toBe(sessionSubs + 1);
+    expect(wcRelayConnected()).toBe(false);
+    respond(newSub.id, `sub-${derivedTopic}`);
+    await drain();
+    expect(wcRelayConnected()).toBe(true);
+    packet(derivedTopic, sessionKey, request);
+    await drain();
+    expect(wcPendingSign()).toBe(null);
+    packet(derivedTopic, sessionKey, { ...request, id: 102 });
+    await drain();
+    expect(wcPendingSign()?.id).toBe(102);
+
     disconnectWcSession(derivedTopic);
+    expect(wcPendingSign()).toBe(null);
     expect(wcSessions()).toEqual([]);
     const deletion = sent.find((message) => message.params?.tag === 1112)!;
     expect(deletion.params?.topic).toBe(derivedTopic);
@@ -1667,6 +1718,10 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
     closeSocket();
     await drain();
     expect(wcRelayConnected()).toBe(false);
+    expect(wcRelayState()).toBe("disconnected");
+    syncWcRelayLifetime();
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(connections).toBe(2);
   } finally {
     if (candidateTopic) disconnectWcSession(candidateTopic);
     setWcTransportFactory(null);
