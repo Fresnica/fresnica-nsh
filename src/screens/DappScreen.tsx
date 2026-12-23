@@ -5,8 +5,10 @@ import {
   Text,
   View,
   WebView,
+  cleanup,
   computed,
   effect,
+  lifecycle,
   signal,
   type WebViewNavigation,
   type WebViewRef,
@@ -17,6 +19,7 @@ import { t } from "../i18n";
 import { pendingWcPairUri } from "../state/deepLink";
 import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
 import { createDappBackNavigation } from "../core/dappBackNavigation";
+import { createDappSigningLifetime } from "../core/dappSigningLifetime";
 import {
   DAPP_BROWSER_BACKGROUND_SAMPLE,
   dappBrowserNetworkDot,
@@ -56,6 +59,7 @@ import {
 } from "../state/navigation";
 import {
   activeHorizonUrl,
+  appLocked,
   appTheme,
   canUseBiometricTxSigning,
   dappCatalog,
@@ -993,6 +997,7 @@ interface PendingSignUi {
   kind: "transaction" | "message" | "authorization";
   origin: string;
   transactionXdr?: string;
+  messageId?: string | number;
   authEntryXdr?: string;
   decoded?: {
     isFeeBump?: boolean;
@@ -1064,6 +1069,56 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   });
   let selectionRevision = 1;
   let session: ReturnType<typeof createFreighterSession> | null = null;
+  let documentOrigin = strictOrigin;
+  let disposed = false;
+  const signLifetime = createDappSigningLifetime();
+
+  const browserUsable = () => !disposed && !appLocked() && lifecycle() !== "background" &&
+    activeTab() === "dapps" && dappsStack.routes().at(-1) === "dapp-browser" && activeDappUrl() === launchUrl;
+
+  const retirePendingSign = () => {
+    signLifetime.retire();
+    pendingSign.set(null);
+    dappPasscode.set("");
+    txReviewPacket.set(null);
+    txPreflightWarnings.set([]);
+    txPreflightNote.set("");
+    signError.set(null);
+    signBusy.set(false);
+  };
+
+  const captureSigning = (req: PendingSignUi) => {
+    const signingSession = session;
+    const view = webViewRef;
+    const url = currentUrl();
+    const stillCurrent = signLifetime.capture(() => browserUsable() && pendingSign() === req &&
+      view !== null && webViewRef === view && signingSession !== null && signingSession === session &&
+      currentUrl() === url && extractStrictHttpsOrigin(url) === req.origin &&
+      signingSession.isLive() && signingSession.isReadConnected());
+    const sendCompletion = (result: Parameters<NonNullable<typeof signingSession>["finishSign"]>[0]) => {
+      if (!stillCurrent()) return;
+      const reply = signingSession?.finishSign(result);
+      if (reply && (req.messageId === undefined || reply.messagedId === req.messageId)) sendReply(reply);
+    };
+    return { stillCurrent, sendCompletion };
+  };
+
+  cleanup(() => {
+    disposed = true;
+    signLifetime.retire();
+    session?.revoke();
+    session = null;
+  });
+
+  effect(() => {
+    if (browserUsable()) return;
+    signLifetime.retire();
+    queueMicrotask(() => {
+      if (disposed || browserUsable()) return;
+      session?.reset();
+      retirePendingSign();
+    });
+  });
 
   const catalogMeta = computed(() => resolveCatalogMeta(strictOrigin || launchUrl));
   const displayTitle = computed(() => {
@@ -1102,15 +1157,20 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   };
 
   // Initialize session on mount and recreate if wallet or network changes (no signal writes inside effect)
-  let lastWalletKey = `${network()}:${selectedWallet()?.name ?? ""}:${selectedWallet()?.address ?? ""}`;
+  let lastWalletKey = JSON.stringify([network(), selectedWallet()?.name, selectedWallet()?.address, activeHorizonUrl()]);
   ensureSession();
   effect(() => {
     const w = selectedWallet();
     const net = network();
-    const key = `${net}:${w?.name ?? ""}:${w?.address ?? ""}`;
+    const key = JSON.stringify([net, w?.name, w?.address, activeHorizonUrl()]);
     if (key !== lastWalletKey) {
       selectionRevision += 1;
       lastWalletKey = key;
+      signLifetime.retire();
+      const retired = pendingSign();
+      queueMicrotask(() => {
+        if (!disposed && pendingSign() === retired) retirePendingSign();
+      });
       session?.revoke();
       session = null;
       ensureSession();
@@ -1138,29 +1198,12 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
       txPreflightWarnings.set([]);
       txPreflightNote.set("");
       txReviewPacket.set(null);
-      void prepareDappTxReview(decision.transactionXdrBase64, decision.origin).then((pkt) => {
-        txReviewPacket.set(pkt);
-        const mappedWarnings = (pkt.riskCodes ?? []).map((code) => t(`risk.${code}`));
-        if (pkt.simulation?.status === "ok") {
-          mappedWarnings.push(t("dapps.sign.simulationOk", { events: pkt.simulation.eventsCount ?? 0, auth: pkt.simulation.authCount ?? 0 }));
-        } else if (pkt.simulation?.status && pkt.simulation.error) {
-          mappedWarnings.push(t("dapps.sign.simulationFailed", { reason: pkt.simulation.error }));
-        }
-        txPreflightWarnings.set(mappedWarnings);
-        if (pkt.cancelOfferCount > 0) {
-          txPreflightNote.set(t("dapps.preflightCancel", { verified: pkt.verifiedCancelOfferIds.length, total: pkt.cancelOfferCount }));
-        }
-      }).catch(() => {
-        void preflightDappTx(decision.transactionXdrBase64).then((pf) => {
-          if (!pf) return;
-          txPreflightWarnings.set(pf.warnings ?? []);
-        });
-      });
       try {
         const info = inspectExternalXdr(decision.transactionXdrBase64);
-        pendingSign.set({
+        const request: PendingSignUi = {
           kind: "transaction",
           origin: decision.origin,
+          messageId: decision.messageId,
           transactionXdr: decision.transactionXdrBase64,
           decoded: {
             isFeeBump: info.isFeeBump,
@@ -1171,6 +1214,28 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
             operations: info.operations,
             operationSummaries: (info.operationDetails ?? []).map((d) => d.summary),
           },
+        };
+        pendingSign.set(request);
+        const { stillCurrent } = captureSigning(request);
+        void prepareDappTxReview(decision.transactionXdrBase64, decision.origin).then((pkt) => {
+          if (!stillCurrent()) return;
+          txReviewPacket.set(pkt);
+          const mappedWarnings = (pkt.riskCodes ?? []).map((code) => t(`risk.${code}`));
+          if (pkt.simulation?.status === "ok") {
+            mappedWarnings.push(t("dapps.sign.simulationOk", { events: pkt.simulation.eventsCount ?? 0, auth: pkt.simulation.authCount ?? 0 }));
+          } else if (pkt.simulation?.status && pkt.simulation.error) {
+            mappedWarnings.push(t("dapps.sign.simulationFailed", { reason: pkt.simulation.error }));
+          }
+          txPreflightWarnings.set(mappedWarnings);
+          if (pkt.cancelOfferCount > 0) {
+            txPreflightNote.set(t("dapps.preflightCancel", { verified: pkt.verifiedCancelOfferIds.length, total: pkt.cancelOfferCount }));
+          }
+        }).catch(() => {
+          if (!stillCurrent()) return;
+          void preflightDappTx(decision.transactionXdrBase64).then((pf) => {
+            if (!pf || !stillCurrent()) return;
+            txPreflightWarnings.set(pf.warnings ?? []);
+          });
         });
       } catch (err) {
         const reply = session?.finishSign({ status: "failed", error: "invalid-transaction" });
@@ -1229,6 +1294,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   };
 
   const handleWebViewMessage = (raw: string) => {
+    if (!browserUsable()) return;
     const s = ensureSession();
     if (!s) return;
     const msgUrl = currentUrl() || launchUrl;
@@ -1242,10 +1308,20 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     canGoBack.set(Boolean(e.canGoBack));
     canGoForward.set(Boolean(e.canGoForward));
     const nextOrigin = extractStrictHttpsOrigin(e.url);
-    if (nextOrigin && session) {
+    if (nextOrigin && session && nextOrigin !== documentOrigin) {
+      documentOrigin = nextOrigin;
       session.activateDocument(nextOrigin);
-      connectedFlag.set(session.isReadConnected());
     }
+    if (session) connectedFlag.set(session.isReadConnected());
+  };
+
+  const navigateBrowser = (action: "back" | "forward" | "reload") => {
+    if (!webViewRef) return;
+    retirePendingSign();
+    session?.reset();
+    if (action === "back") webViewRef.goBack();
+    if (action === "forward") webViewRef.goForward();
+    if (action === "reload") webViewRef.reload();
   };
 
   const closeBrowser = () => {
@@ -1253,7 +1329,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     session?.revoke();
     session = null;
     pendingPermission.set(null);
-    pendingSign.set(null);
+    retirePendingSign();
     menuOpen.set(false);
     const ret = fexReturnTab();
     fexReturnTab.set(null);
@@ -1275,9 +1351,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
       const stopPress = BackHandler.on("press", () => {
         const action = back.consume(Boolean(webViewRef && canGoBack()), Boolean(webViewRef && canGoForward()));
         if (pendingSign()) {
-          const reply = session?.finishSign({ status: "declined" });
-          if (reply) sendReply(reply);
-          pendingSign.set(null);
+          handleRejectSign();
           return true;
         }
         if (pendingPermission()) {
@@ -1294,8 +1368,8 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           menuOpen.set(false);
           return true;
         }
-        if (action === "forward") webViewRef?.goForward();
-        if (action === "back") webViewRef?.goBack();
+        if (action === "forward") navigateBrowser("forward");
+        if (action === "back") navigateBrowser("back");
         if (action === "close") closeBrowser();
         return true;
       });
@@ -1337,20 +1411,12 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     if (session) connectedFlag.set(session.isReadConnected());
   };
 
-  const completeMessageSign = (b64Sig: string, signerPublicKey: string, encoding: "base64" | "hex") => {
-    const signedBlob = encoding === "hex" ? bytesToHex(fromBase64(b64Sig)) : b64Sig;
-    const reply = session?.finishSign({
-      status: "message-signed",
-      signedBlob,
-      signerAddress: signerPublicKey,
-    });
-    if (reply) sendReply(reply);
-  };
-
   const handleApproveSign = () => {
     const req = pendingSign();
     const w = selectedWallet();
-    if (!req || !w) return;
+    if (!req || !w || signBusy()) return;
+    const { stillCurrent, sendCompletion } = captureSigning(req);
+    if (!stillCurrent()) return;
     if (isReadOnlyWallet(w)) {
       signError.set(t("dapps.sign.readOnlyBlocked"));
       return;
@@ -1365,20 +1431,16 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     try {
       if (req.kind === "transaction" && req.transactionXdr) {
         const pkt = txReviewPacket();
-        if (!pkt?.reviewId) {
+        if (!pkt?.reviewId || pkt.origin !== req.origin || pkt.wallet !== w.name || pkt.network !== network()) {
           signError.set(t("dapps.sign.reviewExpired"));
           return;
         }
         const signedXdr = signReviewedExternalXdr(pkt.reviewId, pass, req.transactionXdr).signedXdr;
-        const reply = session?.finishSign({
-          status: "signed",
-          signedTransaction: signedXdr,
-          signerAddress: w.address,
-        });
-        if (reply) sendReply(reply);
+        sendCompletion({ status: "signed", signedTransaction: signedXdr, signerAddress: w.address });
       } else if (req.kind === "message" && req.message !== undefined) {
         const res = signSep53Message(req.message, pass);
-        completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
+        const signedBlob = req.encoding === "hex" ? bytesToHex(fromBase64(res.signature)) : res.signature;
+        sendCompletion({ status: "message-signed", signedBlob, signerAddress: res.signerPublicKey });
       } else if (req.kind === "authorization" && req.authEntryXdr) {
         const pkt = txReviewPacket();
         if (!pkt?.reviewId) {
@@ -1386,81 +1448,69 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           return;
         }
         const res = signReviewedAuthEntry(pkt.reviewId, pass, req.authEntryXdr);
-        const reply = session?.finishSign({
-          status: "authorization-signed",
-          signature: res.signature,
-          signerAddress: res.signerAddress,
-        });
-        if (reply) sendReply(reply);
+        sendCompletion({ status: "authorization-signed", signature: res.signature, signerAddress: res.signerAddress });
       }
-      pendingSign.set(null);
-      dappPasscode.set("");
+      if (stillCurrent()) retirePendingSign();
     } catch (err) {
-      signError.set(err instanceof Error ? err.message : String(err));
+      if (stillCurrent()) signError.set(err instanceof Error ? err.message : String(err));
     } finally {
-      signBusy.set(false);
+      if (stillCurrent()) signBusy.set(false);
     }
   };
 
   const handleApproveSignBio = async () => {
     const req = pendingSign();
     const w = selectedWallet();
-    if (!req || !w || isReadOnlyWallet(w)) return;
+    if (!req || !w || signBusy() || isReadOnlyWallet(w)) return;
+    const { stillCurrent, sendCompletion } = captureSigning(req);
+    const attempt = signLifetime.attempt(stillCurrent);
+    if (!attempt) return;
     signBusy.set(true);
     signError.set(null);
     try {
       if (req.kind === "transaction" && req.transactionXdr) {
         const pkt = txReviewPacket();
-        if (!pkt?.reviewId) {
+        if (!pkt?.reviewId || pkt.origin !== req.origin || pkt.wallet !== w.name || pkt.network !== network()) {
           signError.set(t("dapps.sign.reviewExpired"));
           return;
         }
         const summary = req.decoded?.operations.join(", ") || req.origin;
-        const signedXdr = (await signReviewedExternalXdrWithBiometrics(pkt.reviewId, req.transactionXdr, summary)).signedXdr;
-        const reply = session?.finishSign({
-          status: "signed",
-          signedTransaction: signedXdr,
-          signerAddress: w.address,
-        });
-        if (reply) sendReply(reply);
+        const signedXdr = (await signReviewedExternalXdrWithBiometrics(
+          pkt.reviewId, req.transactionXdr, summary, attempt,
+        )).signedXdr;
+        sendCompletion({ status: "signed", signedTransaction: signedXdr, signerAddress: w.address });
       } else if (req.kind === "message" && req.message !== undefined) {
         const res = await signSep53WithBiometrics(req.message);
-        completeMessageSign(res.signature, res.signerPublicKey, req.encoding ?? "base64");
+        if (!attempt.isCurrent()) return;
+        const signedBlob = req.encoding === "hex" ? bytesToHex(fromBase64(res.signature)) : res.signature;
+        sendCompletion({ status: "message-signed", signedBlob, signerAddress: res.signerPublicKey });
       } else if (req.kind === "authorization" && req.authEntryXdr) {
         const pkt = txReviewPacket();
         if (!pkt?.reviewId) {
           signError.set(t("dapps.sign.reviewExpired"));
           return;
         }
-        const summary = req.authDecoded?.functionName
-          ? `Auth ${req.authDecoded.functionName}`
-          : req.origin;
+        const summary = req.authDecoded?.functionName ? `Auth ${req.authDecoded.functionName}` : req.origin;
         const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary);
-        const reply = session?.finishSign({
-          status: "authorization-signed",
-          signature: res.signature,
-          signerAddress: res.signerAddress,
-        });
-        if (reply) sendReply(reply);
+        sendCompletion({ status: "authorization-signed", signature: res.signature, signerAddress: res.signerAddress });
       }
-      pendingSign.set(null);
-      dappPasscode.set("");
+      if (attempt.isCurrent()) retirePendingSign();
     } catch (err) {
-      signError.set(err instanceof Error ? err.message : String(err));
+      if (attempt.isCurrent()) signError.set(err instanceof Error ? err.message : String(err));
     } finally {
-      signBusy.set(false);
+      attempt.finish();
+      if (attempt.isCurrent()) signBusy.set(false);
     }
   };
 
   const handleRejectSign = () => {
-    const reply = session?.finishSign({ status: "declined" });
-    if (reply) sendReply(reply);
-    pendingSign.set(null);
-    dappPasscode.set("");
-    signError.set(null);
+    const req = pendingSign();
+    if (req) captureSigning(req).sendCompletion({ status: "declined" });
+    retirePendingSign();
   };
 
   const handleDisconnect = () => {
+    retirePendingSign();
     session?.disconnectAccess();
     if (strictOrigin) revokeDapp(strictOrigin);
     connectedFlag.set(false);
@@ -1594,6 +1644,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           injectedJavaScriptBeforeContentLoaded={FREIGHTER_BRIDGE_JS}
           injectedJavaScript={FREIGHTER_BRIDGE_JS}
           onLoadStart={(e) => {
+            retirePendingSign();
             clearChrome();
             navLoading.set(true);
             updateNav(e);
@@ -1613,12 +1664,18 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           }}
           onNavigationStateChange={(e) => {
             const urlChanged = Boolean(e.url) && currentUrl() !== e.url;
-            if (urlChanged) clearChrome();
+            if (urlChanged) {
+              retirePendingSign();
+              session?.reset();
+              clearChrome();
+            }
             updateNav(e);
             if (urlChanged && !e.loading && !navLoading()) void sampleChrome(e.url);
           }}
           onMessage={(e) => handleWebViewMessage(e.data)}
           onError={(e) => {
+            retirePendingSign();
+            session?.reset();
             clearChrome();
             navLoading.set(false);
             bridgeStatus.set(t("dapps.webviewError", { code: e.code ?? "err", message: e.message }));
@@ -1690,7 +1747,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
               disabled={!canGoBack()}
               onPress={() => {
                 menuOpen.set(false);
-                webViewRef?.goBack();
+                navigateBrowser("back");
               }}
               style={{
                 flex: 1,
@@ -1711,7 +1768,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
               disabled={!canGoForward()}
               onPress={() => {
                 menuOpen.set(false);
-                webViewRef?.goForward();
+                navigateBrowser("forward");
               }}
               style={{
                 flex: 1,
@@ -1731,7 +1788,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
             <View
               onPress={() => {
                 menuOpen.set(false);
-                webViewRef?.reload();
+                navigateBrowser("reload");
               }}
               style={{
                 flex: 1,
@@ -1827,7 +1884,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
                 onPress={() => {
                   selectWallet(w().name);
                   accountPickerOpen.set(false);
-                  webViewRef?.reload();
+                  navigateBrowser("reload");
                 }}
               />
             )}

@@ -952,6 +952,7 @@ interface ReviewedBiometricAttempt {
 async function releaseBiometricUnlockKey(
   reason: string,
   reviewAttempt?: ReviewedBiometricAttempt,
+  strongBiometricsOnly = true,
 ): Promise<{ walletName: string; unlockKeyB64: string }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
@@ -970,7 +971,7 @@ async function releaseBiometricUnlockKey(
   const auth = reviewAttempt ? reviewedLocalAuth : localAuth;
   const request = auth.authenticate({
     localizedReason: reason,
-    options: reviewAttempt
+    options: reviewAttempt && strongBiometricsOnly
       ? { biometricOnly: true, biometricStrength: "strong", sensitiveTransaction: true }
       : { sensitiveTransaction: true },
   });
@@ -2650,10 +2651,18 @@ export async function signReviewedExternalXdrWithBiometrics(
   reviewId: string,
   txXdrBase64: string,
   summary: string,
+  attempt: ReviewedBiometricAttempt,
 ): Promise<{ signedXdr: string }> {
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
+  const net = network();
+  // Keep the existing dApp prompt policy; add only stale-attempt cancellation.
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(
+    t("wallet.bioAuthSummary", { summary }), attempt, false,
+  );
+  if (!attempt.isCurrent() || attempt.signal.aborted || network() !== net) {
+    throw new Error(t("wallet.errBioCancelled"));
+  }
   return JSON.parse(
-    getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, txXdrBase64),
+    getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, net, walletName, unlockKeyB64, txXdrBase64),
   ) as { signedXdr: string };
 }
 
