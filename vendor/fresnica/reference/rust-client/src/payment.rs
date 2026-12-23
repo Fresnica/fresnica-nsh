@@ -201,6 +201,13 @@ pub struct PreparedPayment {
     envelope: TransactionEnvelope,
 }
 
+impl PreparedPayment {
+    /// The on-ledger expiry of the exact reviewed unsigned Classic payment.
+    pub fn expires_at_unix_seconds(&self) -> Option<u64> {
+        crate::transaction::classic_transaction_expiry(&self.envelope)
+    }
+}
+
 impl FresnicaClient {
     pub fn ensure_payment_receive_ready(
         &self,

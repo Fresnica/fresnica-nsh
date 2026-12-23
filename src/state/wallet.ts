@@ -110,6 +110,7 @@ export function getBridge(): FresnicaBridge {
 }
 
 const localAuth = new LocalAuth();
+const reviewedLocalAuth = new LocalAuth();
 let _secureStore: SecureStorage | null = null;
 function getSecureStore(): SecureStorage {
   if (!_secureStore) {
@@ -932,30 +933,66 @@ export async function setBiometricTxSigningEnabled(next: boolean): Promise<void>
   await savePrefs();
 }
 
+interface ReviewedBiometricAttempt {
+  readonly signal: AbortSignal;
+  readonly isCurrent: () => boolean;
+}
+
 async function releaseBiometricUnlockKey(
   reason: string,
+  reviewAttempt?: ReviewedBiometricAttempt,
 ): Promise<{ walletName: string; unlockKeyB64: string }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  const net = network();
+  const ensureReviewCurrent = () => {
+    if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent() ||
+        appLocked() || !canUseBiometricTxSigning(w.name) || network() !== net ||
+        selectedWallet()?.name !== w.name || selectedWallet()?.address !== w.address)) {
+      throw new Error(t("wallet.errBioCancelled"));
+    }
+  };
   if (!biometricTxSigningEnabled()) {
     throw new Error(t("wallet.errBioDisabled"));
   }
-  const ok = await localAuth.authenticate({
+  ensureReviewCurrent();
+  const auth = reviewAttempt ? reviewedLocalAuth : localAuth;
+  const request = auth.authenticate({
     localizedReason: reason,
-    options: { sensitiveTransaction: true },
+    options: reviewAttempt
+      ? { biometricOnly: true, biometricStrength: "strong", sensitiveTransaction: true }
+      : { sensitiveTransaction: true },
   });
-  if (!ok) throw new Error(t("wallet.errBioCancelled"));
+  const cancel = () => { void auth.stopAuthentication().catch(() => undefined); };
+  reviewAttempt?.signal.addEventListener("abort", cancel, { once: true });
+  let ok: boolean;
+  try {
+    ok = await request;
+  } finally {
+    reviewAttempt?.signal.removeEventListener("abort", cancel);
+  }
+  if (!ok) {
+    const error = new Error(t("wallet.errBioCancelled"));
+    if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_CANCELLED" });
+    throw error;
+  }
+  ensureReviewCurrent();
   const store = getSecureStore();
   let stored = await store.read({ key: sysAuthKeyName(w.name) });
   if (!stored) {
-    stored = await store.read({ key: legacySysAuthKeyName(network(), w.name) });
+    stored = await store.read({ key: legacySysAuthKeyName(net, w.name) });
   }
   if (!stored) {
     stored = await store.read({
-      key: legacySysAuthKeyName(network() === "mainnet" ? "testnet" : "mainnet", w.name),
+      key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name),
     });
   }
-  if (!stored) throw new Error(t("wallet.errBioNotEnrolled"));
+  ensureReviewCurrent();
+  if (!stored) {
+    const error = new Error(t("wallet.errBioNotEnrolled"));
+    if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
+    throw error;
+  }
   const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
   return { walletName: w.name, unlockKeyB64 };
 }
@@ -978,9 +1015,13 @@ export async function signSep53WithBiometrics(message: string): Promise<Sep53Sig
 export async function submitPaymentWithBiometrics(
   prepId: string,
   summary: string,
+  reviewAttempt?: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthPayment"));
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthPayment"), reviewAttempt);
+  if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
+    throw new Error(t("wallet.errBioCancelled"));
+  }
   const raw = await getBridge().submitPreparedPaymentWithSystemAuthKey(
     network(),
     prepId,
@@ -1057,9 +1098,13 @@ export async function submitCustomTxWithBiometrics(
   prepId: string,
   kind: string,
   summary: string,
+  reviewAttempt?: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthKind", { kind }));
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthKind", { kind }), reviewAttempt);
+  if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
+    throw new Error(t("wallet.errBioCancelled"));
+  }
   const raw = await getBridge().submitPreparedCustomTxWithSystemAuthKey(
     network(),
     prepId,

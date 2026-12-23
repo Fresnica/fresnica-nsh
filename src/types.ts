@@ -151,6 +151,7 @@ export interface PaymentReview {
   source: string;
   destination: string;
   contactName?: string | null;
+  expiresAtUnixSeconds?: number | null;
   amount: string;
   asset: string;
   feeXlm: string;
@@ -383,6 +384,8 @@ export interface DappTxPreflightResult {
 }
 
 export interface CustomTxReview {
+  source?: string;
+  expiresAtUnixSeconds?: number | null;
   operation: string;
   summary: string;
   feeXlm: string;

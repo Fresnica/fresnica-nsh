@@ -295,22 +295,24 @@ pub(crate) fn ensure_transaction_not_expired(envelope: &TransactionEnvelope) -> 
     ensure_transaction_not_expired_at(envelope, now)
 }
 
+/// Returns the expiry from an existing Classic envelope without changing it.
+pub fn classic_transaction_expiry(envelope: &TransactionEnvelope) -> Option<u64> {
+    let TransactionEnvelope::Tx(transaction) = envelope else {
+        return None;
+    };
+    match &transaction.tx.cond {
+        Preconditions::None => None,
+        Preconditions::Time(bounds) => Some(bounds.max_time.0),
+        Preconditions::V2(value) => value.time_bounds.as_ref().map(|bounds| bounds.max_time.0),
+    }
+    .filter(|max_time| *max_time != 0)
+}
+
 fn ensure_transaction_not_expired_at(
     envelope: &TransactionEnvelope,
     now_unix: u64,
 ) -> Result<(), String> {
-    let TransactionEnvelope::Tx(transaction) = envelope else {
-        return Ok(());
-    };
-    let max_time = match &transaction.tx.cond {
-        Preconditions::None => return Ok(()),
-        Preconditions::Time(bounds) => bounds.max_time.0,
-        Preconditions::V2(value) => match value.time_bounds.as_ref() {
-            Some(bounds) => bounds.max_time.0,
-            None => return Ok(()),
-        },
-    };
-    if max_time != 0 && now_unix > max_time {
+    if classic_transaction_expiry(envelope).is_some_and(|max_time| now_unix > max_time) {
         return Err(
             "Prepared transaction has expired; prepare and review the transaction again".to_owned(),
         );

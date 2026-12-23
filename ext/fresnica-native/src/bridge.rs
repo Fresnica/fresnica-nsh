@@ -12,14 +12,14 @@ use fresnica_client::wallet::{
     verify_passcode, RevealedSigningMaterial,
 };
 use fresnica_client::{
-    build_single_operation_envelope, format_stroops, prepare_system_auth_enrollment,
+    build_single_operation_envelope, classic_transaction_expiry, format_stroops, prepare_system_auth_enrollment,
     resolve_destination, sign_sep53_message_with_system_auth, FresnicaClient, HistoryOperation,
     HistoryOperationKind, HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails,
     OfferSide, PaymentMemo, PreparedOffer, PreparedPayment, PreparedTrustline,
     SystemAuthRelease, SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord,
     WalletStorage, sign_transaction_xdr_with_passcode, sign_transaction_xdr_with_unlock_key,
 };
-use stellar_xdr::{Limits, WriteXdr};
+use stellar_xdr::{Limits, ReadXdr, TransactionEnvelope, WriteXdr};
 use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
 use nsh_core::prelude::*;
 use serde_json::json;
@@ -61,6 +61,19 @@ struct MnemonicWalletDraft {
     id: String,
     record: WalletRecord,
     phrase: Zeroizing<String>,
+}
+
+fn ensure_custom_review_live(unsigned_xdr: &[u8]) -> Result<(), String> {
+    let envelope = TransactionEnvelope::from_xdr(unsigned_xdr, Limits::none())
+        .map_err(|error| error.to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock is before Unix epoch".to_owned())?
+        .as_secs();
+    if classic_transaction_expiry(&envelope).is_some_and(|expires| now >= expires) {
+        return Err("Prepared transaction has expired; prepare and review the transaction again".to_owned());
+    }
+    Ok(())
 }
 
 struct TempHomeGuard(Option<PathBuf>);
@@ -1406,6 +1419,7 @@ impl FresnicaBridge {
         unlock_key_b64: String,
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let inner = this.with(|b| Arc::clone(&b.inner));
         let key_bytes = Zeroizing::new(
             STANDARD
@@ -1419,6 +1433,7 @@ impl FresnicaBridge {
             ));
         }
         blocking(move || {
+            inner.lock_gate.ensure_unlocked()?;
             let PreparedOp::Payment {
                 network: prep_net,
                 prepared,
@@ -1560,9 +1575,11 @@ impl FresnicaBridge {
         unlock_key_b64: String,
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let inner = this.with(|b| Arc::clone(&b.inner));
         let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
         blocking(move || {
+            inner.lock_gate.ensure_unlocked()?;
             let PreparedOp::CustomTx {
                 network: prep_net,
                 wallet_name,
@@ -1574,6 +1591,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared transaction network mismatch".to_owned());
             }
+            ensure_custom_review_live(&unsigned_xdr)?;
             let _active = inner.begin_submit(&wallet_name, None)?;
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
@@ -2128,6 +2146,7 @@ impl FresnicaBridge {
                 "asset": prepared.review.asset,
                 "feeXlm": prepared.review.fee_xlm,
                 "network": prepared.review.network,
+                "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
                 "memo": prepared.review.memo.as_ref().map(|m| format!("{}:{}", m.memo_type, m.value)),
             });
             let prep_id = inner.store_prepared(
@@ -2882,6 +2901,9 @@ impl FresnicaBridge {
                 params.base_fee_in_stroops,
                 None,
             )?;
+            let expiry = classic_transaction_expiry(&env)
+                .ok_or_else(|| "prepared swap has no expiry".to_owned())?;
+            let source = wallet.address.clone();
             let xdr = env.to_xdr(Limits::none()).map_err(|e| e.to_string())?;
             let summary = format!(
                 "Swap {} {} -> min {} {}",
@@ -2906,6 +2928,8 @@ impl FresnicaBridge {
                     "summary": summary,
                     "feeXlm": fee_xlm,
                     "network": network,
+                    "source": source,
+                    "expiresAtUnixSeconds": expiry,
                 },
             })
             .to_string())
@@ -3224,6 +3248,7 @@ impl FresnicaBridge {
             if prep_net != network {
                 return Err("prepared transaction network mismatch".to_owned());
             }
+            ensure_custom_review_live(&unsigned_xdr)?;
             let _active = inner.begin_submit(&wallet_name, None)?;
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
@@ -4082,6 +4107,22 @@ impl FresnicaBridge {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_review_rejects_expired_envelope_before_signing() {
+        use stellar_xdr::{MuxedAccount, OperationBody, PaymentOp, Preconditions, TimeBounds, TimePoint, Uint256};
+        let pk = stellar_strkey::ed25519::PublicKey::from_string(WATCH_ADDR).unwrap();
+        let body = OperationBody::Payment(PaymentOp {
+            destination: MuxedAccount::Ed25519(Uint256(pk.0)),
+            asset: stellar_xdr::Asset::Native,
+            amount: 1,
+        });
+        let mut env = build_single_operation_envelope(WATCH_ADDR, body, 1, 100, None).unwrap();
+        assert!(ensure_custom_review_live(&env.to_xdr(Limits::none()).unwrap()).is_ok());
+        let TransactionEnvelope::Tx(tx) = &mut env else { panic!("expected Classic transaction"); };
+        tx.tx.cond = Preconditions::Time(TimeBounds { min_time: TimePoint(0), max_time: TimePoint(1) });
+        assert!(ensure_custom_review_live(&env.to_xdr(Limits::none()).unwrap()).unwrap_err().contains("expired"));
+    }
+
     use super::*;
 
     const WATCH_ADDR: &str = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";

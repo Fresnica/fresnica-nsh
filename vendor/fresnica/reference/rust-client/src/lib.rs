@@ -107,7 +107,7 @@ pub use token::{
 };
 pub use transaction::{
     account_sequence, balance_stroops, build_operation_envelope, build_single_operation_envelope,
-    build_single_operation_envelope_with_memo, format_stroops, has_valid_transaction_signature,
+    build_single_operation_envelope_with_memo, classic_transaction_expiry, format_stroops, has_valid_transaction_signature,
     minimum_balance_stroops, network_passphrase, parse_positive_stroops, parse_stroops,
     parse_transaction_xdr, sign_transaction_xdr_with_passcode,
     sign_transaction_xdr_with_unlock_key, TransactionSubmission,

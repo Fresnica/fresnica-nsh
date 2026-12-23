@@ -1,12 +1,16 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
+import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import {
+  bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
+  TransactionAuthorizationSheet,
+} from "../ui/TransactionAuthorization";
 import { computeMaxSpendableAmount } from "../core/nativeBalanceBreakdown";
 import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
   balanceSnapshot,
-  canUseBiometricTxSigning,
   contacts,
   discreetMode,
   estimateFiat,
@@ -56,11 +60,10 @@ export function SendScreen() {
   const memoType = signal<PaymentMemoType>("none");
   const memo = signal("");
   let pickedRecipientAddress: string | undefined;
-  const passcode = signal("");
   const scannerOpen = signal(false);
   const busy = signal(false);
   const reviewError = signal<string | null>(null);
-  const paymentPrep = signal<{ prepId: string; review: PaymentReview } | null>(null);
+  const paymentPrep = signal<{ prepId: string; review: PaymentReview; authorization: ReviewAuthorizationStamp; assetIdentity: string } | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const step = signal<"details" | "recipient">("details");
   const assetPickerOpen = signal(false);
@@ -178,6 +181,8 @@ export function SendScreen() {
   });
 
   const handlePreparePayment = async () => {
+    const scope = signingReviewContext("send-form");
+    if (!scope || busy()) return;
     reviewError.set(null);
     txResult.set(null);
     paymentPrep.set(null);
@@ -188,9 +193,11 @@ export function SendScreen() {
     }
     busy.set(true);
     try {
-      paymentPrep.set(
-        await preparePaymentOp(destination(), amount(), paymentAsset(), memoType(), memo()),
-      );
+      const assetIdentity = paymentAsset().trim() || "XLM";
+      const prep = await preparePaymentOp(destination(), amount(), paymentAsset(), memoType(), memo());
+      const authorization = bindReviewAuthorization("send-form", scope, prep.review);
+      if (!authorization) throw new Error(t("passphrase.review.expired"));
+      paymentPrep.set({ ...prep, authorization, assetIdentity });
     } catch (err) {
       reviewError.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -198,41 +205,30 @@ export function SendScreen() {
     }
   };
 
-  const handleSubmitPayment = async () => {
-    const prep = paymentPrep();
-    if (!prep) return;
-    reviewError.set(null);
-    busy.set(true);
-    try {
-      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
-      const res = await submitPaymentOp(prep.prepId, passcode(), summary);
-      passcode.set("");
-      paymentPrep.set(null);
-      txResult.set({ title: t("common.txSubmitted"), summary, res });
-    } catch (err) {
-      passcode.set("");
-      reviewError.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
-  };
 
-  const handleSubmitPaymentBio = async () => {
-    const prep = paymentPrep();
-    if (!prep) return;
-    reviewError.set(null);
-    busy.set(true);
-    try {
-      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
-      const res = await submitPaymentWithBiometrics(prep.prepId, summary);
-      paymentPrep.set(null);
-      txResult.set({ title: t("common.txSubmitted"), summary, res });
-    } catch (err) {
-      reviewError.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const showSubmission = (prep: NonNullable<ReturnType<typeof paymentPrep>>, summary: string, res: SubmitResult) => {
+    if (paymentPrep() !== prep || signingReviewContext("send-form") !== prep.authorization.scope) return;
+    paymentPrep.set(null);
+    txResult.set({ title: t("common.txSubmitted"), summary, res });
   };
+  const authorization = createTransactionAuthorization({
+    route: "send-form",
+    review: paymentPrep,
+    setBusy: (value) => busy.set(value),
+    error: reviewError,
+    setError: (value) => reviewError.set(value),
+    retire: () => paymentPrep.set(null),
+    useBiometrics: async (prep, attempt) => {
+      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
+      const res = await submitPaymentWithBiometrics(prep.prepId, summary, attempt);
+      showSubmission(prep, summary, res);
+    },
+    usePassphrase: async (prep, passphrase) => {
+      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
+      const res = await submitPaymentOp(prep.prepId, passphrase, summary);
+      showSubmission(prep, summary, res);
+    },
+  });
 
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
@@ -496,7 +492,7 @@ export function SendScreen() {
             {(prep) => (
               <View style={{ gap: 14 }}>
                 <ReviewAssetHero
-                  identity={paymentAsset().trim() || "XLM"}
+                  identity={prep().assetIdentity}
                   amount={prep().review.amount}
                   code={prep().review.asset}
                   label={prep().review.operation}
@@ -509,32 +505,10 @@ export function SendScreen() {
                     { label: t("send.destination"), value: shortAddress(prep().review.destination) },
                     { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
                     { label: t("account.network"), value: prep().review.network },
+                    { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
                     ...(prep().review.memo ? [{ label: "Memo", value: prep().review.memo! }] : []),
                   ]}
                 />
-                <FresnicaCard gap={10}>
-                  <FieldInput
-                    label={t("common.signingPasscode")}
-                    placeholder={t("common.enterWalletPasscode")}
-                    value={passcode()}
-                    masked={true}
-                    onChange={(v) => passcode.set(v)}
-                  />
-                  <If when={!selectedWallet()?.protected}>
-                    <Text style={{ fontSize: 12, color: appTheme().colors.warning }}>
-                      {t("common.readOnlyCannotSign")}
-                    </Text>
-                  </If>
-                  <If when={canUseBiometricTxSigning()}>
-                    <FresnicaButton
-                      label={t("common.signBiometrics")}
-                      icon="fingerprint"
-                      variant="secondary"
-                      disabled={busy()}
-                      onPress={() => void handleSubmitPaymentBio()}
-                    />
-                  </If>
-                </FresnicaCard>
               </View>
             )}
           </If>
@@ -585,15 +559,26 @@ export function SendScreen() {
             />
           </If>
           <If when={paymentPrep() !== null}>
-            <FresnicaButton
-              label={network() === "mainnet" ? t("send.signSubmitMainnet") : t("send.signSubmitTestnet")}
-              icon="shieldCheck"
-              disabled={busy() || !selectedWallet()?.protected}
-              onPress={() => void handleSubmitPayment()}
-            />
+            <View style={{ gap: 8 }}>
+              <FresnicaButton
+                label={t("passphrase.review.continue")}
+                icon="shieldCheck"
+                disabled={busy() || !authorization.canConfirm()}
+                onPress={authorization.confirm}
+              />
+              <If when={authorization.canOfferPassphrase()}>
+                <FresnicaButton
+                  label={t("session.usePassphrase")}
+                  variant="secondary"
+                  onPress={authorization.openPassphrase}
+                />
+              </If>
+            </View>
           </If>
         </StickyBottomBar>
       </If>
+
+      <TransactionAuthorizationSheet {...authorization.sheet} />
 
       <BottomSheet
         open={assetPickerOpen()}

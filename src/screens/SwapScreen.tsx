@@ -2,12 +2,16 @@ import { Scroll, Text, View, computed, effect, signal } from "nsh";
 import { swapQuoteRate } from "../core/ref/swapDisplay";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
+import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import {
+  bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
+  TransactionAuthorizationSheet,
+} from "../ui/TransactionAuthorization";
 import { homeStack, swapPrefillAsset, swapSelectSourceMode } from "../state/navigation";
 import {
   appTheme,
   assetCatalog,
   balanceSnapshot,
-  canUseBiometricTxSigning,
   fetchAssetCatalog,
   formatDisplayAmount,
   historyOps,
@@ -29,7 +33,6 @@ import {
   BottomSheet,
   FieldInput,
   FresnicaButton,
-  FresnicaCard,
   GroupedCard,
   ListRow,
   ReviewDetails,
@@ -49,8 +52,7 @@ export function SwapScreen() {
   const destAsset = signal("");
   const slippageBps = signal(100);
   const quote = signal<SwapQuoteResult | null>(null);
-  const swapPrep = signal<{ prepId: string; review: CustomTxReview } | null>(null);
-  const passcode = signal("");
+  const swapPrep = signal<{ prepId: string; review: CustomTxReview; authorization: ReviewAuthorizationStamp; assetIdentity: string; sourceAmount: string } | null>(null);
   const busy = signal(false);
   const errMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
@@ -163,6 +165,8 @@ export function SwapScreen() {
   };
 
   const handlePrepare = async () => {
+    const scope = signingReviewContext("swap");
+    if (!scope || busy()) return;
     const q = quote();
     if (!q) return;
     errMsg.set(null);
@@ -172,7 +176,12 @@ export function SwapScreen() {
     try {
       const best = q.quotes[0];
       if (!best) throw new Error(t("swap.noPathError"));
-      swapPrep.set(await prepareSwapOp(sendAsset(), sendAmount(), destAsset(), best.destMin, best.path));
+      const assetIdentity = sendAsset().trim() || "XLM";
+      const sourceAmount = sendAmount().trim();
+      const prep = await prepareSwapOp(assetIdentity, sourceAmount, destAsset(), best.destMin, best.path);
+      const authorization = bindReviewAuthorization("swap", scope, prep.review);
+      if (!authorization) throw new Error(t("passphrase.review.expired"));
+      swapPrep.set({ ...prep, authorization, assetIdentity, sourceAmount });
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -180,39 +189,30 @@ export function SwapScreen() {
     }
   };
 
-  const handleSubmit = async () => {
-    const prep = swapPrep();
-    if (!prep) return;
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      const res = await submitCustomTxOp(prep.prepId, passcode(), "swap", prep.review.summary);
-      passcode.set("");
-      swapPrep.set(null);
-      txResult.set({ title: t("swap.submitted"), summary: prep.review.summary, res });
-    } catch (err) {
-      passcode.set("");
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
-  };
 
-  const handleSubmitBio = async () => {
-    const prep = swapPrep();
-    if (!prep) return;
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      const res = await submitCustomTxWithBiometrics(prep.prepId, "swap", prep.review.summary);
-      swapPrep.set(null);
-      txResult.set({ title: t("swap.submitted"), summary: prep.review.summary, res });
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const showSubmission = (prep: NonNullable<ReturnType<typeof swapPrep>>, summary: string, res: SubmitResult) => {
+    if (swapPrep() !== prep || signingReviewContext("swap") !== prep.authorization.scope) return;
+    swapPrep.set(null);
+    txResult.set({ title: t("swap.submitted"), summary, res });
   };
+  const authorization = createTransactionAuthorization({
+    route: "swap",
+    review: swapPrep,
+    setBusy: (value) => busy.set(value),
+    error: errMsg,
+    setError: (value) => errMsg.set(value),
+    retire: () => swapPrep.set(null),
+    useBiometrics: async (prep, attempt) => {
+      const summary = prep.review.summary;
+      const res = await submitCustomTxWithBiometrics(prep.prepId, "swap", summary, attempt);
+      showSubmission(prep, summary, res);
+    },
+    usePassphrase: async (prep, passphrase) => {
+      const summary = prep.review.summary;
+      const res = await submitCustomTxOp(prep.prepId, passphrase, "swap", summary);
+      showSubmission(prep, summary, res);
+    },
+  });
 
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
@@ -460,9 +460,9 @@ export function SwapScreen() {
             {(prep) => (
               <View style={{ gap: 14 }}>
                 <ReviewAssetHero
-                  identity={sendAsset().trim() || "XLM"}
-                  amount={sendAmount().trim() || "0"}
-                  code={sendAsset().split(":")[0] || "XLM"}
+                  identity={prep().assetIdentity}
+                  amount={prep().sourceAmount}
+                  code={prep().assetIdentity.split(":")[0] || "XLM"}
                   label={t("swap.reviewTitle")}
                 />
                 <ReviewDetails
@@ -471,26 +471,9 @@ export function SwapScreen() {
                     { label: t("common.summary"), value: prep().review.summary },
                     { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
                     { label: t("account.network"), value: prep().review.network },
+                    { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
                   ]}
                 />
-                <FresnicaCard gap={10}>
-                  <FieldInput
-                    label={t("common.signingPasscode")}
-                    placeholder={t("common.enterWalletPasscode")}
-                    value={passcode()}
-                    masked={true}
-                    onChange={(v) => passcode.set(v)}
-                  />
-                  <If when={canUseBiometricTxSigning()}>
-                    <FresnicaButton
-                      label={t("swap.signBio")}
-                      icon="fingerprint"
-                      variant="secondary"
-                      disabled={busy()}
-                      onPress={() => void handleSubmitBio()}
-                    />
-                  </If>
-                </FresnicaCard>
               </View>
             )}
           </If>
@@ -579,15 +562,26 @@ export function SwapScreen() {
             </View>
           </If>
           <If when={swapPrep() !== null}>
-            <FresnicaButton
-              label={t("swap.signSubmit")}
-              icon="shieldCheck"
-              disabled={busy() || !selectedWallet()?.protected}
-              onPress={() => void handleSubmit()}
-            />
+            <View style={{ gap: 8 }}>
+              <FresnicaButton
+                label={t("passphrase.review.continue")}
+                icon="shieldCheck"
+                disabled={busy() || !authorization.canConfirm()}
+                onPress={authorization.confirm}
+              />
+              <If when={authorization.canOfferPassphrase()}>
+                <FresnicaButton
+                  label={t("session.usePassphrase")}
+                  variant="secondary"
+                  onPress={authorization.openPassphrase}
+                />
+              </If>
+            </View>
           </If>
         </StickyBottomBar>
       </If>
+
+      <TransactionAuthorizationSheet {...authorization.sheet} />
 
       <BottomSheet open={sourcePickerOpen()} title={t("swap.chooseSourceTitle")} onClose={() => sourcePickerOpen.set(false)}>
         <GroupedCard>
