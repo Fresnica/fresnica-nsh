@@ -1,5 +1,5 @@
+import { Clipboard, Storage, computed, lifecycle, setColorScheme, setTheme, signal } from "nsh";
 import { activityRowsForScope, recordScopedSubmission, type ActivityScope, type ScopedSessionSubmission } from "../core/activityScope";
-import { Clipboard, Storage, computed, setColorScheme, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
 import { copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
 import { prefersActivityFexShortcut } from "../core/ref/generalPreferences";
@@ -874,21 +874,25 @@ export function isWalletBiometricEnrolled(walletName?: string): boolean {
   return biometricEnrolledNames().includes(target);
 }
 
-export async function unlockAppWithBiometrics(): Promise<boolean> {
-  try {
-    const ok = await localAuth.authenticate({
-      localizedReason: t("wallet.bioUnlock"),
-      options: { biometricOnly: false },
-    });
-    if (ok) {
-      syncLockState(completeVerifiedSessionUnlock());
-      logEvent("security", "Unlocked app via system biometrics");
-    }
-    return ok;
-  } catch (err) {
-    logEvent("security", `Biometric unlock failed: ${err instanceof Error ? err.message : String(err)}`, "warn");
-    return false;
-  }
+export async function unlockAppWithBiometrics(
+  isCurrent: () => boolean,
+): Promise<"unlocked" | "unavailable" | "dismissed"> {
+  if (!isCurrent()) return "dismissed";
+  if (!(await localAuth.canCheckBiometrics())) return "unavailable";
+  if (!isCurrent() || lifecycle() !== "active") return "dismissed";
+  const ok = await localAuth.authenticate({
+    localizedReason: t("wallet.bioUnlock"),
+    options: {
+      biometricOnly: true,
+      biometricStrength: "strong",
+      cancelTitle: t("common.cancel"),
+      negativeButton: t("common.cancel"),
+    },
+  });
+  if (!ok || !isCurrent()) return "dismissed";
+  syncLockState(completeVerifiedSessionUnlock());
+  logEvent("security", "Unlocked app via system biometrics");
+  return "unlocked";
 }
 
 export async function setBiometricTxSigningEnabled(next: boolean): Promise<void> {

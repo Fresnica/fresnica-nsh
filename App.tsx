@@ -59,7 +59,6 @@ import {
   appTheme,
   balanceLoading,
   balanceSnapshot,
-  biometricsAvailable,
   bootstrapWallet,
   dappCatalog,
   dappIconCache,
@@ -81,8 +80,6 @@ import {
   shortAddress,
   statusBanner,
   themeMode,
-  unlockAppWithBiometrics,
-  unlockAppWithPasscode,
   visibleWallets,
   walletDisplayName,
   wallets,
@@ -90,6 +87,7 @@ import {
 import { pairWalletConnectUri } from "./src/state/walletConnect";
 import type { TabId } from "./src/types";
 import { NetworkSwitchSheet } from "./src/ui/NetworkSwitchSheet";
+import { SessionUnlockScreen, createSessionUnlockInteraction } from "./src/ui/SessionUnlockScreen";
 import { QrScannerSheet } from "./src/ui/QrScannerSheet";
 import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
@@ -98,9 +96,7 @@ import {
   AppIcon,
   type AppIconName,
   BottomSheet,
-  FieldInput,
   FresnicaButton,
-  FresnicaCard,
   GroupedCard,
   IconButton,
   ListRow,
@@ -199,15 +195,13 @@ function FresnicaApp() {
     loadWcSessions();
     initDeepLinkListener();
   });
-  const unlockInput = signal("");
-  const unlockError = signal<string | null>(null);
+  const unlockInteraction = createSessionUnlockInteraction(flushQueuedDeepLinks);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   effect(() => {
     const st = lifecycle();
     if (st === "background") {
       queueMicrotask(() => {
-        unlockInput.set("");
         recordAppBackground();
       });
     } else if (st === "active") {
@@ -245,17 +239,6 @@ function FresnicaApp() {
       return undefined;
     }
   });
-
-  const handleUnlock = () => {
-    if (unlockAppWithPasscode(unlockInput())) {
-      unlockInput.set("");
-      unlockError.set(null);
-      flushQueuedDeepLinks();
-    } else {
-      unlockInput.set("");
-      unlockError.set(t("app.incorrectPasscode"));
-    }
-  };
 
   const uiTheme = () => toUiNshTheme(appTheme(), themeMode() === "dark" ? uiThemes.dark : uiThemes.light);
   const uiLocale = () => (locale() === "zh" ? zhCN : locale() === "zh-TW" ? zhTW : enUS);
@@ -855,49 +838,7 @@ function FresnicaApp() {
               </View>
             }
           >
-            <View
-              style={{
-                flex: 1,
-                backgroundColor: appTheme().colors.background,
-                justifyContent: "center",
-                padding: 24,
-              }}
-            >
-              <FresnicaCard gap={14}>
-                <View style={{ alignItems: "center", gap: 8 }}>
-                  <AppBrandMark label={t("app.lockedMark")} />
-                  <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                    {t("app.unlockPrompt")}
-                  </Text>
-                </View>
-                <FieldInput
-                  label={t("app.unlockPasscodeLabel")}
-                  placeholder={t("app.unlockPasscodePlaceholder")}
-                  value={unlockInput()}
-                  masked={true}
-                  onChange={(v) => unlockInput.set(v)}
-                />
-                <If when={unlockError()}>
-                  {(err) => (
-                    <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
-                  )}
-                </If>
-                <FresnicaButton label={t("app.unlock")} onPress={handleUnlock} />
-                <If when={biometricsAvailable()}>
-                  <FresnicaButton
-                    label={t("app.unlockBiometric")}
-                    variant="secondary"
-                    icon="fingerprint"
-                    onPress={() => {
-                      void unlockAppWithBiometrics().then((ok) => {
-                        if (ok) { unlockInput.set(""); unlockError.set(null); flushQueuedDeepLinks(); }
-                        else unlockError.set(t("app.biometricFailed"));
-                      });
-                    }}
-                  />
-                </If>
-              </FresnicaCard>
-            </View>
+            <SessionUnlockScreen interaction={unlockInteraction} />
           </If>
         }
       >
