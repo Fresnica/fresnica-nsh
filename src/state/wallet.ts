@@ -1,3 +1,4 @@
+import { activityRowsForScope, recordScopedSubmission, type ActivityScope, type ScopedSessionSubmission } from "../core/activityScope";
 import { Clipboard, Storage, computed, setColorScheme, setTheme, signal } from "nsh";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
 import { copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
@@ -188,8 +189,14 @@ export const assetCatalog = signal<AssetCatalogEntry[]>([]);
 export const dappCatalog = signal<DappCatalogItem[]>([]);
 export const dappIconCache = signal<Record<string, string>>({});
 export const tokenIconCache = signal<Record<string, string>>({});
-export const pendingTxs = signal<PendingTx[]>([]);
-export const sessionSubmissions = signal<SessionSubmission[]>([]);
+const pendingRows = signal<PendingTx[]>([]);
+const submissionRows = signal<ScopedSessionSubmission[]>([]);
+function currentActivityScope(): ActivityScope | null {
+  const wallet = selectedWallet();
+  return wallet ? { network: network(), account: wallet.address } : null;
+}
+export const pendingTxs = computed(() => activityRowsForScope(pendingRows(), currentActivityScope()));
+export const sessionSubmissions = computed(() => activityRowsForScope(submissionRows(), currentActivityScope()));
 export const dappGrants = signal<DappGrant[]>([]);
 export const contacts = signal<ContactRecord[]>([]);
 export const sdkVersion = signal<SdkVersionInfo>({ sdkApiVersion: 5, coreClientApiVersion: 1 });
@@ -627,7 +634,7 @@ export function reloadWalletScopedState(): void {
     null;
   selectedWalletName.set(current ? current.name : null);
 
-  pendingTxs.set(JSON.parse(b.listPendingTransactions(net)) as PendingTx[]);
+  pendingRows.set(current ? JSON.parse(b.listPendingTransactions(net)) as PendingTx[] : []);
   if (current) {
     dappGrants.set(JSON.parse(b.listDappGrants(net, current.name)) as DappGrant[]);
     try {
@@ -919,10 +926,11 @@ async function releaseBiometricUnlockKey(
 }
 
 export async function signSep53WithBiometrics(message: string): Promise<Sep53SignatureResult> {
+  const activityScope = currentActivityScope();
   const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioSignSep53"));
   const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
   const res = JSON.parse(raw) as Sep53SignatureResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `sep53-bio-${Date.now()}`,
     kind: "sep53-biometric",
     status: "signed-local",
@@ -936,6 +944,7 @@ export async function submitPaymentWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthPayment"));
   const raw = await getBridge().submitPreparedPaymentWithSystemAuthKey(
     network(),
@@ -943,7 +952,7 @@ export async function submitPaymentWithBiometrics(
     unlockKeyB64,
   );
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `pay-bio-${Date.now()}`,
     kind: "payment-biometric",
     status: "submitted",
@@ -961,6 +970,7 @@ export async function submitTrustlineWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthTrustline"));
   const raw = await getBridge().submitPreparedTrustlineWithSystemAuthKey(
     network(),
@@ -968,7 +978,7 @@ export async function submitTrustlineWithBiometrics(
     unlockKeyB64,
   );
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `trust-bio-${Date.now()}`,
     kind: "trustline-biometric",
     status: "submitted",
@@ -986,6 +996,7 @@ export async function submitOfferWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthOffer"));
   const raw = await getBridge().submitPreparedOfferWithSystemAuthKey(
     network(),
@@ -993,7 +1004,7 @@ export async function submitOfferWithBiometrics(
     unlockKeyB64,
   );
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `offer-bio-${Date.now()}`,
     kind: "offer-biometric",
     status: "submitted",
@@ -1012,6 +1023,7 @@ export async function submitCustomTxWithBiometrics(
   kind: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthKind", { kind }));
   const raw = await getBridge().submitPreparedCustomTxWithSystemAuthKey(
     network(),
@@ -1019,7 +1031,7 @@ export async function submitCustomTxWithBiometrics(
     unlockKeyB64,
   );
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `${kind}-bio-${Date.now()}`,
     kind: `${kind}-biometric`,
     status: "submitted",
@@ -1037,6 +1049,7 @@ export async function signExternalXdrWithBiometrics(
   txXdrB64: string,
   summary: string,
 ): Promise<string> {
+  const activityScope = currentActivityScope();
   const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthDapp"));
   const raw = getBridge().signExternalXdrWithSystemAuthKey(
     network(),
@@ -1045,7 +1058,7 @@ export async function signExternalXdrWithBiometrics(
     txXdrB64,
   );
   const { signedXdr } = JSON.parse(raw) as { signedXdr: string };
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `dapp-bio-${Date.now()}`,
     kind: "dapp-xdr-biometric",
     status: "signed-local",
@@ -1740,8 +1753,9 @@ export async function refreshHorizon(opts?: { force?: boolean }): Promise<void> 
         historyOps.set([]);
       }
     }
-    if (reqEpoch === scopeEpoch && network() === reqNet) {
-      pendingTxs.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
+    if (reqEpoch === scopeEpoch && network() === reqNet &&
+        selectedWallet()?.name === reqName && selectedWallet()?.address === w.address) {
+      pendingRows.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
     }
   } finally {
     if (reqEpoch === scopeEpoch) balanceLoading.set(false);
@@ -1852,27 +1866,8 @@ export async function fundSelectedTestnetAccount(): Promise<void> {
   }
 }
 
-export function pushSessionSubmission(entry: SessionSubmission): void {
-  const current = sessionSubmissions();
-  if (entry.hash) {
-    const existing = current.find((s) => s.hash === entry.hash);
-    if (
-      existing &&
-      existing.status === "submitted" &&
-      existing.ledger != null &&
-      (entry.status !== "submitted" || entry.ledger == null)
-    ) {
-      // Preserve terminal ledger-backed outcome against late non-terminal observations (PR #318).
-      return;
-    }
-    if (existing) {
-      sessionSubmissions.set(
-        [entry, ...current.filter((s) => s.hash !== entry.hash)].slice(0, 20),
-      );
-      return;
-    }
-  }
-  sessionSubmissions.set([entry, ...current].slice(0, 20));
+function pushSessionSubmission(scope: ActivityScope | null, entry: SessionSubmission): void {
+  submissionRows.set(recordScopedSubmission(submissionRows(), scope, entry));
 }
 
 export async function preparePaymentOp(
@@ -1910,9 +1905,10 @@ export async function submitPaymentOp(
   passcode: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const raw = await getBridge().submitPreparedPayment(network(), prepId, passcode);
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `pay-${Date.now()}`,
     kind: "payment",
     status: "submitted",
@@ -1997,9 +1993,10 @@ export async function submitCustomTxOp(
   kind: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const raw = await getBridge().submitPreparedCustomTx(network(), prepId, passcode);
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `${kind}-${Date.now()}`,
     kind,
     status: "submitted",
@@ -2035,9 +2032,10 @@ export async function submitTrustlineOp(
   passcode: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const raw = await getBridge().submitPreparedTrustline(network(), prepId, passcode);
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `trust-${Date.now()}`,
     kind: "change_trust",
     status: "submitted",
@@ -2085,9 +2083,10 @@ export async function submitOfferOp(
   passcode: string,
   summary: string,
 ): Promise<SubmitResult> {
+  const activityScope = currentActivityScope();
   const raw = await getBridge().submitPreparedOffer(network(), prepId, passcode);
   const res = JSON.parse(raw) as SubmitResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `offer-${Date.now()}`,
     kind: "offer",
     status: "submitted",
@@ -2195,11 +2194,12 @@ export async function inspectContractAbi(contractId: string): Promise<ContractIn
 }
 
 export function signSep53Message(message: string, passcode: string): Sep53SignatureResult {
+  const activityScope = currentActivityScope();
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = getBridge().signSep53Message(network(), w.name, passcode, message);
   const res = JSON.parse(raw) as Sep53SignatureResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `sep53-${Date.now()}`,
     kind: "sep53-message",
     status: "signed-local",
@@ -2223,12 +2223,13 @@ export function signAuthEntry(
   passcode: string,
   summary: string,
 ): AuthEntrySignatureResult {
+  const activityScope = currentActivityScope();
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const res = JSON.parse(
     getBridge().signAuthEntry(network(), w.name, passcode, entryXdrB64),
   ) as AuthEntrySignatureResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `dapp-auth-${Date.now()}`,
     kind: "dapp-auth",
     status: "signed-local",
@@ -2243,11 +2244,12 @@ export async function signAuthEntryWithBiometrics(
   entryXdrB64: string,
   summary: string,
 ): Promise<AuthEntrySignatureResult> {
+  const activityScope = currentActivityScope();
   const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
   const res = JSON.parse(
     getBridge().signAuthEntryWithSystemAuthKey(network(), walletName, unlockKeyB64, entryXdrB64),
   ) as AuthEntrySignatureResult;
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `dapp-auth-${Date.now()}`,
     kind: "dapp-auth",
     status: "signed-local",
@@ -2263,12 +2265,13 @@ export function signExternalXdr(
   passcode: string,
   summary: string,
 ): string {
+  const activityScope = currentActivityScope();
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const res = JSON.parse(
     getBridge().signExternalXdr(network(), w.name, passcode, txXdrB64),
   ) as { signedXdr: string };
-  pushSessionSubmission({
+  pushSessionSubmission(activityScope, {
     id: `dapp-tx-${Date.now()}`,
     kind: "dapp-xdr",
     status: "signed-local",
