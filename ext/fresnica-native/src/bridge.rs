@@ -493,26 +493,6 @@ fn store_backup_state(w: &mut WalletRecord, verified: bool) {
     w.metadata.insert("backupVerified".to_owned(), json!(verified));
 }
 
-fn ensure_no_pending_for(home: &std::path::Path, address: &str) -> Result<(), String> {
-    // WalletStorage removes the device-wide record, not just its active network.
-    let bytes = match fs::read(home.join("pending-transactions.json")) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err("account-removal-state-unknown".to_owned()),
-    };
-    #[derive(serde::Deserialize)]
-    struct PendingOwner { account: String }
-    let rows: Vec<PendingOwner> = serde_json::from_slice(&bytes)
-        .map_err(|_| "account-removal-state-unknown".to_owned())?;
-    if rows.iter().any(|row| row.account.trim().is_empty()) {
-        return Err("account-removal-state-unknown".to_owned());
-    }
-    if rows.iter().any(|row| row.account == address) {
-        return Err("account-delete-blocked-by-pending-submission".to_owned());
-    }
-    Ok(())
-}
-
 fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
     let label = w
         .metadata
@@ -1388,7 +1368,12 @@ impl FresnicaBridge {
         if active.contains_key(&record.address) {
             return Err("account-delete-blocked-by-pending-submission".to_owned());
         }
-        ensure_no_pending_for(&self.inner.home, &record.address)?;
+        // Wallet storage is device-wide even when the Settings screen is on one network.
+        if fresnica_client::transaction::account_has_pending_submission(&self.inner.home, &record.address)
+            .map_err(|_| "account-removal-state-unknown".to_owned())?
+        {
+            return Err("account-delete-blocked-by-pending-submission".to_owned());
+        }
         storage.delete(name.trim())?;
         drop(active);
         let _ = self.inner.dapp_store.clear_wallet_scope(&network, name.trim());
@@ -4526,16 +4511,87 @@ mod tests {
         b.add_watch_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap();
         b.add_watch_wallet("mainnet".into(), "Second".into(), CONTACT_ADDR.into()).unwrap();
         let path = b.inner.home.join("pending-transactions.json");
+        let remove = || b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into());
+        let row = |submitted_at: &str| json!({
+            "account": WATCH_ADDR, "network": "testnet", "tx_hash": "11".repeat(32),
+            "kind": "transaction", "submitted_at": submitted_at,
+        });
+
         fs::write(&path, "broken").unwrap();
-        assert_eq!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap_err(), "account-removal-state-unknown");
+        assert_eq!(remove().unwrap_err(), "account-removal-state-unknown");
         fs::write(&path, json!([{ "account": WATCH_ADDR, "network": "testnet" }]).to_string()).unwrap();
-        assert_eq!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap_err(), "account-delete-blocked-by-pending-submission");
+        assert_eq!(remove().unwrap_err(), "account-removal-state-unknown");
+        fs::write(&path, json!([row("invalid-clock-data")]).to_string()).unwrap();
+        assert_eq!(remove().unwrap_err(), "account-removal-state-unknown");
+
+        // Future metadata still counts as unresolved; it cannot age out by underflow.
+        fs::write(&path, json!([row("2099-01-01T00:00:00Z")]).to_string()).unwrap();
+        assert_eq!(remove().unwrap_err(), "account-delete-blocked-by-pending-submission");
         assert!(b.remove_wallet("mainnet".into(), "Second".into(), CONTACT_ADDR.into()).unwrap());
-        fs::write(&path, "[]").unwrap();
+
+        fs::write(&path, json!([row("2000-01-01T00:00:00Z")]).to_string()).unwrap();
+        assert_eq!(b.list_pending_transactions("testnet".into()).unwrap(), "[]");
         b.inner.active_submits.lock().unwrap().insert(WATCH_ADDR.into(), 1);
-        assert_eq!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap_err(), "account-delete-blocked-by-pending-submission");
+        assert_eq!(remove().unwrap_err(), "account-delete-blocked-by-pending-submission");
         b.inner.active_submits.lock().unwrap().clear();
-        assert!(b.remove_wallet("mainnet".into(), "First".into(), WATCH_ADDR.into()).unwrap());
+        assert!(remove().unwrap());
+    }
+
+    #[test]
+    fn removal_respects_signed_deadline_even_when_legacy_ttl_elapsed() {
+        let b = FresnicaBridge { inner: Arc::new(BridgeInner::open(None).unwrap()) };
+        let passcode = "Synthetic-offline-2026";
+        let secret = stellar_strkey::ed25519::PrivateKey([51; 32]);
+        let wallet = import_secret_record(
+            "FeeDeadlineFixture", "testnet", &stellar_strkey::Unredacted(&secret).to_string(), passcode,
+        ).unwrap();
+        WalletStorage::new(&b.inner.home).unwrap().save(&wallet, false).unwrap();
+        let client = b.inner.build_client("testnet").unwrap();
+        let path = b.inner.home.join("pending-transactions.json");
+        let remove = || b.remove_wallet("mainnet".into(), wallet.name.clone(), wallet.address.clone());
+        let include = |deadline: u64, fee_bump: bool| {
+            let mut envelope = build_single_operation_envelope(
+                &wallet.address,
+                stellar_xdr::OperationBody::BumpSequence(stellar_xdr::BumpSequenceOp {
+                    bump_to: stellar_xdr::SequenceNumber(11),
+                }),
+                9, 100, None,
+            ).unwrap();
+            let TransactionEnvelope::Tx(ref mut inner) = envelope else { panic!("expected Classic v1"); };
+            inner.tx.cond = stellar_xdr::Preconditions::Time(stellar_xdr::TimeBounds {
+                min_time: stellar_xdr::TimePoint(0), max_time: stellar_xdr::TimePoint(deadline),
+            });
+            let signed = sign_transaction_xdr_with_passcode(
+                &wallet, "testnet", envelope.to_xdr(Limits::none()).unwrap(), passcode,
+            ).unwrap();
+            fs::write(&path, "[]").unwrap();
+            client.remember_uncertain_custom_submission(&wallet.address, &signed).unwrap();
+            let mut rows: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            rows[0]["submitted_at"] = json!("2000-01-01T00:00:00Z");
+            if fee_bump { rows[0]["fee_bump_hash"] = json!("22".repeat(32)); }
+            fs::write(&path, rows.to_string()).unwrap();
+            rows
+        };
+
+        let now = policy::now_unix_secs() as u64;
+        let mut future = include(now + 600, false);
+        assert_ne!(b.list_pending_transactions("testnet".into()).unwrap(), "[]");
+        assert_eq!(remove().unwrap_err(), "account-delete-blocked-by-pending-submission");
+        future[0]["fee_bump_hash"] = json!("22".repeat(32));
+        fs::write(&path, future.to_string()).unwrap();
+        assert_eq!(remove().unwrap_err(), "account-delete-blocked-by-pending-submission");
+        future[0]["expires_at_unix_seconds"] = json!(now - 60);
+        fs::write(&path, future.to_string()).unwrap();
+        assert_eq!(remove().unwrap_err(), "account-removal-state-unknown");
+
+        let expired = include(now - 60, true);
+        let mut corrupt = expired.clone();
+        corrupt[0]["signed_xdr"] = json!("bad");
+        fs::write(&path, corrupt.to_string()).unwrap();
+        assert_eq!(remove().unwrap_err(), "account-removal-state-unknown");
+        fs::write(&path, expired.to_string()).unwrap();
+        assert_eq!(b.list_pending_transactions("testnet".into()).unwrap(), "[]");
+        assert!(remove().unwrap());
     }
 
     #[test]

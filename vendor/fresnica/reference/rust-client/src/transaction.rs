@@ -581,6 +581,14 @@ impl crate::FresnicaClient {
     }
 }
 
+/// Device-wide removal checks both networks against the same expiry policy as Activity.
+pub fn account_has_pending_submission(home: &Path, address: &str) -> Result<bool, String> {
+    let store = PendingTransactionStore::for_home(home);
+    let _guard = pending_write_lock()?;
+    let now = OffsetDateTime::now_utc();
+    Ok(store.load()?.into_iter().any(|row| row.account == address && !store.expired(&row, now)))
+}
+
 pub(crate) struct PendingTransactionStore {
     path: PathBuf,
     ttl_seconds: i64,
@@ -647,12 +655,12 @@ impl PendingTransactionStore {
     }
 
     fn expired(&self, item: &PendingTransaction, now: OffsetDateTime) -> bool {
-        if item.fee_bump_hash.is_some() {
-            // The replacement still binds the original transaction's deadline and sequence.
-            return item.expires_at_unix_seconds.is_none_or(|expiry| now.unix_timestamp() >= expiry as i64);
+        // A signed envelope (also when wrapped in a Fee-Bump) binds its own
+        // deadline. Do not retire it earlier at the legacy no-XDR journal TTL.
+        if let Some(expiry) = item.expires_at_unix_seconds {
+            return u64::try_from(now.unix_timestamp()).is_ok_and(|now| now > expiry);
         }
-        pending_age_seconds(item, now) >= self.ttl_seconds ||
-            item.expires_at_unix_seconds.is_some_and(|expiry| now.unix_timestamp() >= expiry as i64)
+        pending_age_seconds(item, now) >= self.ttl_seconds
     }
 
     fn fee_bump_candidate(&self, network: &str, account: &str, hash: &str) -> Result<PendingFeeBump, String> {
@@ -666,18 +674,8 @@ impl PendingTransactionStore {
         if self.expired(&row, OffsetDateTime::now_utc()) || row.fee_bump_hash.is_some() {
             return Err(unavailable());
         }
+        let (expires_at_unix_seconds, operation_count, inner_fee_stroops) = validated_pending_envelope(&row)?;
         let signed_xdr = row.signed_xdr.ok_or_else(unavailable)?;
-        if signed_xdr.len() > MAX_LOCAL_SIGNED_XDR_BYTES.div_ceil(3) * 4 {
-            return Err(unavailable());
-        }
-        let bytes = STANDARD.decode(&signed_xdr).map_err(|_| unavailable())?;
-        let envelope = parse_transaction_xdr(&bytes).map_err(|_| unavailable())?;
-        let hash = hex(&transaction_hash_bytes(&envelope, &row.network)?);
-        let (expires_at_unix_seconds, operation_count, inner_fee_stroops) =
-            local_fee_bump_details(&envelope, &row.network, &row.account).ok_or_else(unavailable)?;
-        if row.tx_hash != hash || row.expires_at_unix_seconds != Some(expires_at_unix_seconds) {
-            return Err(unavailable());
-        }
         Ok(PendingFeeBump { signed_xdr, expires_at_unix_seconds, operation_count, inner_fee_stroops })
     }
 
@@ -791,23 +789,29 @@ impl PendingTransactionStore {
     }
 
     fn load(&self) -> Result<Vec<PendingTransaction>, String> {
-        if !self.path.exists() {
-            return Ok(Vec::new());
-        }
-        let text = fs::read_to_string(&self.path).map_err(|error| {
-            format!(
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(format!(
                 "Unable to read pending transaction state {}: {error}",
                 self.path.display()
-            )
-        })?;
+            )),
+        };
         let items: Vec<PendingTransaction> = serde_json::from_str(&text).map_err(|error| {
             format!(
                 "Pending transaction state is malformed {}: {error}",
                 self.path.display()
             )
         })?;
+        let now = OffsetDateTime::now_utc();
         for item in &items {
             validate_pending(item)?;
+            if item.signed_xdr.is_some() && self.expired(item, now) {
+                // Never drop a signed row based only on an expired-looking metadata field.
+                validated_pending_envelope(item).map_err(|_| {
+                    "Pending transaction state is malformed: signed deadline cannot be verified".to_owned()
+                })?;
+            }
         }
         Ok(items)
     }
@@ -869,6 +873,22 @@ impl PendingTransactionStore {
     }
 }
 
+fn validated_pending_envelope(row: &PendingTransaction) -> Result<(u64, usize, u32), String> {
+    let unavailable = || "fee-bump-unavailable".to_owned();
+    let signed_xdr = row.signed_xdr.as_ref().ok_or_else(unavailable)?;
+    if signed_xdr.len() > MAX_LOCAL_SIGNED_XDR_BYTES.div_ceil(3) * 4 {
+        return Err(unavailable());
+    }
+    let bytes = STANDARD.decode(signed_xdr).map_err(|_| unavailable())?;
+    let envelope = parse_transaction_xdr(&bytes).map_err(|_| unavailable())?;
+    let hash = hex(&transaction_hash_bytes(&envelope, &row.network)?);
+    let details = local_fee_bump_details(&envelope, &row.network, &row.account).ok_or_else(unavailable)?;
+    if row.tx_hash != hash || row.expires_at_unix_seconds != Some(details.0) {
+        return Err(unavailable());
+    }
+    Ok(details)
+}
+
 fn validate_pending(item: &PendingTransaction) -> Result<(), String> {
     if [
         item.network.as_str(),
@@ -884,12 +904,25 @@ fn validate_pending(item: &PendingTransaction) -> Result<(), String> {
             "Pending transaction state is malformed: fields must be non-empty strings".to_owned(),
         );
     }
+    let deadline_shape_is_valid = match (
+        item.signed_xdr.as_deref(), item.expires_at_unix_seconds, item.fee_bump_hash.as_deref(),
+    ) {
+        (None, None, None) => true,
+        (Some(xdr), Some(expiry), bump) => !xdr.trim().is_empty() && expiry != 0 &&
+            bump.is_none_or(|hash| !hash.trim().is_empty()),
+        _ => false,
+    };
+    if item.account.trim() != item.account || network_passphrase(&item.network).is_err() ||
+        OffsetDateTime::parse(&item.submitted_at, &Rfc3339).is_err() || !deadline_shape_is_valid
+    {
+        return Err("Pending transaction state is malformed: invalid network, timestamp, or envelope metadata".to_owned());
+    }
     Ok(())
 }
 
 fn pending_age_seconds(pending: &PendingTransaction, now: OffsetDateTime) -> i64 {
     let Ok(submitted) = OffsetDateTime::parse(&pending.submitted_at, &Rfc3339) else {
-        return i64::MAX;
+        return 0;
     };
     (now - submitted).whole_seconds().max(0)
 }
