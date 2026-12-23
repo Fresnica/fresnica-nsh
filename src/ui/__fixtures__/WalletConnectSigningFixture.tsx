@@ -1,7 +1,7 @@
-import { Text, View, mount, signal } from "nsh";
+import { Text, View, effect, mount, signal } from "nsh";
 import { activeTab } from "../../state/navigation";
 import { addWatchOnlyWallet, appLocked, getBridge, importSecretWallet, network, selectWallet } from "../../state/wallet";
-import { disconnectWcSession, loadWcSessions, setWcTransportFactory, wcPendingSign, wcRelayConnected } from "../../state/walletConnect";
+import { disconnectWcSession, loadWcSessions, setWcTransportFactory, syncWcRelayLifetime, wcPendingSign, wcRelayConnected } from "../../state/walletConnect";
 import { FresnicaButton } from "../components";
 import { createWalletConnectReviewEntry, WalletConnectPendingReviewBanner, WalletConnectSigningSheet }
   from "../WalletConnectSigningSheet";
@@ -18,33 +18,34 @@ function Fixture() {
   const b = getBridge();
   const results = signal("");
   const topic = b.wcSessionTopic(key);
-  let onOpen = () => {};
   let receive = (_raw: string) => {};
-  let subscription = false;
+  let retiredReceive: ((raw: string) => void) | null = null;
+  const retiredDelivery = signal(false);
+  const acknowledged = signal<number[]>([]);
   const replies: { id: number; result?: { signedXDR: string }; error?: { code: number } }[] = [];
   const drain = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   setWcTransportFactory((_url, onMessage, _onClose, opened) => {
     receive = onMessage;
-    onOpen = opened;
+    queueMicrotask(opened);
     return {
       send(raw) {
         const frame = JSON.parse(raw);
         if (frame.method === "irn_subscribe") {
-          subscription = true;
-          queueMicrotask(() => receive(JSON.stringify({ id: frame.id, jsonrpc: "2.0", result: "authorized-test-sub" })));
+          queueMicrotask(() => onMessage(JSON.stringify({ id: frame.id, jsonrpc: "2.0", result: "authorized-test-sub" })));
         }
+        if (!frame.method && frame.result === true) acknowledged.set([...acknowledged(), Number(frame.id) - 500]);
         if (frame.method === "irn_publish" && frame.params.topic === topic && frame.params.tag === 1109) {
           replies.push(JSON.parse(JSON.parse(b.wcDecryptEnvelope(key, frame.params.message)).plaintext));
           results.set(replies.map((reply) => `${reply.id}:${reply.error?.code ?? (reply.result?.signedXDR && reply.result.signedXDR !== PAYMENT ? "signed" : "unexpected")}`).join(", "));
-          queueMicrotask(() => receive(JSON.stringify({ id: frame.id, jsonrpc: "2.0", result: true })));
+          queueMicrotask(() => onMessage(JSON.stringify({ id: frame.id, jsonrpc: "2.0", result: true })));
         }
       },
-      close() {},
+      close() { retiredReceive = onMessage; },
     };
   });
   const expiry = Math.floor(Date.now() / 1000) + 600;
   const chainId = network() === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
-  function push(id: number, override: { chainId?: string; expiry?: number; address?: string; method?: string } = {}) {
+  function push(id: number, override: { chainId?: string; expiry?: number; address?: string; method?: string } = {}, deliver = receive) {
     const payload = { id, jsonrpc: "2.0", method: "wc_sessionRequest", params: {
       chainId: override.chainId ?? chainId,
       request: {
@@ -53,7 +54,7 @@ function Fixture() {
         params: { xdr: PAYMENT, address: override.address ?? ADDRESS },
       },
     } };
-    receive(JSON.stringify({
+    deliver(JSON.stringify({
       id: String(id + 500), jsonrpc: "2.0", method: "irn_subscription",
       params: {
         id: "authorized-test-sub",
@@ -62,6 +63,8 @@ function Fixture() {
     }));
   }
 
+  // Exercise the same scope-based transport lifetime as the production app shell.
+  effect(() => { syncWcRelayLifetime(); });
   const ready = signal(false);
   return (
     <View style={{ flex: 1 }}>
@@ -73,12 +76,11 @@ function Fixture() {
           createdAtMs: Date.now(), expiresAtSecs: expiry,
         }));
         loadWcSessions();
-        onOpen();
         await drain();
         activeTab.set("home");
-        ready.set(subscription && wcRelayConnected());
+        ready.set(true);
       }} />
-      <Text>{ready() ? "Mock relay ready" : "Mock relay idle"}</Text>
+      <Text>{ready() && wcRelayConnected() ? "Mock relay ready" : "Mock relay idle"}</Text>
       <Text>{`Page: ${activeTab()}`}</Text>
       <WalletConnectPendingReviewBanner entry={entry} />
       <FresnicaButton label="Next wallet page" onPress={() =>
@@ -97,7 +99,14 @@ function Fixture() {
         addWatchOnlyWallet(RECIPIENT, "Other WC account");
         selectWallet("Other WC account");
       }} />
-      <FresnicaButton label="Request wrong selected account" onPress={() => push(7)} />
+      <FresnicaButton compact label="Request after reconnect" onPress={() => push(8)} />
+      <FresnicaButton compact label="Late message on retired relay" onPress={async () => {
+        if (!retiredReceive) throw new Error("fixture relay did not retire");
+        push(7, {}, retiredReceive);
+        await drain();
+        retiredDelivery.set(true);
+      }} />
+      <If when={retiredDelivery()}><Text>{acknowledged().includes(7) ? "Retired relay acknowledged" : "Retired relay ignored"}</Text></If>
       <FresnicaButton compact label="Toggle fixture lock" onPress={() => appLocked.set(!appLocked())} />
       <FresnicaButton compact label="Revoke fixture session" onPress={() => disconnectWcSession(topic)} />
       <WalletConnectSigningSheet entry={entry} />

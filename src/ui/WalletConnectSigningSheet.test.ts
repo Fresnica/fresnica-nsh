@@ -51,12 +51,24 @@ test("WalletConnect signing reviews decoded payment and rejects stale, wrong-wal
   await app.setLifecycle("background");
   await app.setLifecycle("active");
   await app.waitFor("text:No request");
-  await app.press("Switch fixture signer");
   expect(app.texts().join("\n")).not.toContain("6:signed");
+  await app.waitFor("text:Mock relay ready");
+  await app.press("Request after reconnect");
+  await app.waitFor("WalletConnect signing request");
+  await app.press("WalletConnect signing request");
+  await app.waitFor("text:Mock Stellar dApp");
+  await app.press("Reject");
+  await app.waitFor("text:1:3005, 2:8000, 3:3001, 4:3001, 5:signed, 8:5000");
 
-  await app.press("Request wrong selected account");
-  await app.waitFor("text:1:3005, 2:8000, 3:3001, 4:3001, 5:signed, 7:3001");
-  expect(app.texts().includes("No request")).toBe(true);
+  await app.press("Switch fixture signer");
+  await app.waitFor("text:Mock relay idle");
+  await app.press("Late message on retired relay");
+  await app.waitFor("text:Retired relay ignored");
+  const afterSwitch = app.texts().join("\n");
+  expect(afterSwitch).toContain("No request");
+  expect(afterSwitch).not.toContain("WalletConnect signing request");
+  expect(afterSwitch).not.toContain("7:");
+
 });
 
 
@@ -77,7 +89,8 @@ test("WalletConnect global review banner expires unused requests and retires on 
   await app.waitFor("text:No request");
   await app.press("Toggle fixture lock");
   expect(app.texts().includes("WalletConnect signing request")).toBe(false);
-  await app.press("Request wrong selected account"); // a new request after unlock
+  await app.waitFor("text:Mock relay ready");
+  await app.press("Request after reconnect");
   await app.waitFor("WalletConnect signing request");
   await app.press("Revoke fixture session");
   await app.waitFor("text:No request");
