@@ -7,8 +7,8 @@ use stellar_strkey::ed25519::PublicKey as StrkeyPublicKey;
 use stellar_strkey::Contract as StrkeyContract;
 use stellar_xdr::{
     AccountId, Asset, FeeBumpTransactionInnerTx, HashIdPreimage, HostFunction, Limits, Memo,
-    MuxedAccount, Operation, OperationBody, PublicKey, ReadXdr, ScAddress, ScVal,
-    SorobanAuthorizationEntry, SorobanCredentials, TransactionEnvelope,
+    MuxedAccount, Operation, OperationBody, Preconditions, PublicKey, ReadXdr, ScAddress, ScVal,
+    SorobanAuthorizationEntry, SorobanCredentials, TimeBounds, TransactionEnvelope,
 };
 
 fn percent_encode(input: &str) -> String {
@@ -251,9 +251,43 @@ fn format_sc_address(addr: &ScAddress) -> String {
     }
 }
 
+fn display_muxed_account(account: &MuxedAccount) -> String {
+    match account {
+        MuxedAccount::MuxedEd25519(mx) => stellar_strkey::ed25519::MuxedAccount {
+            ed25519: mx.ed25519.0,
+            id: mx.id,
+        }.to_string().as_str().to_owned(),
+        _ => format_muxed(account),
+    }
+}
+
+fn memo_value(memo: &Memo) -> serde_json::Value {
+    match memo {
+        Memo::None => serde_json::Value::Null,
+        Memo::Text(text) => json!(text.to_string()),
+        Memo::Id(id) => json!(id.to_string()),
+        Memo::Hash(hash) | Memo::Return(hash) => json!(hex::encode(hash.0)),
+    }
+}
+
+fn display_time_bounds(bounds: Option<&TimeBounds>) -> serde_json::Value {
+    match bounds {
+        Some(b) => json!({ "minTime": b.min_time.0.to_string(), "maxTime": b.max_time.0.to_string() }),
+        None => serde_json::Value::Null,
+    }
+}
+
+fn classic_time_bounds(preconditions: &Preconditions) -> Option<&TimeBounds> {
+    match preconditions {
+        Preconditions::None => None,
+        Preconditions::Time(bounds) => Some(bounds),
+        Preconditions::V2(v2) => v2.time_bounds.as_ref(),
+    }
+}
+
 fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
     let kind = op.body.name();
-    match &op.body {
+    let mut inspected = match &op.body {
         OperationBody::Payment(p) => {
             let amt = format_stroops_i64(p.amount);
             let asset = format_asset_xdr(&p.asset);
@@ -261,6 +295,7 @@ fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
             json!({
                 "kind": kind,
                 "destination": dest,
+                "destinationDisplay": display_muxed_account(&p.destination),
                 "amount": amt,
                 "asset": asset,
                 "summary": format!("Payment {amt} {asset} -> {}..{}", &dest[..dest.len().min(6)], &dest[dest.len().saturating_sub(4)..]),
@@ -313,6 +348,7 @@ fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
             json!({
                 "kind": kind,
                 "offerId": o.offer_id.to_string(),
+                "price": format!("{}/{}", o.price.n, o.price.d),
                 "selling": selling,
                 "buying": buying,
                 "amount": amt,
@@ -332,6 +368,7 @@ fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
             json!({
                 "kind": kind,
                 "offerId": o.offer_id.to_string(),
+                "price": format!("{}/{}", o.price.n, o.price.d),
                 "selling": selling,
                 "buying": buying,
                 "amount": amt,
@@ -347,7 +384,11 @@ fn inspect_operation_detail(op: &Operation) -> serde_json::Value {
             "kind": kind,
             "summary": other.name(),
         }),
+    };
+    if let Some(source) = &op.source_account {
+        inspected["sourceAccount"] = json!(display_muxed_account(source));
     }
+    inspected
 }
 
 /// Bounded XDR inspection for external dApp `signTransaction` requests (supports TxV0, TxV1, and FeeBump + Soroban).
@@ -386,6 +427,9 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
                 "txHashHex": hash_hex,
                 "isFeeBump": false,
                 "memoType": memo_type_of(&v1.tx.memo),
+                "memoValue": memo_value(&v1.tx.memo),
+                "timeBounds": display_time_bounds(classic_time_bounds(&v1.tx.cond)),
+                "sourceAccountDisplay": display_muxed_account(&v1.tx.source_account),
                 "sourceAccount": format_muxed(&v1.tx.source_account),
                 "feeStroops": v1.tx.fee,
                 "sequence": v1.tx.seq_num.0,
@@ -402,7 +446,9 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
             Ok(json!({
                 "txHashHex": hash_hex,
                 "isFeeBump": false,
-                "memoType": "none",
+                "memoType": memo_type_of(&v0.tx.memo),
+                "memoValue": memo_value(&v0.tx.memo),
+                "timeBounds": display_time_bounds(v0.tx.time_bounds.as_ref()),
                 "sourceAccount": source,
                 "feeStroops": v0.tx.fee,
                 "sequence": v0.tx.seq_num.0,
@@ -414,6 +460,7 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
         TransactionEnvelope::TxFeeBump(fb) => {
             let fee_source = format_muxed(&fb.tx.fee_source);
             let outer_fee = fb.tx.fee;
+            let FeeBumpTransactionInnerTx::Tx(inner) = &fb.tx.inner_tx;
             let (inner_fee, inner_seq, inner_source, inner_memo_type, ops, details) = match &fb.tx.inner_tx {
                 FeeBumpTransactionInnerTx::Tx(inner) => (
                     inner.tx.fee,
@@ -428,6 +475,10 @@ pub fn inspect_external_xdr(tx_xdr_b64: &str, network: &str) -> Result<serde_jso
                 "txHashHex": hash_hex,
                 "isFeeBump": true,
                 "memoType": inner_memo_type,
+                "memoValue": memo_value(&inner.tx.memo),
+                "timeBounds": display_time_bounds(classic_time_bounds(&inner.tx.cond)),
+                "sourceAccountDisplay": display_muxed_account(&inner.tx.source_account),
+                "feeSourceDisplay": display_muxed_account(&fb.tx.fee_source),
                 "feeSource": fee_source,
                 "outerMaxFeeStroops": outer_fee,
                 "sourceAccount": inner_source,

@@ -315,6 +315,7 @@ export const recentDappUrls = signal<string[]>([]);
 export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
+export const walletSigningEpoch = () => scopeEpoch;
 let lockState: SessionLockState = { status: "unlocked" };
 
 function syncLockState(next: SessionLockState): void {
@@ -2633,10 +2634,24 @@ export interface DappTxReviewPacket {
   inspected: Record<string, unknown>;
 }
 
-export async function prepareDappTxReview(xdrBase64: string, origin: string): Promise<DappTxReviewPacket> {
+interface ExternalSigningWallet {
+  readonly network: NetworkId;
+  readonly walletName: string;
+  readonly walletAddress: string;
+}
+function externalSigningWallet(expected?: ExternalSigningWallet) {
   const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  const raw = await getBridge().prepareDappTxReview(network(), w.name, xdrBase64, origin);
+  if (!w || (expected && (appLocked() || !w.protected || network() !== expected.network ||
+      w.network !== expected.network || w.name !== expected.walletName || w.address !== expected.walletAddress))) {
+    throw new Error(t("wallet.errNoWallet"));
+  }
+  return expected ? { network: expected.network, name: expected.walletName } : { network: network(), name: w.name };
+}
+export async function prepareDappTxReview(
+  xdrBase64: string, origin: string, expected?: ExternalSigningWallet,
+): Promise<DappTxReviewPacket> {
+  const w = externalSigningWallet(expected);
+  const raw = await getBridge().prepareDappTxReview(w.network, w.name, xdrBase64, origin);
   return JSON.parse(raw) as DappTxReviewPacket;
 }
 
@@ -2644,11 +2659,11 @@ export function signReviewedExternalXdr(
   reviewId: string,
   passcode: string,
   txXdrBase64: string,
+  expected?: ExternalSigningWallet,
 ): { signedXdr: string } {
-  const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
+  const w = externalSigningWallet(expected);
   return JSON.parse(
-    getBridge().signReviewedExternalXdr(reviewId, network(), w.name, passcode, txXdrBase64),
+    getBridge().signReviewedExternalXdr(reviewId, w.network, w.name, passcode, txXdrBase64),
   ) as { signedXdr: string };
 }
 
@@ -2657,17 +2672,19 @@ export async function signReviewedExternalXdrWithBiometrics(
   txXdrBase64: string,
   summary: string,
   attempt: ReviewedBiometricAttempt,
+  expected?: ExternalSigningWallet,
 ): Promise<{ signedXdr: string }> {
-  const net = network();
-  // Keep the existing dApp prompt policy; add only stale-attempt cancellation.
+  const w = externalSigningWallet(expected);
+  // WalletConnect uses strong biometric-only authorization. Preserve the existing WebView policy.
   const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(
-    t("wallet.bioAuthSummary", { summary }), attempt, false,
+    t("wallet.bioAuthSummary", { summary }), attempt, expected !== undefined,
   );
-  if (!attempt.isCurrent() || attempt.signal.aborted || network() !== net) {
+  if (!attempt.isCurrent() || attempt.signal.aborted || network() !== w.network ||
+      (expected && walletName !== w.name)) {
     throw new Error(t("wallet.errBioCancelled"));
   }
   return JSON.parse(
-    getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, net, walletName, unlockKeyB64, txXdrBase64),
+    getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, w.network, walletName, unlockKeyB64, txXdrBase64),
   ) as { signedXdr: string };
 }
 

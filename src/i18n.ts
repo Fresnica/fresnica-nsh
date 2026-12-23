@@ -882,6 +882,11 @@ const DICT = {
     "wc.disconnect": "Disconnect",
     "wc.disconnected": "WalletConnect session disconnected",
     "wc.invalidUri": "Enter a valid WalletConnect v2 URI (wc:...@2?...)",
+    "wc.reviewAgain": "Signing failed. Ask the dApp to send a new request.",
+    "wc.replyFailed": "Could not deliver the WalletConnect response.",
+    "wc.reviewUnavailable": "Could not verify this transaction for review.",
+    "wc.originUnavailable": "No HTTPS address supplied",
+    "wc.signOnlyNotice": "The site name and address are supplied by the WalletConnect peer. This action signs only; Fresnica will not submit the transaction.",
   },
   zh: {
     "send.picker.wallets": "我的钱包",
@@ -1758,6 +1763,11 @@ const DICT = {
     "wc.disconnect": "断开连接",
     "wc.disconnected": "WalletConnect 会话已断开",
     "wc.invalidUri": "请输入有效的 WalletConnect v2 URI（wc:...@2?...）",
+    "wc.reviewAgain": "签名失败。请让 dApp 重新发起请求。",
+    "wc.replyFailed": "无法送达 WalletConnect 回复。",
+    "wc.reviewUnavailable": "无法核对这笔交易的审核信息。",
+    "wc.originUnavailable": "未提供 HTTPS 地址",
+    "wc.signOnlyNotice": "站点名称和地址由 WalletConnect 对端提供。此操作只签名，Fresnica 不会提交交易。",
   },
   "zh-TW": {
     "send.picker.wallets": "我的錢包",
@@ -2634,6 +2644,11 @@ const DICT = {
     "wc.disconnect": "中斷連線",
     "wc.disconnected": "WalletConnect 會話已中斷",
     "wc.invalidUri": "請輸入有效的 WalletConnect v2 URI（wc:...@2?...）",
+    "wc.reviewAgain": "簽名失敗。請讓 dApp 重新發起請求。",
+    "wc.replyFailed": "無法送達 WalletConnect 回覆。",
+    "wc.reviewUnavailable": "無法核對這筆交易的審核資訊。",
+    "wc.originUnavailable": "未提供 HTTPS 地址",
+    "wc.signOnlyNotice": "站點名稱和地址由 WalletConnect 對端提供。此操作只簽名，Fresnica 不會提交交易。",
   },
 } as const;
 

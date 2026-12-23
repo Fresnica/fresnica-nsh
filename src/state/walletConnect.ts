@@ -1,9 +1,10 @@
 // Phase 2 P2-7: WalletConnect v2 Sign client over NSH native WebSocket + Rust crypto core.
-import { signal } from "nsh";
+import { lifecycle, signal } from "nsh";
+import { reviewAuthorizationRemaining, stampReviewAuthorization, type ReviewAuthorizationStamp } from "../core/reviewAuthorization";
 import { WALLET_CONNECT_ENABLED, requireWalletConnectEnabled } from "../core/walletConnectPolicy";
 import { defaultWcRelayConnect, WcRelay, type WcRelayFactory } from "../core/walletConnectRelay";
 import { t } from "../i18n";
-import { appLocked, getBridge, network, selectedWallet, statusBanner } from "./wallet";
+import { appLocked, getBridge, mainnetWriteEnabled, network, selectedWallet, statusBanner, walletSigningEpoch } from "./wallet";
 
 export interface WcSession {
   topic: string;
@@ -28,12 +29,125 @@ export interface WcPendingProposal {
 }
 
 export interface WcPendingSignRequest {
-  id: number;
-  topic: string;
-  method: "stellar_signXDR" | "stellar_signAndSubmitXDR";
-  xdr: string;
-  peerName: string;
-  peerUrl: string;
+  readonly id: number;
+  readonly topic: string;
+  readonly xdr: string;
+  readonly peerName: string;
+  readonly peerUrl: string;
+  readonly walletName: string;
+  readonly walletAddress: string;
+  readonly network: "mainnet" | "testnet";
+  readonly authorization: ReviewAuthorizationStamp;
+}
+
+const REQUEST_REVIEW_TTL_MS = 120_000;
+const MAX_REQUESTS_PER_SESSION = 512;
+const MAX_XDR_BASE64_LENGTH = 128_000;
+const requestBindings = new WeakMap<WcPendingSignRequest, {
+  session: WcSession;
+  relay: WcRelay;
+  epoch: number;
+}>();
+const seenRequests = new WeakMap<WcSession, Map<number, number>>();
+
+function wcChain(net: WcSession["network"]): string {
+  return net === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
+}
+
+function wcSignerMatches(session: WcSession): boolean {
+  const signer = selectedWallet();
+  return !appLocked() && lifecycle() !== "background" &&
+    network() === session.network && (session.network !== "mainnet" || mainnetWriteEnabled()) &&
+    signer?.protected === true && !signer.hidden && signer.network === session.network &&
+    signer.name === session.walletName && signer.address === session.walletAddress;
+}
+
+export function isWcSignRequestCurrent(req: WcPendingSignRequest): boolean {
+  const bound = requestBindings.get(req);
+  return !!bound && wcPendingSign() === req && wcSessions().includes(bound.session) &&
+    activeTransport === bound.relay && bound.relay.isOpen && wcRelayConnected() && bound.epoch === walletSigningEpoch() &&
+    wcSignerMatches(bound.session) && reviewAuthorizationRemaining(req.authorization, Date.now(), performance.now()) > 0;
+}
+
+function publishWcSignOutcome(
+  session: WcSession,
+  relay: WcRelay,
+  id: number,
+  outcome: { result: { signedXDR: string } } | { error: { code: number; message: string } },
+): Promise<void> {
+  if (activeTransport !== relay || !wcRelayConnected() || !wcSessions().includes(session)) {
+    return Promise.resolve();
+  }
+  try {
+    const ttl = Math.min(300, session.expiresAtSecs - Math.floor(Date.now() / 1000));
+    if (ttl <= 0) return Promise.resolve();
+    const env = getBridge().wcEncryptEnvelope(session.symKeyHex, JSON.stringify({ id, jsonrpc: "2.0", ...outcome }), "");
+    return publishWcEnvelope(session.topic, env, 1109, ttl, relay);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+function receiveWcSignRequest(session: WcSession, id: number, params: Record<string, unknown> | undefined): void {
+  const relay = activeTransport;
+  if (!relay || !wcRelayConnected() || !Number.isSafeInteger(id) || id < 0) return;
+  const now = Date.now();
+  const sessionExpiryMs = session.expiresAtSecs * 1000;
+  if (!Number.isSafeInteger(sessionExpiryMs) || sessionExpiryMs <= now) return;
+
+  let seen = seenRequests.get(session);
+  if (!seen) { seen = new Map(); seenRequests.set(session, seen); }
+  for (const [key, expiry] of seen) if (expiry <= now) seen.delete(key);
+  if (seen.has(id)) return;
+  const fail = (code: number, message: string) => {
+    void publishWcSignOutcome(session, relay, id, { error: { code, message } }).catch(() => undefined);
+  };
+  if (seen.size >= MAX_REQUESTS_PER_SESSION) { fail(-32000, "Too many outstanding requests"); return; }
+  // The relay's normal delivery TTL is 300 seconds. Do not reopen a recently
+  // rejected, cancelled, or completed request just because it is redelivered.
+  seen.set(id, Math.min(sessionExpiryMs, now + 300_000));
+
+  const req = params?.request as { method?: unknown; params?: { xdr?: unknown; address?: unknown; account?: unknown }; expiry?: unknown } | undefined;
+  if (params?.chainId !== wcChain(session.network)) { fail(3005, "Unauthorized chain"); return; }
+  // Do not accept a submit request as a sign-only approval.
+  if (req?.method !== "stellar_signXDR") { fail(3001, "Unauthorized method"); return; }
+  const rawExpiry = req.expiry;
+  const requestExpiryMs = rawExpiry === undefined
+    ? sessionExpiryMs
+    : typeof rawExpiry === "number" && Number.isSafeInteger(rawExpiry) ? rawExpiry * 1000 : NaN;
+  if (!Number.isSafeInteger(requestExpiryMs) || requestExpiryMs <= now || (rawExpiry !== undefined && requestExpiryMs > now + 604_800_000)) {
+    fail(8000, "Request expired or has an invalid deadline");
+    return;
+  }
+  if (rawExpiry !== undefined) seen.set(id, Math.min(sessionExpiryMs, Math.max(requestExpiryMs, now + 300_000)));
+  const xdr = req.params?.xdr;
+  if (typeof xdr !== "string" || xdr.length === 0 || xdr.length > MAX_XDR_BASE64_LENGTH) {
+    fail(-32602, "Invalid request parameters");
+    return;
+  }
+  if ((req.params?.address !== undefined && req.params.address !== session.walletAddress) ||
+      (req.params?.account !== undefined && req.params.account !== session.walletAddress) ||
+      !wcSignerMatches(session)) {
+    fail(3001, "Authorized wallet account is not active");
+    return;
+  }
+  const existing = wcPendingSign();
+  if (existing && isWcSignRequestCurrent(existing)) {
+    fail(-32000, "Another transaction awaits review");
+    return;
+  }
+
+  const scope = JSON.stringify([session.network, session.walletName, session.walletAddress]);
+  const deadline = Math.floor(Math.min(sessionExpiryMs, requestExpiryMs, now + REQUEST_REVIEW_TTL_MS) / 1000);
+  const authorization = stampReviewAuthorization(scope, deadline, now, performance.now());
+  if (!authorization) { fail(8000, "Request expired"); return; }
+  Object.freeze(authorization);
+  const pending = Object.freeze({
+    id, topic: session.topic, xdr, peerName: session.peerName, peerUrl: session.peerUrl,
+    walletName: session.walletName, walletAddress: session.walletAddress, network: session.network, authorization,
+  });
+  requestBindings.set(pending, { session, relay, epoch: walletSigningEpoch() });
+  wcPendingSign.set(pending);
 }
 
 export type { WcRelayTransport } from "../core/walletConnectRelay";
@@ -194,17 +308,7 @@ function handleRelayMessage(topic: string, envelope: string): void {
   }
 
   if (inner.method === "wc_sessionRequest" && typeof inner.id === "number" && session) {
-    const req = (inner.params?.request as { method?: string; params?: { xdr?: string } }) ?? {};
-    if ((req.method === "stellar_signXDR" || req.method === "stellar_signAndSubmitXDR") && typeof req.params?.xdr === "string") {
-      wcPendingSign.set({
-        id: inner.id,
-        topic,
-        method: req.method,
-        xdr: req.params.xdr,
-        peerName: session.peerName,
-        peerUrl: session.peerUrl,
-      });
-    }
+    receiveWcSignRequest(session, inner.id, inner.params);
     return;
   }
 
@@ -381,28 +485,16 @@ export async function rejectWcProposal(proposal: WcPendingProposal): Promise<voi
   await rejectOnPairing(proposal.topic, pairing, proposal.id, 5000, "User rejected session", 1120);
 }
 
-/** Sends a signed XDR result (or rejection error) back to the paired dApp over Relay. */
-export function respondWcSignRequest(req: WcPendingSignRequest, signedXdr: string | null): void {
-  if (!WALLET_CONNECT_ENABLED) return;
-  const sess = wcSessions().find((s) => s.topic === req.topic);
-  if (sess) {
-    const b = getBridge();
-    const payload = signedXdr
-      ? JSON.stringify({
-          id: req.id,
-          jsonrpc: "2.0",
-          result: { signedXDR: signedXdr },
-        })
-      : JSON.stringify({
-          id: req.id,
-          jsonrpc: "2.0",
-          error: { code: 5000, message: "User declined transaction" },
-        });
-    const env = b.wcEncryptEnvelope(sess.symKeyHex, payload, "");
-    const relay = activeTransport;
-    if (relay) void publishWcEnvelope(req.topic, env, 1109, 300, relay).catch(() => {});
-  }
+/** Retire exactly this request, never a newer request. Stale results are dropped rather than queued. */
+export async function respondWcSignRequest(req: WcPendingSignRequest, signedXdr: string | null): Promise<void> {
+  if (wcPendingSign() !== req) return;
+  const eligible = isWcSignRequestCurrent(req);
+  const bound = requestBindings.get(req);
   wcPendingSign.set(null);
+  if (!eligible || !bound) return;
+  await publishWcSignOutcome(bound.session, bound.relay, req.id, signedXdr
+    ? { result: { signedXDR: signedXdr } }
+    : { error: { code: 5000, message: "User declined transaction" } });
 }
 
 function removeWcSession(topic: string): void {

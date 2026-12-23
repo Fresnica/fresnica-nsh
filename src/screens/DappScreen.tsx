@@ -30,11 +30,9 @@ import {
   approveWcProposal,
   pairWalletConnectUri,
   rejectWcProposal,
-  respondWcSignRequest,
   wcApproving,
   wcConnecting,
   wcPendingProposal,
-  wcPendingSign,
 } from "../state/walletConnect";
 import {
   buildBridgeReplyJs,
@@ -303,9 +301,6 @@ export function DappDiscoverScreen() {
   const clearRecentOpen = signal(false);
   const wcUriInput = signal("");
   const wcError = signal<string | null>(null);
-  const wcSignPasscode = signal("");
-  const wcSignError = signal<string | null>(null);
-  const wcSignReview = signal<DappTxReviewPacket | null>(null);
   const dirBusy = signal(false);
   const menuTarget = signal<{
     name: string;
@@ -327,20 +322,6 @@ export function DappDiscoverScreen() {
       dirBusy.set(false);
     }
   };
-
-  effect(() => {
-    if (!WALLET_CONNECT_ENABLED) return;
-    const req = wcPendingSign();
-    if (!req) return;
-    queueMicrotask(() => {
-      wcSignPasscode.set("");
-      wcSignError.set(null);
-      wcSignReview.set(null);
-      void prepareDappTxReview(req.xdr, req.peerUrl || req.peerName)
-        .then((pkt) => wcSignReview.set(pkt))
-        .catch((err) => wcSignError.set(err instanceof Error ? err.message : String(err)));
-    });
-  });
 
   effect(() => {
     if (!WALLET_CONNECT_ENABLED) return;
@@ -798,93 +779,6 @@ export function DappDiscoverScreen() {
                       statusBanner.set(error instanceof Error ? error.message : t("wc.relayError")),
                     );
                   }} />
-                </View>
-              </View>
-            </View>
-          )}
-        </If>
-      </BottomSheet>
-
-      <BottomSheet
-        sensitive={true}
-        open={WALLET_CONNECT_ENABLED && wcPendingSign() !== null}
-        title={t("dapps.sign.txTitle")}
-        onClose={() => {
-          const req = wcPendingSign();
-          wcSignPasscode.set("");
-          wcSignReview.set(null);
-          if (req) respondWcSignRequest(req, null);
-        }}
-      >
-        <If when={wcPendingSign()}>
-          {(req) => (
-            <View style={{ gap: 10 }}>
-              <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                {req().peerName}
-              </Text>
-              <If when={wcSignReview()}>
-                {(pkt) => (
-                  <View style={{ gap: 4 }}>
-                    <Text style={{ fontSize: 12, fontWeight: "600", color: pkt().riskLevel === "critical" || pkt().riskLevel === "high" ? appTheme().colors.negative : appTheme().colors.textSecondary }}>
-                      {`${t("dapps.sign.riskTitle")}: ${t(`risk.level.${pkt().riskLevel}`)}`}
-                    </Text>
-                    <Each of={pkt().riskCodes} key={(c) => c}>
-                      {(code) => (
-                        <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
-                          {t(`risk.${code()}`)}
-                        </Text>
-                      )}
-                    </Each>
-                  </View>
-                )}
-              </If>
-              <FieldInput
-                label={t("dapps.sign.passcode")}
-                placeholder={t("common.enterWalletPasscode")}
-                value={wcSignPasscode()}
-                masked={true}
-                onChange={(v) => wcSignPasscode.set(v)}
-              />
-              <If when={wcSignError()}>
-                {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
-              </If>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <FresnicaButton
-                    label={t("dapps.permission.reject")}
-                    variant="secondary"
-                    onPress={() => {
-                      wcSignPasscode.set("");
-                      wcSignReview.set(null);
-                      respondWcSignRequest(req(), null);
-                    }}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <FresnicaButton
-                    label={t("dapps.sign.approve")}
-                    onPress={() => {
-                      const pkt = wcSignReview();
-                      if (!pkt?.reviewId) {
-                        wcSignError.set(t("dapps.sign.reviewExpired"));
-                        return;
-                      }
-                      const pass = wcSignPasscode();
-                      if (!pass.trim()) {
-                        wcSignError.set(t("common.enterWalletPasscode"));
-                        return;
-                      }
-                      try {
-                        const signed = signReviewedExternalXdr(pkt.reviewId, pass, req().xdr).signedXdr;
-                        wcSignPasscode.set("");
-                        wcSignReview.set(null);
-                        respondWcSignRequest(req(), signed);
-                      } catch (err) {
-                        wcSignPasscode.set("");
-                        wcSignError.set(err instanceof Error ? err.message : String(err));
-                      }
-                    }}
-                  />
                 </View>
               </View>
             </View>

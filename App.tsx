@@ -89,6 +89,7 @@ import type { TabId } from "./src/types";
 import { NetworkSwitchSheet } from "./src/ui/NetworkSwitchSheet";
 import { SessionUnlockScreen, createSessionUnlockInteraction } from "./src/ui/SessionUnlockScreen";
 import { QrScannerSheet } from "./src/ui/QrScannerSheet";
+import { WalletConnectSigningSheet } from "./src/ui/WalletConnectSigningSheet";
 import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
   AccountAvatar,
@@ -864,6 +865,7 @@ function FresnicaApp() {
           </Text>
         </View>
       </If>
+      <If when={WALLET_CONNECT_ENABLED}><WalletConnectSigningSheet /></If>
     </ErrorBoundary>
     </FresnicaUiProvider>
   );

@@ -7,18 +7,20 @@ import {
   type ReviewAuthorizationStamp,
 } from "../core/reviewAuthorization";
 import { t } from "../i18n";
-import { activeTab, activityStack, homeStack, type HomeRoute } from "../state/navigation";
+import { activeTab, activityStack, dappsStack, homeStack, type HomeRoute } from "../state/navigation";
 import { appLocked, appTheme, canUseBiometricTxSigning, network, selectedWallet } from "../state/wallet";
 import { BottomSheet, FieldInput, FresnicaButton } from "./components";
 
-type TransactionReviewRoute = HomeRoute | "activity";
+type TransactionReviewRoute = HomeRoute | "activity" | "walletconnect";
 
 export function signingReviewContext(route: TransactionReviewRoute): string | null {
   const wallet = selectedWallet();
   const net = network();
   const correctRoute = route === "activity"
     ? activeTab() === "activity" && activityStack.routes().at(-1) === route
-    : activeTab() === "home" && homeStack.routes().at(-1) === route;
+    : route === "walletconnect"
+      ? activeTab() === "dapps" && dappsStack.routes().at(-1) === "dapps"
+      : activeTab() === "home" && homeStack.routes().at(-1) === route;
   return wallet?.protected && !appLocked() && correctRoute
     ? JSON.stringify([net, wallet.name, wallet.address])
     : null;
@@ -47,6 +49,7 @@ export function createTransactionAuthorization<R extends { authorization: Review
     retireOnBackground?: boolean;
     biometricEligible?: () => boolean;
     review: () => R | null;
+    isReviewCurrent?: (review: R) => boolean;
     setBusy: (value: boolean) => void;
     error: () => string | null;
     setError: (value: string | null) => void;
@@ -73,7 +76,8 @@ export function createTransactionAuthorization<R extends { authorization: Review
   }
   function current(review: R): boolean {
     return !disposed && lifecycle() !== "background" && options.review() === review &&
-      signingReviewContext(options.route) === review.authorization.scope && remaining(review) > 0;
+      signingReviewContext(options.route) === review.authorization.scope && remaining(review) > 0 &&
+      (options.isReviewCurrent?.(review) ?? true);
   }
   function retire(review: R, expired: boolean) {
     if (disposed || options.review() !== review) return;
