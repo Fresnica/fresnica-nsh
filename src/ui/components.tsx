@@ -915,6 +915,7 @@ export function FieldInput(props: {
   value: string;
   onChange: (value: string) => void;
   masked?: boolean;
+  labelAction?: JSX.Element;
 }) {
   const revealed = signal(false);
   return (
@@ -925,28 +926,33 @@ export function FieldInput(props: {
       masked={Boolean(props.masked) && !revealed()}
       onChange={props.onChange}
       labelTrailing={
-        props.masked ? (
-          <Button
-            accessibilityLabel={t("common.toggleVisibility", { label: props.label })}
-            onPress={() => revealed.set(!revealed())}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 4,
-              paddingHorizontal: 6,
-              paddingVertical: 2,
-            }}
-          >
-            <AppIcon
-              name={revealed() ? "eyeOff" : "eye"}
-              size={14}
-              color={appTheme().colors.primary}
-              strokeWidth={2}
-            />
-            <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.primary }}>
-              {revealed() ? t("common.hide") : t("common.show")}
-            </Text>
-          </Button>
+        props.masked || props.labelAction ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <If when={props.labelAction}>{(action) => action()}</If>
+            <If when={props.masked}>
+              <Button
+                accessibilityLabel={t("common.toggleVisibility", { label: props.label })}
+                onPress={() => revealed.set(!revealed())}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  paddingHorizontal: 6,
+                  paddingVertical: 2,
+                }}
+              >
+                <AppIcon
+                  name={revealed() ? "eyeOff" : "eye"}
+                  size={14}
+                  color={appTheme().colors.primary}
+                  strokeWidth={2}
+                />
+                <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.primary }}>
+                  {revealed() ? t("common.hide") : t("common.show")}
+                </Text>
+              </Button>
+            </If>
+          </View>
         ) : undefined
       }
     />

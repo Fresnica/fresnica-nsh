@@ -1,3 +1,4 @@
+import { QrScannerSheet } from "../ui/QrScannerSheet";
 import { Scroll, Text, View, cleanup, signal, untracked } from "nsh";
 import { t } from "../i18n";
 import {
@@ -21,6 +22,7 @@ import {
   AppIcon,
   BottomSheet,
   FieldInput,
+  IconButton,
   FresnicaButton,
   FresnicaCard,
   GroupedCard,
@@ -70,6 +72,32 @@ export function OnboardingScreen(props: {
   onDone?: () => void;
 }) {
   const method = signal<AddMethod>(null);
+  const importScan = signal<"phrase" | "import" | null>(null);
+  const invalidScan = signal<"phrase" | "import" | null>(null);
+  const scanAction = (field: "phrase" | "import") => (
+    <IconButton accessibilityLabel={t("common.scanQr")} icon="scanLine" onPress={() => {
+      invalidScan.set(null);
+      importScan.set(field);
+    }} />
+  );
+  const acceptImportScan = (raw: string) => {
+    const field = importScan();
+    if (!field || method() !== field) return;
+    const value = raw.trim();
+    if (field === "import") {
+      if (!/^S[A-Z2-7]{55}$/.test(value)) { invalidScan.set(field); return; }
+      secretInput.set(value);
+    } else {
+      const words = value.split(/\s+/u);
+      if (![12, 15, 18, 21, 24].includes(words.length) ||
+          !words.every(word => /^[\p{L}\p{M}]+$/u.test(word))) {
+        invalidScan.set(field);
+        return;
+      }
+      phraseInput.set(words.join(" "));
+    }
+    invalidScan.set(null);
+  };
   const labelInput = signal("");
   const addressInput = signal("");
   const phraseInput = signal("");
@@ -91,6 +119,8 @@ export function OnboardingScreen(props: {
   const resetInputs = () => {
     labelInput.set("");
     addressInput.set("");
+    importScan.set(null);
+    invalidScan.set(null);
     phraseInput.set("");
     secretInput.set("");
     passcodeInput.set("");
@@ -115,6 +145,12 @@ export function OnboardingScreen(props: {
 
   const body = () => (
     <View style={{ gap: 18 }}>
+      <QrScannerSheet
+        sensitive
+        open={importScan() !== null && importScan() === method()}
+        onClose={() => importScan.set(null)}
+        onDecoded={acceptImportScan}
+      />
       <If
         when={method() === null}
         else={
@@ -245,8 +281,12 @@ export function OnboardingScreen(props: {
                   placeholder={t("onboarding.phrasePlaceholder")}
                   value={phraseInput()}
                   masked={true}
-                  onChange={(v) => phraseInput.set(v)}
+                  onChange={(v) => { phraseInput.set(v); invalidScan.set(null); }}
+                  labelAction={scanAction("phrase")}
                 />
+                <If when={invalidScan() === "phrase"}>
+                  <Text style={{ color: appTheme().colors.negative }}>{t("accounts.add.import.invalidMnemonicFormat")}</Text>
+                </If>
                 <FieldInput
                   label={t("onboarding.passcode")}
                   placeholder={t("onboarding.choosePasscodePlaceholder")}
@@ -296,8 +336,12 @@ export function OnboardingScreen(props: {
                   placeholder="S..."
                   value={secretInput()}
                   masked={true}
-                  onChange={(v) => secretInput.set(v)}
+                  onChange={(v) => { secretInput.set(v); invalidScan.set(null); }}
+                  labelAction={scanAction("import")}
                 />
+                <If when={invalidScan() === "import"}>
+                  <Text style={{ color: appTheme().colors.negative }}>{t("accounts.add.import.invalidSecretFormat")}</Text>
+                </If>
                 <FieldInput
                   label={t("onboarding.passcode")}
                   placeholder={t("onboarding.choosePasscodePlaceholder")}
