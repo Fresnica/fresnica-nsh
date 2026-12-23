@@ -1,3 +1,4 @@
+import { Share } from "nsh-extra";
 import { Scroll, Text, View, effect, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
@@ -39,6 +40,7 @@ import {
   BottomSheet,
   GroupedCard,
   ListRow,
+  PublicAddressField,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
@@ -64,12 +66,25 @@ export function SendScreen() {
   const busy = signal(false);
   const reviewError = signal<string | null>(null);
   const paymentPrep = signal<{ prepId: string; review: PaymentReview; authorization: ReviewAuthorizationStamp; assetIdentity: string } | null>(null);
+  const inspectedParty = signal<{ prepId: string; role: "from" | "to" } | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const step = signal<"details" | "recipient">("details");
   const assetPickerOpen = signal(false);
   const customAssetDraft = signal("");
   const recipientPickerOpen = signal(false);
   const payerPickerOpen = signal(false);
+
+  const partyDetails = () => {
+    const current = paymentPrep();
+    const party = inspectedParty();
+    if (!current || !party || party.prepId !== current.prepId ||
+        signingReviewContext("send-form") !== current.authorization.scope) return null;
+    return {
+      role: party.role,
+      address: party.role === "from" ? current.review.source : current.review.destination,
+      memo: party.role === "to" ? current.review.memo : null,
+    };
+  };
 
   const computeMaxAmount = (): string => {
     const snap = balanceSnapshot();
@@ -502,7 +517,14 @@ export function SendScreen() {
                   rows={[
                     { label: t("common.operation"), value: prep().review.operation },
                     { label: t("common.amount"), value: `${prep().review.amount} ${prep().review.asset}` },
-                    { label: t("send.destination"), value: shortAddress(prep().review.destination) },
+                    {
+                      label: t("send.review.from"), value: shortAddress(prep().review.source),
+                      onInspect: () => inspectedParty.set({ prepId: prep().prepId, role: "from" }),
+                    },
+                    {
+                      label: t("send.review.to"), value: shortAddress(prep().review.destination),
+                      onInspect: () => inspectedParty.set({ prepId: prep().prepId, role: "to" }),
+                    },
                     { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
                     { label: t("account.network"), value: prep().review.network },
                     { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
@@ -577,6 +599,33 @@ export function SendScreen() {
           </If>
         </StickyBottomBar>
       </If>
+
+      <BottomSheet
+        open={partyDetails() !== null}
+        title={t(partyDetails()?.role === "from" ? "send.review.from" : "send.review.to")}
+        onClose={() => inspectedParty.set(null)}
+      >
+        <If when={partyDetails()}>
+          {(party) => (
+            <View style={{ gap: 10 }}>
+              <PublicAddressField address={party().address} />
+              <If when={party().memo}>
+                {(memo) => <Text>{t("send.review.memo")}: {memo()}</Text>}
+              </If>
+              <FresnicaButton
+                label={t("common.share")}
+                icon="share2"
+                variant="secondary"
+                onPress={() => {
+                  const current = partyDetails();
+                  if (!current) return;
+                  void Share.show({ title: t("common.share"), text: current.address }).catch(() => undefined);
+                }}
+              />
+            </View>
+          )}
+        </If>
+      </BottomSheet>
 
       <TransactionAuthorizationSheet {...authorization.sheet} />
 

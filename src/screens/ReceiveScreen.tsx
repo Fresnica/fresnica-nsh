@@ -15,10 +15,10 @@ import {
 import {
   AccountAvatar,
   AmountHeroBox,
-  CopyAddressButton,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
+  PublicAddressField,
   SegmentedControl,
   SubpageHeader,
 } from "../ui/components";
@@ -149,22 +149,7 @@ export function ReceiveScreen() {
                     )}
                   </If>
 
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 8,
-                      paddingHorizontal: 12,
-                      paddingVertical: 10,
-                      borderRadius: 12,
-                      backgroundColor: appTheme().colors.surfaceMuted,
-                    }}
-                  >
-                    <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: appTheme().colors.textPrimary }}>
-                      {w().address}
-                    </Text>
-                    <CopyAddressButton address={w().address} />
-                  </View>
+                  <PublicAddressField address={w().address} />
 
                   <View
                     style={{

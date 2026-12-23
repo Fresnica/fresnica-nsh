@@ -761,9 +761,30 @@ export function CopyAddressButton(props: { address: string; label?: string }) {
   );
 }
 
+export function PublicAddressField(props: { address: string }) {
+  return (
+    <View style={{
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderWidth: 1,
+      borderColor: appTheme().colors.separatorSubtle,
+      borderRadius: 12,
+      backgroundColor: appTheme().colors.surfaceMuted,
+    }}>
+      <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: appTheme().colors.textPrimary }}>
+        {props.address}
+      </Text>
+      <CopyAddressButton address={props.address} />
+    </View>
+  );
+}
+
 export function ReviewDetails(props: {
   title: string;
-  rows: { label: string; value: string }[];
+  rows: { label: string; value: string; onInspect?: () => void }[];
 }) {
   return (
     <GroupedCard>
@@ -781,32 +802,29 @@ export function ReviewDetails(props: {
       </View>
       <Each of={props.rows} key={(r) => r.label}>
         {(row) => (
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 12,
-              paddingHorizontal: 14,
-              paddingVertical: 11,
-              borderBottomWidth: 1,
-              borderBottomColor: appTheme().colors.separatorSubtle,
-            }}
+          <If when={row().onInspect}
+            else={
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                  borderBottomWidth: 1,
+                  borderBottomColor: appTheme().colors.separatorSubtle,
+                }}
+              >
+                <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>{row().label}</Text>
+                <Text style={{ fontSize: 13, color: appTheme().colors.textPrimary, fontWeight: "600", flexShrink: 1 }}>
+                  {row().value}
+                </Text>
+              </View>
+            }
           >
-            <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-              {row().label}
-            </Text>
-            <Text
-              style={{
-                fontSize: 13,
-                color: appTheme().colors.textPrimary,
-                fontWeight: "600",
-                flexShrink: 1,
-              }}
-            >
-              {row().value}
-            </Text>
-          </View>
+            <ListRow title={row().label} subtitle={row().value} navigation onPress={() => row().onInspect?.()} />
+          </If>
         )}
       </Each>
     </GroupedCard>
