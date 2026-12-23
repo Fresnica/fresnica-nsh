@@ -7,6 +7,7 @@ import { Share } from "nsh-extra";
 import { locale, t, tAccountCount } from "../i18n";
 import { clearSessionLogs, exportSessionLogsText, sessionId, sessionLogs } from "../state/logger";
 import { globalScannerOpen, inspectedWalletName, settingsStack } from "../state/navigation";
+import { showWalletConnectApprovalRoute } from "../state/deepLink";
 import {
   accentTheme,
   activityFexShortcut,
@@ -1429,7 +1430,10 @@ export function ConnectedDappsPage() {
                 disabled={wcConnecting() || !wcUri().trim()}
                 onPress={() => {
                   void pairWalletConnectUri(wcUri())
-                    .then(() => wcUri.set(""))
+                    .then(() => {
+                      wcUri.set("");
+                      showWalletConnectApprovalRoute();
+                    })
                     .catch(() => wcErr.set(t("wc.invalidUri")));
                 }}
               />

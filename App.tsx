@@ -4,7 +4,7 @@ import { BackHandler } from "nsh/mobile";
 import { routeGlobalScan } from "./src/core/globalScan";
 import type { DappBrowserChrome } from "./src/core/dappBrowserChrome";
 import { WALLET_CONNECT_ENABLED } from "./src/core/walletConnectPolicy";
-import { flushQueuedDeepLinks, initDeepLinkListener } from "./src/state/deepLink";
+import { flushQueuedDeepLinks, handleIncomingDeepLink, initDeepLinkListener } from "./src/state/deepLink";
 import { loadWcSessions } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
 import { FresnicaUiProvider, enUS, themes as uiThemes, zhCN, zhTW } from "fresnica-ui-nsh";
@@ -49,7 +49,6 @@ import {
   openFexShortcut,
   networkSheetOpen,
   openDappInBrowser,
-  openSettingsRoute,
   requestInitialScan,
   settingsStack,
   swapSelectSourceMode,
@@ -86,7 +85,6 @@ import {
   walletDisplayName,
   wallets,
 } from "./src/state/wallet";
-import { pairWalletConnectUri } from "./src/state/walletConnect";
 import type { TabId } from "./src/types";
 import { NetworkSwitchSheet } from "./src/ui/NetworkSwitchSheet";
 import { SessionUnlockScreen, createSessionUnlockInteraction } from "./src/ui/SessionUnlockScreen";
@@ -839,10 +837,7 @@ function FresnicaApp() {
                     openSite: openDappInBrowser,
                     invalidSite: () => errorBanner.set(t("dapps.invalidHttpsUrl")),
                     unsupported: () => errorBanner.set(t("deeplink.unsupported")),
-                    pair: (uri) => {
-                      void pairWalletConnectUri(uri);
-                      openSettingsRoute("connected-dapps");
-                    },
+                    pair: (uri) => { handleIncomingDeepLink(uri); },
                     send: navigateToSend,
                   })}
                 />

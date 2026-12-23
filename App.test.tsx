@@ -1494,27 +1494,75 @@ test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lo
   expect(txt).toContain("Memo (TEXT)");
 });
 
-test("47. WalletConnect is disabled at OS, scan, and service entry points", async () => {
+test("47. WalletConnect v2 route, explicit consent, and persistence work with a mock relay", async () => {
+  const {
+    approveWcProposal,
+    disconnectWcSession,
+    handleRelayFrame,
+    pairWalletConnectUri,
+    setWcTransportFactory,
+    wcPendingProposal,
+    wcSessions,
+  } = await import("./src/state/walletConnect");
   const { handleIncomingDeepLink, pendingWcPairUri } = await import("./src/state/deepLink");
-  const { pairWalletConnectUri, setWcTransportFactory, wcSessions } = await import("./src/state/walletConnect");
-  const uri = "WC:disabled-test";
-  let calls = 0;
-  setWcTransportFactory(() => {
-    calls += 1;
-    return { send: () => {}, close: () => {} };
-  });
+  const { activeTab, dappsStack } = await import("./src/state/navigation");
+  const { addWatchOnlyWallet, bootstrapWallet } = await import("./src/state/wallet");
+  const { FresnicaBridge } = await import("fresnica/native");
+
+  const sent: string[] = [];
+  setWcTransportFactory(() => ({
+    send: (p) => sent.push(p),
+    close: () => {},
+  }));
   try {
-    expect(handleIncomingDeepLink(uri)).toBe(false);
-    expect(pendingWcPairUri()).toBe(null);
-    let error: unknown;
-    try {
-      await pairWalletConnectUri(uri);
-    } catch (caught) {
-      error = caught;
-    }
-    expect((error as Error)?.message).toBe("walletconnect-disabled");
-    expect(calls).toBe(0);
+    await bootstrapWallet();
+    addWatchOnlyWallet(WATCH_ADDRESS, "WcWatch");
+
+    const topic = "a".repeat(64);
+    const sym = "b".repeat(64);
+    const uri = `wc:${topic}@2?relay-protocol=irn&symKey=${sym}`;
+    dappsStack.setRoutes(["dapps", "dapp-browser"]);
+    activeTab.set("settings");
+    routeGlobalScan(uri, {
+      openSite: () => { throw new Error("WC is not a website"); },
+      invalidSite: () => { throw new Error("WC must reach pairing"); },
+      unsupported: () => { throw new Error("WC is enabled in NSH"); },
+      send: () => { throw new Error("WC is not a payment"); },
+      pair: (value) => { expect(handleIncomingDeepLink(value)).toBe(true); },
+    });
+    expect(activeTab()).toBe("dapps");
+    expect(dappsStack.routes()).toEqual(["dapps"]);
+    expect(pendingWcPairUri()).toBe(uri);
+    expect(sent).toEqual([]);
     expect(wcSessions()).toEqual([]);
+    pendingWcPairUri.set(null);
+
+    await pairWalletConnectUri(uri);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(wcSessions()).toEqual([]);
+
+    const b = new FresnicaBridge();
+    const peerKp = JSON.parse(b.wcGenerateKeypair()) as { secretHex: string; publicHex: string };
+    const proposalPayload = JSON.stringify({
+      id: 99,
+      jsonrpc: "2.0",
+      method: "wc_sessionPropose",
+      params: {
+        proposer: { publicKey: peerKp.publicHex, metadata: { name: "Demo DEX", url: "https://dex.example" } },
+        requiredNamespaces: { stellar: { chains: ["stellar:testnet"] } },
+      },
+    });
+    const env = b.wcEncryptEnvelope(sym, proposalPayload, "");
+    handleRelayFrame(JSON.stringify({ method: "irn_subscription", params: { data: { topic, message: env } } }));
+    expect(wcPendingProposal()?.peerName).toBe("Demo DEX");
+    expect(wcSessions()).toEqual([]);
+
+    const sess = approveWcProposal(wcPendingProposal()!);
+    expect(sess.peerName).toBe("Demo DEX");
+    expect(wcSessions().some((s) => s.topic === topic)).toBe(true);
+
+    disconnectWcSession(topic);
+    expect(wcSessions().some((s) => s.topic === topic)).toBe(false);
   } finally {
     setWcTransportFactory(null);
   }
@@ -1657,8 +1705,8 @@ test("Scanning a site only navigates; invalid URLs do not navigate or become pay
   routeGlobalScan("http://scan.example", handlers);
   routeGlobalScan("https://", handlers);
   routeGlobalScan(WATCH_ADDRESS, handlers);
-  routeGlobalScan(" WC:disabled-test ", handlers);
-  expect(events).toEqual(["visit https://scan.example/route?tab=1", "invalid", "invalid", "send", "unsupported"]);
+  routeGlobalScan(" WC:pairing-route-test ", handlers);
+  expect(events).toEqual(["visit https://scan.example/route?tab=1", "invalid", "invalid", "send", "pair"]);
 });
 
 test("Private sheet body waits for the native window and ignores late responses after close", async () => {

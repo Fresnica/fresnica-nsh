@@ -1,6 +1,6 @@
-// Match Fresnica Mobile: WalletConnect is not shipped as an enabled entry point.
-// Keep the implementation and saved data intact for a future deliberate rollout.
-export const WALLET_CONNECT_ENABLED: boolean = false;
+// Fresnica NSH keeps its baseline WalletConnect v2 entry points enabled.
+// Pairing discovers a proposal; only explicit approval creates a session.
+export const WALLET_CONNECT_ENABLED: boolean = true;
 
 export function isWalletConnectUri(value: string): boolean {
   return /^wc:/i.test(value.trim());

@@ -17,7 +17,7 @@ import { Share } from "nsh-extra";
 import { BackHandler } from "nsh/mobile";
 import { t } from "../i18n";
 import { pendingWcPairUri } from "../state/deepLink";
-import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
+import { WALLET_CONNECT_ENABLED, isWalletConnectUri } from "../core/walletConnectPolicy";
 import { createDappBackNavigation } from "../core/dappBackNavigation";
 import { createDappSigningLifetime } from "../core/dappSigningLifetime";
 import {
@@ -295,6 +295,7 @@ export function DappDiscoverScreen() {
   const category = signal("All");
   const addOpen = signal(false);
   const scannerOpen = signal(false);
+  const scanningWc = signal(false);
   const originInput = signal("https://app.stellar.org");
   const originError = signal<string | null>(null);
   const wcOpen = signal(false);
@@ -757,7 +758,11 @@ export function DappDiscoverScreen() {
               label={t("wc.pairScanQr")}
               variant="secondary"
               icon="scanLine"
-              onPress={() => { wcOpen.set(false); scannerOpen.set(true); }}
+              onPress={() => {
+                wcOpen.set(false);
+                scanningWc.set(true);
+                scannerOpen.set(true);
+              }}
             />
           </View>
         </View>
@@ -976,9 +981,22 @@ export function DappDiscoverScreen() {
 
       <QrScannerSheet
         open={scannerOpen()}
-        title={t("dapps.scanQrTitle")}
-        onClose={() => scannerOpen.set(false)}
+        title={t(scanningWc() ? "wc.pairScanQr" : "dapps.scanQrTitle")}
+        onClose={() => {
+          scannerOpen.set(false);
+          if (scanningWc()) {
+            scanningWc.set(false);
+            wcOpen.set(true);
+          }
+        }}
         onDecoded={(raw: string) => {
+          const pairingUri = WALLET_CONNECT_ENABLED && isWalletConnectUri(raw);
+          if (pairingUri || scanningWc()) {
+            wcUriInput.set(pairingUri ? raw.trim() : "");
+            wcError.set(pairingUri ? null : t("wc.invalidUri"));
+            wcOpen.set(true);
+            return;
+          }
           originInput.set(raw);
           addOpen.set(true);
         }}

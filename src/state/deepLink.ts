@@ -4,6 +4,7 @@ import { WALLET_CONNECT_ENABLED, isWalletConnectUri } from "../core/walletConnec
 import { t } from "../i18n";
 import {
   activeTab,
+  dappsStack,
   homeStack,
   sendPrefillUri,
   settingsStack,
@@ -31,6 +32,12 @@ const ALLOWED_FRESNICA_ROUTES = new Set(["send", "receive", "swap", "dapps", "se
 let queuedUrls: string[] = [];
 let listenerStop: (() => void) | null = null;
 
+/** Bring the proposal review into view without granting access. */
+export function showWalletConnectApprovalRoute(): void {
+  dappsStack.popToRoot();
+  activeTab.set("dapps");
+}
+
 /** Processes a single untrusted OS link (`web+stellar:`, `wc:`, `fresnica://`). */
 export function handleIncomingDeepLink(rawUrl: string): boolean {
   const url = (rawUrl || "").trim();
@@ -51,7 +58,7 @@ export function handleIncomingDeepLink(rawUrl: string): boolean {
   const lower = url.toLowerCase();
   if (isWalletConnectUri(url)) {
     pendingWcPairUri.set(url);
-    activeTab.set("dapps");
+    showWalletConnectApprovalRoute();
     return true;
   }
 
