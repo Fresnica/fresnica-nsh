@@ -523,7 +523,7 @@ test("15. Biometric / SecureStorage system_auth enrollment and revocation via Ac
   expect(secText).toContain("Change passphrase");
 });
 
-test("16. Unified Scan QR Sheet opens from Send with Album fallback and zero Camera Photo QR duplicate", async () => {
+test("16. Scanner footer exposes torch and album accessibly without text buttons", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "ScanWallet");
@@ -535,9 +535,32 @@ test("16. Unified Scan QR Sheet opens from Send with Album fallback and zero Cam
   await app.press("Scan QR");
   const sheetText = app.texts().join("\n");
   expect(sheetText).toContain("Scan Payment QR");
-  expect(sheetText).toContain("Choose from Album");
+  expect(sheetText).not.toContain("Choose from Album");
+  expect(app.accessibility("label:Choose from Album")).not.toBeNull();
+  await app.waitFor("label:Turn torch on");
+  expect(app.layout("label:Turn torch on")!.x).toBeLessThan(app.layout("label:Choose from Album")!.x);
+  await app.press("label:Turn torch on");
+  expect(app.accessibility("label:Turn torch off")?.pressed).toBe("true");
+  const lit = await app.fake("nsh-scanner/camera", "views", []) as { torch: boolean }[];
+  expect(lit.some((v) => v.torch)).toBe(true);
   await app.press("Dismiss");
-  expect(app.texts().join("\n")).not.toContain("Choose from Album");
+  expect(app.accessibility("label:Choose from Album")).toBeNull();
+  await app.press("Scan QR");
+  await app.waitFor("label:Turn torch on");
+  const relit = await app.fake("nsh-scanner/camera", "views", []) as { torch: boolean }[];
+  expect(relit.some((v) => v.torch)).toBe(false);
+});
+
+test("Sensitive scanner footer is camera-only and omits unsupported torch", async () => {
+  const app = await open("./App.tsx");
+  await app.fake("nsh-scanner/camera", "device", [{ torch: false }]);
+  await app.press("Import recovery phrase");
+  await app.press("Scan QR");
+  const views = await app.fake("nsh-scanner/camera", "views", []) as { running: boolean }[];
+  expect(views.some((v) => v.running)).toBe(true);
+  expect(app.accessibility("label:Turn torch on")).toBeNull();
+  expect(app.accessibility("label:Choose from Album")).toBeNull();
+  expect(app.accessibility("label:Dismiss")).not.toBeNull();
 });
 
 test("17. Valuation computes exact BigInt fiat estimates, switches USD/EUR/CNY, and masks in Discreet mode", async () => {

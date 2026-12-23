@@ -11,10 +11,11 @@ test("Send camera ignores ambiguous frames and fills only the unique destination
   await app.press("Add watch-only account");
   await app.press("Send");
   await app.press("Scan QR");
-  await app.waitFor("Choose from Album");
+  await app.waitFor("Scan Payment QR");
+  expect(app.accessibility("label:Choose from Album")).not.toBeNull();
 
   await app.fake("nsh-scanner/camera", "show", [[{ rawValue: a }, { rawValue: b }]]);
-  expect(app.texts().join("\n")).toContain("Choose from Album");
+  expect(app.accessibility("label:Choose from Album")).not.toBeNull();
   await app.fake("nsh-scanner/camera", "show", [[]]);
   await app.fake("nsh-scanner/camera", "show", [[{ rawValue: b }]]);
   await app.press("Continue");
@@ -27,7 +28,7 @@ test("Sensitive import scanner is camera-only and never auto-imports", async () 
   await app.press("Import recovery phrase");
   await app.press("Scan QR");
   await app.waitFor("Dismiss");
-  expect(app.texts().join("\n")).not.toContain("Choose from Album");
+  expect(app.accessibility("label:Choose from Album")).toBeNull();
   await app.fake("nsh-scanner/camera", "show", [[{ rawValue: "https://example.test/" }]]);
   await app.waitFor("Enter 12, 15, 18, 21 or 24 recovery words, separated by spaces.");
   expect(app.value("Recovery phrase (12 or 24 words)")).toBe("");
