@@ -1347,13 +1347,20 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
   }
 }
 
-export function createProtectedWallet(nameInput: string, passcode: string): boolean {
+export type NewMnemonicWordCount = "24" | "12";
+export const DEFAULT_NEW_MNEMONIC_WORD_COUNT: NewMnemonicWordCount = "24";
+
+export function createProtectedWallet(
+  nameInput: string,
+  passcode: string,
+  wordCount: NewMnemonicWordCount = DEFAULT_NEW_MNEMONIC_WORD_COUNT,
+): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
     const label = nameInput.trim() || defaultWalletName("Wallet");
     const res = JSON.parse(
-      getBridge().createMnemonicWallet(network(), label, passcode),
+      getBridge().createMnemonicWallet(network(), label, passcode, Number(wordCount)),
     ) as { wallet: WalletSummary; phrase: string };
     lastCreatedMnemonic.set({
       name: res.wallet.name,

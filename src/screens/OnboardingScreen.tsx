@@ -4,6 +4,8 @@ import {
   addWatchOnlyWallet,
   appTheme,
   createProtectedWallet,
+  DEFAULT_NEW_MNEMONIC_WORD_COUNT,
+  type NewMnemonicWordCount,
   deriveHdWallet,
   importMnemonicWallet,
   importSecretWallet,
@@ -21,6 +23,7 @@ import {
   GroupedCard,
   ListRow,
   SectionTitle,
+  SegmentedControl,
   SettingsIconTile,
   StatusPill,
   SubpageHeader,
@@ -68,6 +71,7 @@ export function OnboardingScreen(props: {
   const secretInput = signal("");
   const passcodeInput = signal("");
   const hdIndexInput = signal("1");
+  const mnemonicWordCount = signal<NewMnemonicWordCount>(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
 
   const resetInputs = () => {
     labelInput.set("");
@@ -75,6 +79,7 @@ export function OnboardingScreen(props: {
     phraseInput.set("");
     secretInput.set("");
     passcodeInput.set("");
+    mnemonicWordCount.set(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
   };
 
   const finish = () => {
@@ -133,11 +138,20 @@ export function OnboardingScreen(props: {
                   icon="shieldCheck"
                   text={t("onboarding.createNotice")}
                 />
+                <SegmentedControl<NewMnemonicWordCount>
+                  accessibilityLabel={t("accounts.add.create.recoveryPhraseLength")}
+                  options={[
+                    { id: "24", label: t("accounts.add.create.words24") },
+                    { id: "12", label: t("accounts.add.create.words12") },
+                  ]}
+                  selected={mnemonicWordCount()}
+                  onSelect={(count) => mnemonicWordCount.set(count)}
+                />
                 <FresnicaButton
-                  label={t("onboarding.generate12")}
+                  label={t("accounts.add.create.generateAction")}
                   icon="plus"
                   onPress={() => {
-                    if (createProtectedWallet(labelInput(), passcodeInput())) finish();
+                    if (createProtectedWallet(labelInput(), passcodeInput(), mnemonicWordCount())) finish();
                   }}
                 />
               </FresnicaCard>

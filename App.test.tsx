@@ -46,14 +46,14 @@ const TEST_MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 // The generated test phrase stays within this headless session. Do not include it in assertions or logs.
-function readGeneratedTestWords(app: App): string[] {
+function readGeneratedTestWords(app: App, count: 12 | 24 = 24): string[] {
   const rendered = app.texts();
-  const words = Array.from({ length: 12 }, (_, i) => {
+  const words = Array.from({ length: count }, (_, i) => {
     const index = rendered.indexOf(`${i + 1}.`);
     return index === -1 ? undefined : rendered[index + 1];
   });
-  if (!words.every(word => word && /^[a-z]+$/.test(word))) {
-    throw new Error("Expected the twelve numbered recovery words");
+  if (rendered.includes(`${count + 1}.`) || !words.every(word => word && /^[a-z]+$/.test(word))) {
+    throw new Error(`Expected exactly ${count} numbered recovery words`);
   }
   return words as string[];
 }
@@ -98,12 +98,12 @@ test("2. validates Stellar addresses and saves watch-only wallets in fresnica-cl
   expect(rendered).toContain("Read-only");
 });
 
-test("3. creates 12-word wallet, rejects wrong passcode, and signs SEP-53 via Markets", async () => {
+test("3. creates a wallet, rejects wrong passcode, and signs SEP-53 via Markets", async () => {
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "Primary Signer");
   await app.type("Passcode", "pass-1234");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
   const homeTexts = app.texts().join("\n");
   expect(homeTexts).toContain("Primary Signer");
   expect(homeTexts).toContain("Recovery phrase backup pending");
@@ -125,7 +125,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.press("Create new wallet");
   await app.type("Wallet name", "Lifecycle Wallet");
   await app.type("Passcode", "pass-1111");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
   await app.press("Verify backup");
   const words = readGeneratedTestWords(app);
   const labels = app.texts().filter(value => /^Word #\d+$/.test(value));
@@ -307,7 +307,7 @@ test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending b
   await app.press("Create new wallet");
   await app.type("Wallet name", "BackupWallet");
   await app.type("Passcode", "backup-123");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
 
   await app.press("Verify backup");
   const labels1 = app.texts().filter((t) => /^Word #\d+$/.test(t));
@@ -322,20 +322,13 @@ test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending b
   await app2.press("Create new wallet");
   await app2.type("Wallet name", "BackupWallet2");
   await app2.type("Passcode", "backup-123");
-  await app2.press("Generate 12-word wallet");
+  await app2.press("12 words");
+  await app2.press("Generate");
 
   await app2.press("Verify backup");
   const labels2 = app2.texts().filter((t) => /^Word #\d+$/.test(t));
   expect(labels2.length).toBe(3);
-  const allNodes2 = app2.texts();
-  const words2: string[] = [];
-  for (let i = 0; i < allNodes2.length - 1; i++) {
-    const m = /^(\d+)\.$/.exec(allNodes2[i]!.trim());
-    if (m) {
-      words2[parseInt(m[1]!, 10) - 1] = allNodes2[i + 1]!.trim();
-    }
-  }
-  expect(words2.length).toBe(12);
+  const words2 = readGeneratedTestWords(app2, 12);
   for (const lbl of labels2) {
     const idx = parseInt(lbl.replace("Word #", ""), 10) - 1;
     await app2.type(lbl, words2[idx]!);
@@ -369,7 +362,7 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
   await app.press("Create new wallet");
   await app.type("Wallet name", "LockedWallet");
   await app.type("Passcode", "lock-4321");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
 
   await app.press("Settings");
   await app.press("Security");
@@ -422,7 +415,7 @@ test("15. Biometric / SecureStorage system_auth enrollment and revocation via Ac
   await app.press("Create new wallet");
   await app.type("Wallet name", "BioWallet");
   await app.type("Passcode", "bio-pass-1");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
 
   await app.press("Settings");
   await app.press("Security");
@@ -509,7 +502,7 @@ test("18. Reprotect preserves biometric enrollment and Biometric Transaction Sig
   await app.press("Create new wallet");
   await app.type("Wallet name", "BioPreserve");
   await app.type("Passcode", "oldpass-1");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
 
   await app.press("Settings");
   await app.press("Security");
@@ -534,7 +527,7 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   await app.press("Create new wallet");
   await app.type("Wallet name", "DeferWallet");
   await app.type("Passcode", "defer-123");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
   await app.press("Verify backup");
   const originalWords = readGeneratedTestWords(app);
   await app.press("Dismiss");
@@ -556,7 +549,7 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   await app.clear("Passcode");
   await app.type("Passcode", "defer-123");
   await app.press("Confirm");
-  const displayed = app.texts().map(value => value.trim()).find(value => value.split(/\s+/u).length === 12 && /^[a-z ]+$/.test(value));
+  const displayed = app.texts().map(value => value.trim()).find(value => value.split(/\s+/u).length === originalWords.length && /^[a-z ]+$/.test(value));
   if (!displayed) throw new Error("Recovered phrase not shown");
   expect(displayed === originalWords.join(" ")).toBe(true);
   const words = displayed.split(/\s+/u);
@@ -576,7 +569,7 @@ test("20. Background lifecycle shows privacy cover and respects grace period on 
   await app.press("Create new wallet");
   await app.type("Wallet name", "PrivacyWallet");
   await app.type("Passcode", "lock-7777");
-  await app.press("Generate 12-word wallet");
+  await app.press("Generate");
 
   await app.press("Settings");
   await app.press("Security");

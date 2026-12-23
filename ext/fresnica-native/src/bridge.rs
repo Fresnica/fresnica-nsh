@@ -897,14 +897,20 @@ impl FresnicaBridge {
         serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
     }
 
-    /// Generates a new 12-word mnemonic wallet protected with `passcode` via `fresnica-client`.
+    /// Generates a new 12- or 24-word mnemonic wallet protected with `passcode` via `fresnica-client`.
     pub fn create_mnemonic_wallet(
         &self,
         network: String,
         name: String,
         passcode: String,
+        word_count: u32,
     ) -> Result<String, String> {
         let passcode = Zeroizing::new(passcode);
+        let strength = match word_count {
+            12 => 128,
+            24 => 256,
+            _ => return Err("invalid-mnemonic-word-count".to_owned()),
+        };
         let storage = WalletStorage::new(&self.inner.home)?;
         let (mut record, phrase) = create_mnemonic_record(
             name.trim(),
@@ -912,7 +918,7 @@ impl FresnicaBridge {
             "",
             0,
             "english",
-            128,
+            strength,
             passcode.as_str(),
         )?;
         store_backup_state(&mut record, false);
@@ -4028,11 +4034,12 @@ mod tests {
                 "testnet".to_owned(),
                 "MainWallet".to_owned(),
                 "pass-123".to_owned(),
+                24,
             )
             .unwrap();
         let w_val: serde_json::Value = serde_json::from_str(&w_json).unwrap();
         assert_eq!(w_val["wallet"]["name"], "MainWallet");
-        assert_eq!(w_val["phrase"].as_str().unwrap().split_whitespace().count(), 12);
+        assert_eq!(w_val["phrase"].as_str().unwrap().split_whitespace().count(), 24);
 
         assert!(
             b.verify_wallet_passcode(
@@ -4110,6 +4117,7 @@ mod tests {
                 "testnet".to_owned(),
                 "Src".to_owned(),
                 "init-1234".to_owned(),
+                24,
             )
             .unwrap(),
         )
@@ -4186,6 +4194,7 @@ mod tests {
                 "testnet".to_owned(),
                 "Root".to_owned(),
                 "hd-pass-1".to_owned(),
+                24,
             )
             .unwrap(),
         )
@@ -4239,6 +4248,7 @@ mod tests {
             "testnet".to_owned(),
             "BioWallet".to_owned(),
             "bio-pass-1".to_owned(),
+            24,
         )
         .unwrap();
 
@@ -4295,6 +4305,7 @@ mod tests {
                 "testnet".to_owned(),
                 "BioTxWallet".to_owned(),
                 "old-pass-1".to_owned(),
+                24,
             )
             .unwrap(),
         )
@@ -4408,6 +4419,7 @@ mod tests {
             "mainnet".to_owned(),
             "Primary".to_owned(),
             "pass-shared-123".to_owned(),
+            24,
         )
         .unwrap();
 
@@ -4721,7 +4733,7 @@ mod tests {
     fn rust_session_lock_gate_blocks_signing_and_reveal() {
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
-        b.create_mnemonic_wallet("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned())
+        b.create_mnemonic_wallet("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned(), 24)
             .unwrap();
         assert!(!b.is_session_locked());
         b.set_app_lock_enabled(true);
@@ -4759,7 +4771,7 @@ mod tests {
 
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
-        b.create_mnemonic_wallet("testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned())
+        b.create_mnemonic_wallet("testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned(), 24)
             .unwrap();
         let net_id: [u8; 32] = Sha256::digest(b"Test SDF Network ; September 2015").into();
         let pre = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
