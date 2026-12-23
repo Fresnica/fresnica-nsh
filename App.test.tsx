@@ -1556,6 +1556,7 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
   let delivery = 1;
   let connections = 0;
   let candidateTopic: string | undefined;
+  let secondTopic: string | undefined;
   const drain = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
   const respond = (id: string, result: unknown) => receive(JSON.stringify({ id, jsonrpc: "2.0", result }));
   const packet = (topic: string, symKey: string, payload: object) => receive(JSON.stringify({
@@ -1681,12 +1682,22 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
     packet(derivedTopic, sessionKey, request);
     await drain();
     expect(wcPendingSign()).toBe(null);
+    // Load a second saved session for the exact same signer before reconnecting.
+    const secondKey = "c".repeat(64);
+    const otherTopic = b.wcSessionTopic(secondKey);
+    secondTopic = otherTopic;
+    getBridge().wcSaveSession(otherTopic, JSON.stringify({
+      ...session, topic: otherTopic, symKeyHex: secondKey, peerName: "Second fixture dApp",
+    }));
     const sessionSubs = sent.filter((message) =>
       message.method === "irn_subscribe" && message.params?.topic === derivedTopic).length;
+    const receiveRetired = receive;
+    const framesBeforeReconnect = sent.length;
     closeSocket();
     await drain();
     expect(wcRelayState()).toBe("reconnecting");
     expect(wcRelayConnected()).toBe(false);
+    loadWcSessions();
     await new Promise((resolve) => setTimeout(resolve, 1));
     await drain();
     expect(connections).toBe(2);
@@ -1697,15 +1708,56 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
     expect(sent.filter((message) => message.method === "irn_subscribe" &&
       message.params?.topic === derivedTopic).length).toBe(sessionSubs + 1);
     expect(wcRelayConnected()).toBe(false);
+    const secondSub = sent.slice(framesBeforeReconnect).find((message) =>
+      message.method === "irn_subscribe" && message.params?.topic === otherTopic)!;
+    expect(secondSub).toBeDefined();
     respond(newSub.id, `sub-${derivedTopic}`);
     await drain();
-    expect(wcRelayConnected()).toBe(true);
-    packet(derivedTopic, sessionKey, request);
+    expect(wcRelayConnected()).toBe(false);
+
+    // A delivery for an obsolete socket cannot become eligible on the new socket.
+    const staleDelivery = String(delivery++);
+    const beforeStaleDelivery = sent.length;
+    receiveRetired(JSON.stringify({
+      id: staleDelivery, jsonrpc: "2.0", method: "irn_subscription",
+      params: { id: `sub-${derivedTopic}`, data: {
+        topic: derivedTopic, message: b.wcEncryptEnvelope(sessionKey, JSON.stringify({ ...request, id: 104 }), ""),
+      } },
+    }));
+    await drain();
+    expect(sent.slice(beforeStaleDelivery).some((frame) => frame.id === staleDelivery)).toBe(false);
+    expect(wcPendingSign()).toBe(null);
+
+    packet(derivedTopic, sessionKey, request); // durable duplicate after reconnect
     await drain();
     expect(wcPendingSign()).toBe(null);
+    const activeDelivery = String(delivery);
+    const beforeActiveDelivery = sent.length;
     packet(derivedTopic, sessionKey, { ...request, id: 102 });
     await drain();
-    expect(wcPendingSign()?.id).toBe(102);
+    expect(sent.slice(beforeActiveDelivery).some((frame) => frame.id === activeDelivery && !frame.method)).toBe(true);
+    const early = wcPendingSign();
+    expect(early?.id).toBe(102);
+    expect(getBridge().wcClaimSessionRequest(derivedTopic, "102", String(session.expiresAtSecs))).toBe("duplicate");
+    const earlyDecline = respondWcSignRequest(early!, null);
+    await drain();
+    const earlyFrame = sent.filter((frame) => frame.params?.tag === 1109).at(-1)!;
+    expect(earlyFrame).not.toBe(declineFrame);
+    respond(earlyFrame.id, true);
+    await earlyDecline;
+
+    respond(secondSub.id, `sub-${otherTopic}`);
+    await drain();
+    expect(wcRelayConnected()).toBe(true);
+    packet(derivedTopic, sessionKey, { ...request, id: 102 });
+    await drain();
+    expect(wcPendingSign()).toBe(null);
+    packet(otherTopic, secondKey, { ...request, id: 103 });
+    await drain();
+    expect(wcPendingSign()?.topic).toBe(otherTopic);
+    getBridge().wcRemoveSession(otherTopic);
+    loadWcSessions();
+    expect(wcPendingSign()).toBe(null);
 
     disconnectWcSession(derivedTopic);
     expect(wcPendingSign()).toBe(null);
@@ -1723,6 +1775,7 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
     await new Promise((resolve) => setTimeout(resolve, 1));
     expect(connections).toBe(2);
   } finally {
+    if (secondTopic) getBridge().wcRemoveSession(secondTopic);
     if (candidateTopic) disconnectWcSession(candidateTopic);
     setWcTransportFactory(null);
   }

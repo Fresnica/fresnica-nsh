@@ -60,11 +60,18 @@ function wcSignerMatches(session: WcSession): boolean {
     signer.name === session.walletName && signer.address === session.walletAddress;
 }
 
+// Aggregate relay status is for display/backoff. An already acknowledged
+// session remains usable while another authorized topic is resubscribing.
+function canUseWcSignSession(session: WcSession, relay: WcRelay): boolean {
+  return activeTransport === relay && relay.hasAcknowledgedSubscription(session.topic) &&
+    wcSessions().includes(session) && session.expiresAtSecs > nowSecs() && wcSignerMatches(session);
+}
+
 export function isWcSignRequestCurrent(req: WcPendingSignRequest): boolean {
   const bound = requestBindings.get(req);
-  return !!bound && wcPendingSign() === req && wcSessions().includes(bound.session) &&
-    activeTransport === bound.relay && bound.relay.isOpen && wcRelayConnected() && bound.epoch === walletSigningEpoch() &&
-    wcSignerMatches(bound.session) && reviewAuthorizationRemaining(req.authorization, Date.now(), performance.now()) > 0;
+  return !!bound && wcPendingSign() === req && bound.epoch === walletSigningEpoch() &&
+    canUseWcSignSession(bound.session, bound.relay) &&
+    reviewAuthorizationRemaining(req.authorization, Date.now(), performance.now()) > 0;
 }
 
 function publishWcSignOutcome(
@@ -73,7 +80,7 @@ function publishWcSignOutcome(
   id: number,
   outcome: { result: { signedXDR: string } } | { error: { code: number; message: string } },
 ): Promise<void> {
-  if (activeTransport !== relay || !wcRelayConnected() || !wcSessions().includes(session)) {
+  if (!canUseWcSignSession(session, relay)) {
     return Promise.resolve();
   }
   try {
@@ -88,7 +95,7 @@ function publishWcSignOutcome(
 
 function receiveWcSignRequest(session: WcSession, id: number, params: Record<string, unknown> | undefined): void {
   const relay = activeTransport;
-  if (!relay || !wcRelayConnected() || !Number.isSafeInteger(id) || id < 0) return;
+  if (!relay || !canUseWcSignSession(session, relay) || !Number.isSafeInteger(id) || id < 0) return;
   const now = Date.now();
   const sessionExpiryMs = session.expiresAtSecs * 1000;
   if (!Number.isSafeInteger(sessionExpiryMs) || sessionExpiryMs <= now) return;
