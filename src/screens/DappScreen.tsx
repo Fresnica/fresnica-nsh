@@ -31,6 +31,7 @@ import {
   pairWalletConnectUri,
   rejectWcProposal,
   respondWcSignRequest,
+  wcApproving,
   wcConnecting,
   wcPendingProposal,
   wcPendingSign,
@@ -749,7 +750,7 @@ export function DappDiscoverScreen() {
               onPress={() => {
                 void pairWalletConnectUri(wcUriInput())
                   .then(() => { wcOpen.set(false); wcUriInput.set(""); })
-                  .catch(() => wcError.set(t("wc.invalidUri")));
+                  .catch((error: unknown) => wcError.set(error instanceof Error ? error.message : t("wc.relayError")));
               }}
             />
           </View>
@@ -773,7 +774,7 @@ export function DappDiscoverScreen() {
         title={t("wc.proposalTitle")}
         onClose={() => {
           const prop = wcPendingProposal();
-          if (prop) rejectWcProposal(prop);
+          if (prop) void rejectWcProposal(prop).catch(() => statusBanner.set(t("wc.relayError")));
         }}
       >
         <If when={wcPendingProposal()}>
@@ -787,10 +788,16 @@ export function DappDiscoverScreen() {
               </Text>
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <FresnicaButton label={t("wc.reject")} variant="secondary" onPress={() => rejectWcProposal(prop())} />
+                  <FresnicaButton label={t("wc.reject")} variant="secondary" disabled={wcApproving()} onPress={() => {
+                    void rejectWcProposal(prop()).catch(() => statusBanner.set(t("wc.relayError")));
+                  }} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <FresnicaButton label={t("wc.approve")} onPress={() => approveWcProposal(prop())} />
+                  <FresnicaButton label={t("wc.approve")} disabled={wcApproving()} onPress={() => {
+                    void approveWcProposal(prop()).catch((error: unknown) =>
+                      statusBanner.set(error instanceof Error ? error.message : t("wc.relayError")),
+                    );
+                  }} />
                 </View>
               </View>
             </View>

@@ -1434,7 +1434,7 @@ export function ConnectedDappsPage() {
                       wcUri.set("");
                       showWalletConnectApprovalRoute();
                     })
-                    .catch(() => wcErr.set(t("wc.invalidUri")));
+                    .catch((error: unknown) => wcErr.set(error instanceof Error ? error.message : t("wc.relayError")));
                 }}
               />
             </View>

@@ -1540,30 +1540,37 @@ test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lo
   expect(txt).toContain("Memo (TEXT)");
 });
 
-test("47. WalletConnect v2 route, explicit consent, and persistence work with a mock relay", async () => {
+test("47. WalletConnect separates socket, pairing subscription, consent and peer settlement", async () => {
   const {
-    approveWcProposal,
-    disconnectWcSession,
-    handleRelayFrame,
-    pairWalletConnectUri,
-    setWcTransportFactory,
-    wcPendingProposal,
-    wcSessions,
+    approveWcProposal, disconnectWcSession, pairWalletConnectUri, setWcTransportFactory,
+    wcPendingProposal, wcRelayConnected, wcSessions,
   } = await import("./src/state/walletConnect");
   const { handleIncomingDeepLink, pendingWcPairUri } = await import("./src/state/deepLink");
   const { activeTab, dappsStack } = await import("./src/state/navigation");
-  const { addWatchOnlyWallet, bootstrapWallet } = await import("./src/state/wallet");
-  const { FresnicaBridge } = await import("fresnica/native");
-
-  const sent: string[] = [];
-  setWcTransportFactory(() => ({
-    send: (p) => sent.push(p),
-    close: () => {},
+  const { bootstrapWallet, getBridge, importMnemonicWallet, network } = await import("./src/state/wallet");
+  const sent: Array<{ id: string; method?: string; params?: { topic: string; message?: string; tag?: number } }> = [];
+  const b = new FresnicaBridge();
+  let openSocket = () => {};
+  let receive = (_message: string) => {};
+  let closeSocket = () => {};
+  let delivery = 1;
+  let candidateTopic: string | undefined;
+  const drain = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
+  const respond = (id: string, result: unknown) => receive(JSON.stringify({ id, jsonrpc: "2.0", result }));
+  const packet = (topic: string, symKey: string, payload: object) => receive(JSON.stringify({
+    id: String(delivery++), jsonrpc: "2.0", method: "irn_subscription",
+    params: { id: `sub-${topic}`, data: { topic, message: b.wcEncryptEnvelope(symKey, JSON.stringify(payload), "") } },
   }));
+  setWcTransportFactory((_url, onMessage, onClose, onOpen) => {
+    receive = onMessage;
+    openSocket = onOpen;
+    closeSocket = onClose;
+    return { send: (raw) => sent.push(JSON.parse(raw)), close: () => {} };
+  });
   try {
     await bootstrapWallet();
-    addWatchOnlyWallet(WATCH_ADDRESS, "WcWatch");
-
+    expect(importMnemonicWallet("WalletConnect Fixture", TEST_MNEMONIC, "test-passcode-47")).toBe(true);
+    const chain = network() === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
     const topic = "a".repeat(64);
     const sym = "b".repeat(64);
     const uri = `wc:${topic}@2?relay-protocol=irn&symKey=${sym}`;
@@ -1583,33 +1590,85 @@ test("47. WalletConnect v2 route, explicit consent, and persistence work with a 
     expect(wcSessions()).toEqual([]);
     pendingWcPairUri.set(null);
 
-    await pairWalletConnectUri(uri);
-    expect(sent.length).toBeGreaterThan(0);
+    let paired = false;
+    const pairing = pairWalletConnectUri(uri).then(() => { paired = true; });
+    await drain();
+    expect(sent).toEqual([]);
+    expect(wcRelayConnected()).toBe(false);
+    openSocket();
+    await drain();
+    expect(wcRelayConnected()).toBe(true);
+    expect(sent[0].method).toBe("irn_subscribe");
+    expect(sent[0].params?.topic).toBe(topic);
+    respond("unrelated-relay-id", `sub-${topic}`);
+    await drain();
+    expect(paired).toBe(false);
+    respond(sent[0].id, `sub-${topic}`);
+    await pairing;
     expect(wcSessions()).toEqual([]);
 
-    const b = new FresnicaBridge();
     const peerKp = JSON.parse(b.wcGenerateKeypair()) as { secretHex: string; publicHex: string };
-    const proposalPayload = JSON.stringify({
-      id: 99,
-      jsonrpc: "2.0",
-      method: "wc_sessionPropose",
+    packet(topic, sym, {
+      id: 99, jsonrpc: "2.0", method: "wc_sessionPropose",
       params: {
+        relays: [{ protocol: "irn" }],
         proposer: { publicKey: peerKp.publicHex, metadata: { name: "Demo DEX", url: "https://dex.example" } },
-        requiredNamespaces: { stellar: { chains: ["stellar:testnet"] } },
+        requiredNamespaces: { stellar: { chains: [chain], methods: ["stellar_signXDR"], events: [] } },
       },
     });
-    const env = b.wcEncryptEnvelope(sym, proposalPayload, "");
-    handleRelayFrame(JSON.stringify({ method: "irn_subscription", params: { data: { topic, message: env } } }));
+    await drain();
     expect(wcPendingProposal()?.peerName).toBe("Demo DEX");
     expect(wcSessions()).toEqual([]);
+    expect(sent.filter((message) => message.method === "irn_publish")).toEqual([]);
 
-    const sess = approveWcProposal(wcPendingProposal()!);
-    expect(sess.peerName).toBe("Demo DEX");
-    expect(wcSessions().some((s) => s.topic === topic)).toBe(true);
+    let approved = false;
+    const approval = approveWcProposal(wcPendingProposal()!).then((session) => {
+      approved = true; candidateTopic = session.topic; return session;
+    });
+    await drain();
+    const subscribe = sent.filter((message) => message.method === "irn_subscribe")[1];
+    const derivedTopic = subscribe.params!.topic;
+    expect(derivedTopic).not.toBe(topic);
+    respond(subscribe.id, `sub-${derivedTopic}`);
+    await drain();
+    const proposalResponse = sent.find((message) => message.params?.tag === 1101)!;
+    expect(proposalResponse.params?.topic).toBe(topic);
+    const { plaintext } = JSON.parse(b.wcDecryptEnvelope(sym, proposalResponse.params!.message!));
+    const responderKey = JSON.parse(plaintext).result.responderPublicKey as string;
+    const sessionKey = b.wcDeriveSharedKey(peerKp.secretHex, responderKey);
+    expect(b.wcSessionTopic(sessionKey)).toBe(derivedTopic);
+    respond(proposalResponse.id, true);
+    await drain();
 
-    disconnectWcSession(topic);
-    expect(wcSessions().some((s) => s.topic === topic)).toBe(false);
+    const settleMessage = sent.find((message) => message.params?.tag === 1102)!;
+    expect(settleMessage.params?.topic).toBe(derivedTopic);
+    const settle = JSON.parse(JSON.parse(b.wcDecryptEnvelope(sessionKey, settleMessage.params!.message!)).plaintext);
+    expect(settle.params.namespaces.stellar.methods).toEqual(["stellar_signXDR"]);
+    expect(settle.params.controller.publicKey).toBe(responderKey);
+    respond(settleMessage.id, true);
+    await drain();
+    expect(approved).toBe(false);
+    expect(wcSessions()).toEqual([]);
+    packet(topic, sym, { id: settle.id, jsonrpc: "2.0", result: true });
+    await drain();
+    expect(approved).toBe(false);
+    packet(derivedTopic, sessionKey, { id: settle.id, jsonrpc: "2.0", result: true });
+    const session = await approval;
+    expect(session.topic).toBe(derivedTopic);
+    expect(JSON.parse(getBridge().wcListSessions()).some((record: { topic: string }) => record.topic === derivedTopic)).toBe(true);
+
+    disconnectWcSession(derivedTopic);
+    expect(wcSessions()).toEqual([]);
+    const deletion = sent.find((message) => message.params?.tag === 1112)!;
+    expect(deletion.params?.topic).toBe(derivedTopic);
+    respond(deletion.id, true);
+    await drain();
+    expect(sent.some((message) => message.method === "irn_unsubscribe" && message.params?.topic === derivedTopic)).toBe(true);
+    closeSocket();
+    await drain();
+    expect(wcRelayConnected()).toBe(false);
   } finally {
+    if (candidateTopic) disconnectWcSession(candidateTopic);
     setWcTransportFactory(null);
   }
 });

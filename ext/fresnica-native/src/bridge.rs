@@ -4244,6 +4244,21 @@ impl FresnicaBridge {
         wc::build_relay_auth_jwt(&relay_url, None)
     }
 
+    /// The Fresnica-owned WalletConnect Cloud project identifier, supplied by the app build.
+    pub fn wc_relay_project_id(&self) -> String {
+        option_env!("FRESNICA_WC_PROJECT_ID").unwrap_or("").trim().to_owned()
+    }
+
+    /// Derives the protocol topic by hashing the decoded session symmetric key.
+    pub fn wc_session_topic(&self, sym_key_hex: String) -> Result<String, String> {
+        let bytes = Zeroizing::new(hex::decode(sym_key_hex.trim())
+            .map_err(|_| "Invalid WalletConnect symmetric key".to_owned())?);
+        if bytes.len() != 32 {
+            return Err("Invalid WalletConnect symmetric key".to_owned());
+        }
+        Ok(wc::sha256_topic(&bytes))
+    }
+
     /// Generates an ephemeral X25519 keypair (`{ secretHex, publicHex }`).
     pub fn wc_generate_keypair(&self) -> Result<String, String> {
         let (sk, pk) = wc::generate_x25519_keypair_hex()?;

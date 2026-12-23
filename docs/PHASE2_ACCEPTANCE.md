@@ -71,3 +71,18 @@
 - 原费用按每操作计算，替换费至少为原每操作费的 10 倍，且计入外层操作及当前网络基础费。正式提交前复核状态、序列号、付款账户权限、余额和报价有效期，不因为行情变化擅自提高费用。用户关闭、后台、页面/账户/网络变化时丢弃审阅；失败或取消不重新签署原交易。
 - 已开始提交的外层信封不自动重发。明确拒绝的低费可以重新审阅；结果不确定则追踪原与外层哈希，暂不允许重复加速。按现有网关与节点机制在后续交易历史刷新中核对实际状态。
 - 活动页和设备验收仍需验证：短有效期、用户取消/重试、指纹提示、跨账户/网络切换、不同系统的交易审核，以及正式发布前针对测试环境核对外层与内层结果。未进行链上提交、真机或发布验收。
+
+
+### WalletConnect relay configuration and acceptance
+
+- The native build must receive Fresnica's Reown project ID as
+  `FRESNICA_WC_PROJECT_ID`. Do not use a dApp's or a third-party test project ID.
+  Without a project ID the wallet reports an unconfigured relay and does not open
+  a production socket. Use an injected mock relay for offline verification.
+- Approval requires a matching relay subscription, separate pairing and session
+  topics, a relay publish acknowledgment and the peer's settlement acknowledgment.
+  Sessions from older builds whose topic does not match the stored session key are
+  not reactivated; pair those dApps again.
+- The negotiated namespace currently supports Stellar sign-only. A proposal that
+  requires sign-and-submit or state-change events is not approved as if those
+  features were implemented. No relay mock result proves live interoperability.

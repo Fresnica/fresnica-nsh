@@ -1,8 +1,9 @@
 // Phase 2 P2-7: WalletConnect v2 Sign client over NSH native WebSocket + Rust crypto core.
 import { signal } from "nsh";
 import { WALLET_CONNECT_ENABLED, requireWalletConnectEnabled } from "../core/walletConnectPolicy";
+import { defaultWcRelayConnect, WcRelay, type WcRelayFactory } from "../core/walletConnectRelay";
 import { t } from "../i18n";
-import { getBridge, network, selectedWallet, statusBanner } from "./wallet";
+import { appLocked, getBridge, network, selectedWallet, statusBanner } from "./wallet";
 
 export interface WcSession {
   topic: string;
@@ -35,103 +36,111 @@ export interface WcPendingSignRequest {
   peerUrl: string;
 }
 
-export interface WcRelayTransport {
-  send(payloadJson: string): void;
-  close(): void;
-}
+export type { WcRelayTransport } from "../core/walletConnectRelay";
 
 export const wcSessions = signal<WcSession[]>([]);
 export const wcPendingProposal = signal<WcPendingProposal | null>(null);
 export const wcPendingSign = signal<WcPendingSignRequest | null>(null);
 export const wcConnecting = signal(false);
 export const wcRelayConnected = signal(false);
+export const wcApproving = signal(false);
 
 const DEFAULT_RELAY_URL = "wss://relay.walletconnect.org";
-let activeTransport: WcRelayTransport | null = null;
-let rpcSeq = 1;
-const pairingKeys = new Map<string, { symKeyHex: string; secretHex: string; publicHex: string }>();
-let transportFactory: ((url: string, onMessage: (data: string) => void, onClose: () => void) => WcRelayTransport) | null = null;
+let activeTransport: WcRelay | null = null;
+let rpcSeq = Date.now() * 1000;
+type WcPairing = { symKeyHex: string; expiresAtSecs: number; timer?: ReturnType<typeof setTimeout> };
+const pairingKeys = new Map<string, WcPairing>();
+const PEER_ACK_MS = 300_000;
+const isHexKey = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const nowSecs = () => Math.floor(Date.now() / 1000);
+let transportFactory: WcRelayFactory | null = null;
+let settling: { topic: string; key: string; id: number; finish: (accepted: boolean) => void } | null = null;
 
-/** Injectable relay transport hook used in headless unit tests. */
-export function setWcTransportFactory(
-  factory: ((url: string, onMessage: (data: string) => void, onClose: () => void) => WcRelayTransport) | null,
-): void {
+export function setWcTransportFactory(factory: WcRelayFactory | null): void {
+  activeTransport?.close();
   transportFactory = factory;
 }
 
 export function loadWcSessions(): void {
   if (!WALLET_CONNECT_ENABLED) return;
   try {
-    const raw = getBridge().wcListSessions();
-    wcSessions.set(JSON.parse(raw) as WcSession[]);
+    const b = getBridge();
+    const loaded = JSON.parse(b.wcListSessions()) as WcSession[];
+    const valid = loaded.filter((session) =>
+      isHexKey(session.topic) && isHexKey(session.symKeyHex) && b.wcSessionTopic(session.symKeyHex) === session.topic &&
+      Number.isSafeInteger(session.expiresAtSecs) && session.expiresAtSecs > nowSecs(),
+    );
+    wcSessions.set(valid);
+    if (valid.length) {
+      const relay = ensureRelayConnected();
+      for (const session of valid) void relay.subscribe(session.topic).catch(() => {});
+    }
   } catch {
-    wcSessions.set([]);
+    // A missing project ID or relay failure must not turn stored approvals into fresh pairings.
   }
 }
 
-function defaultConnect(url: string, onMessage: (data: string) => void, onClose: () => void): WcRelayTransport {
-  const ws = new WebSocket(url);
-  ws.onmessage = (ev) => {
-    if (typeof ev.data === "string") onMessage(ev.data);
-  };
-  ws.onclose = () => onClose();
-  ws.onerror = () => onClose();
-  return {
-    send(payloadJson: string) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(payloadJson);
-      }
-    },
-    close() {
-      try {
-        ws.close();
-      } catch {
-        // ignore close errors
-      }
-    },
-  };
+function clearPairing(topic: string): void {
+  const pairing = pairingKeys.get(topic);
+  if (pairing?.timer !== undefined) clearTimeout(pairing.timer);
+  pairingKeys.delete(topic);
+  if (wcPendingProposal()?.topic === topic) wcPendingProposal.set(null);
 }
 
-function ensureRelayConnected(relayUrl = DEFAULT_RELAY_URL): WcRelayTransport {
+function ensureRelayConnected(): WcRelay {
   requireWalletConnectEnabled();
   if (activeTransport) return activeTransport;
-  const jwt = getBridge().wcBuildRelayAuthJwt(relayUrl);
-  const fullUrl = `${relayUrl.replace(/\/$/, "")}/?auth=${encodeURIComponent(jwt)}`;
-  const connect = transportFactory ?? defaultConnect;
-  activeTransport = connect(
-    fullUrl,
-    (msg) => handleRelayFrame(msg),
-    () => {
-      activeTransport = null;
-      wcRelayConnected.set(false);
-    },
-  );
-  wcRelayConnected.set(true);
-  return activeTransport;
-}
-
-function sendIrn(method: string, params: Record<string, unknown>): void {
-  const tr = ensureRelayConnected();
-  tr.send(JSON.stringify({ id: rpcSeq++, jsonrpc: "2.0", method, params }));
-}
-
-export function handleRelayFrame(raw: string): void {
-  if (!WALLET_CONNECT_ENABLED) return;
-  let msg: Record<string, unknown>;
-  try {
-    msg = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return;
+  const b = getBridge();
+  const projectId = b.wcRelayProjectId();
+  if (!transportFactory && !/^[0-9a-f]{32}$/i.test(projectId)) throw new Error(t("wc.relayConfig"));
+  const auth = b.wcBuildRelayAuthJwt(DEFAULT_RELAY_URL);
+  const url = `${DEFAULT_RELAY_URL}/?auth=${encodeURIComponent(auth)}&projectId=${encodeURIComponent(projectId)}`;
+  const connect = transportFactory ?? defaultWcRelayConnect;
+  const relay = new WcRelay(url, connect, (topic, body) => {
+    if (activeTransport === relay) handleRelayMessage(topic, body);
+  }, (connected) => {
+    // Even a synchronous mock close during construction is attributed to the correct socket.
+    void Promise.resolve().then(() => {
+      if (activeTransport !== relay) return;
+      wcRelayConnected.set(connected && relay.isOpen);
+      if (!connected) {
+        activeTransport = null;
+        for (const topic of pairingKeys.keys()) clearPairing(topic);
+        settling?.finish(false);
+        wcPendingSign.set(null);
+      }
+    });
+  });
+  activeTransport = relay;
+  for (const session of wcSessions()) {
+    if (session.expiresAtSecs > nowSecs()) void relay.subscribe(session.topic).catch(() => {});
   }
-  if (msg.method !== "irn_subscription") return;
-  const params = msg.params as { data?: { topic?: string; message?: string } } | undefined;
-  const topic = params?.data?.topic;
-  const envelope = params?.data?.message;
-  if (!topic || !envelope) return;
+  return relay;
+}
 
+export async function publishWcEnvelope(
+  topic: string,
+  message: string,
+  tag: number,
+  ttl = 300,
+  boundRelay?: WcRelay,
+): Promise<void> {
+  if (boundRelay && (boundRelay !== activeTransport || !boundRelay.isOpen)) {
+    throw new Error(t("wc.relayError"));
+  }
+  const relay = boundRelay ?? ensureRelayConnected();
+  if (await relay.request("irn_publish", { topic, message, ttl, tag }) !== true) {
+    throw new Error(t("wc.relayError"));
+  }
+}
+
+function handleRelayMessage(topic: string, envelope: string): void {
+  if (!WALLET_CONNECT_ENABLED || envelope.length > 200_000) return;
   const pairing = pairingKeys.get(topic);
-  const session = wcSessions().find((s) => s.topic === topic);
-  const symKey = pairing?.symKeyHex ?? session?.symKeyHex;
+  const session = wcSessions().find((s) => s.topic === topic && s.expiresAtSecs > nowSecs());
+  const settlingSession = settling?.topic === topic ? settling : null;
+  const symKey = session?.symKeyHex ?? settlingSession?.key ??
+    (pairing && pairing.expiresAtSecs > nowSecs() ? pairing.symKeyHex : undefined);
   if (!symKey) return;
 
   let decoded: { plaintext: string; senderPublicKey?: string };
@@ -144,24 +153,42 @@ export function handleRelayFrame(raw: string): void {
     return;
   }
 
-  let inner: { id?: number; method?: string; params?: Record<string, unknown> };
+  let inner: { jsonrpc?: string; id?: number; method?: string; params?: Record<string, unknown>; result?: unknown };
   try {
     inner = JSON.parse(decoded.plaintext) as typeof inner;
   } catch {
     return;
   }
+  if (!inner || inner.jsonrpc !== "2.0" || !Number.isSafeInteger(inner.id)) return;
+  if (settlingSession && settlingSession.id === inner.id && inner.method === undefined) {
+    settlingSession.finish(inner.result === true);
+    return;
+  }
 
-  if (inner.method === "wc_sessionPropose" && typeof inner.id === "number") {
+  if (inner.method === "wc_sessionPropose" && typeof inner.id === "number" && pairing &&
+      pairing.expiresAtSecs > nowSecs() && !wcPendingProposal() && !wcApproving()) {
     const proposer = (inner.params?.proposer as { publicKey?: string; metadata?: { name?: string; url?: string } }) ?? {};
-    const reqNs = (inner.params?.requiredNamespaces as { stellar?: { chains?: string[] } }) ?? {};
+    const reqNs = inner.params?.requiredNamespaces as Record<string, unknown> | undefined;
+    const stellar = reqNs?.stellar as { chains?: unknown; methods?: unknown; events?: unknown } | undefined;
+    const relays = inner.params?.relays;
+    const supportsIrn = Array.isArray(relays) && relays.some((candidate) => candidate?.protocol === "irn");
+    if (!reqNs || typeof reqNs !== "object" || Object.keys(reqNs).some((key) => key !== "stellar") || !supportsIrn ||
+        !isHexKey(proposer.publicKey) || !Array.isArray(stellar?.chains) || !stellar.chains.length ||
+        !stellar.chains.every((chain) => chain === "stellar:pubnet" || chain === "stellar:testnet") ||
+        !Array.isArray(stellar.methods) || !stellar.methods.includes("stellar_signXDR") ||
+        !stellar.methods.every((method) => method === "stellar_signXDR") ||
+        !Array.isArray(stellar.events) || stellar.events.length !== 0) {
+      void rejectOnPairing(topic, pairing, inner.id, 5100, "Unsupported session namespaces", 1121).catch(() => {});
+      return;
+    }
     wcPendingProposal.set({
       id: inner.id,
       topic,
       symKeyHex: symKey,
-      peerName: proposer.metadata?.name ?? "Stellar dApp",
-      peerUrl: proposer.metadata?.url ?? "",
-      peerPublicKey: proposer.publicKey ?? decoded.senderPublicKey ?? "",
-      requiredChains: reqNs.stellar?.chains ?? ["stellar:testnet"],
+      peerName: typeof proposer.metadata?.name === "string" ? proposer.metadata.name.slice(0, 128) : "Stellar dApp",
+      peerUrl: typeof proposer.metadata?.url === "string" ? proposer.metadata.url.slice(0, 2048) : "",
+      peerPublicKey: proposer.publicKey,
+      requiredChains: stellar.chains as string[],
     });
     return;
   }
@@ -181,63 +208,93 @@ export function handleRelayFrame(raw: string): void {
     return;
   }
 
+  if (inner.method === "wc_sessionPing" && session && activeTransport?.isOpen) {
+    const payload = JSON.stringify({ id: inner.id, jsonrpc: "2.0", result: true });
+    const encoded = getBridge().wcEncryptEnvelope(session.symKeyHex, payload, "");
+    void publishWcEnvelope(topic, encoded, 1115, 30, activeTransport).catch(() => {});
+    return;
+  }
   if (inner.method === "wc_sessionDelete" && session) {
-    void disconnectWcSession(topic);
+    const relay = activeTransport;
+    try {
+      removeWcSession(session.topic);
+      if (relay) {
+        const payload = JSON.stringify({ id: inner.id, jsonrpc: "2.0", result: true });
+        const encoded = getBridge().wcEncryptEnvelope(session.symKeyHex, payload, "");
+        void publishWcEnvelope(topic, encoded, 1113, 86_400, relay).catch(() => {})
+          .finally(() => { void relay.unsubscribe(topic).catch(() => {}); });
+      }
+    } catch {
+      statusBanner.set(t("wc.relayError"));
+    }
   }
 }
 
-/** Parses a `wc:<topic>@2?...` URI, subscribes on the relay, and awaits `wc_sessionPropose`. */
 export async function pairWalletConnectUri(rawUri: string): Promise<void> {
   requireWalletConnectEnabled();
   const b = getBridge();
-  const parsed = JSON.parse(b.wcParseUri(rawUri.trim())) as {
-    topic: string;
-    symKeyHex: string;
-  };
-  wcConnecting.set(true);
+  let parsed: { topic: string; symKeyHex: string; relayProtocol: string; expiryUnix?: number };
   try {
-    const kp = JSON.parse(b.wcGenerateKeypair()) as { secretHex: string; publicHex: string };
-    pairingKeys.set(parsed.topic, {
-      symKeyHex: parsed.symKeyHex,
-      secretHex: kp.secretHex,
-      publicHex: kp.publicHex,
-    });
-    sendIrn("irn_subscribe", { topic: parsed.topic });
+    parsed = JSON.parse(b.wcParseUri(rawUri.trim())) as typeof parsed;
+    if (parsed.relayProtocol !== "irn" || !isHexKey(parsed.topic) || !isHexKey(parsed.symKeyHex) ||
+        (parsed.expiryUnix != null && (!Number.isSafeInteger(parsed.expiryUnix) || parsed.expiryUnix <= nowSecs()))) {
+      throw new Error("Invalid pairing");
+    }
+  } catch {
+    throw new Error(t("wc.invalidUri"));
+  }
+  if (wcConnecting() || wcApproving() || wcPendingProposal() || pairingKeys.size > 0 ||
+      wcSessions().some((session) => session.topic === parsed.topic)) throw new Error(t("wc.relayError"));
+  const relay = ensureRelayConnected();
+  wcConnecting.set(true);
+  const pairing: WcPairing = {
+    symKeyHex: parsed.symKeyHex,
+    expiresAtSecs: Math.min(parsed.expiryUnix ?? nowSecs() + 300, nowSecs() + 300),
+  };
+  pairingKeys.set(parsed.topic, pairing);
+  pairing.timer = setTimeout(() => {
+    clearPairing(parsed.topic);
+    settling?.finish(false);
+    void relay.unsubscribe(parsed.topic).catch(() => {});
+  }, Math.max(0, pairing.expiresAtSecs - nowSecs()) * 1000);
+  try {
+    await relay.subscribe(parsed.topic);
+    if (!relay.isOpen || pairingKeys.get(parsed.topic) !== pairing) throw new Error(t("wc.relayError"));
     statusBanner.set(t("wc.paired"));
+  } catch {
+    clearPairing(parsed.topic);
+    void relay.unsubscribe(parsed.topic).catch(() => {});
+    throw new Error(t("wc.relayError"));
   } finally {
     wcConnecting.set(false);
   }
 }
 
-/** Approves a pending WalletConnect v2 proposal, deriving session symKey and persisting to `redb`. */
-export function approveWcProposal(proposal: WcPendingProposal): WcSession {
+function isCurrentProposal(proposal: WcPendingProposal): boolean {
+  return wcPendingProposal() === proposal && pairingKeys.has(proposal.topic);
+}
+
+export async function approveWcProposal(proposal: WcPendingProposal): Promise<WcSession> {
   requireWalletConnectEnabled();
   const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  const b = getBridge();
-  const pairing = pairingKeys.get(proposal.topic);
   const net = network();
-  const namespaces = JSON.parse(b.wcBuildNamespaces(net, w.address)) as Record<string, unknown>;
+  if (!w || appLocked() || w.walletType.toLowerCase().includes("watch")) throw new Error(t("wallet.errNoWallet"));
+  const chain = net === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
+  if (wcApproving() || !isCurrentProposal(proposal)) throw new Error(t("wc.relayError"));
+  if (proposal.requiredChains.some((candidate) => candidate !== chain)) throw new Error(t("wc.unsupportedChain"));
+  const pairing = pairingKeys.get(proposal.topic);
+  const relay = activeTransport;
+  if (!pairing || pairing.expiresAtSecs <= nowSecs() || !relay?.isOpen) throw new Error(t("wc.relayError"));
 
-  let sessionTopic = proposal.topic;
-  let sessionSym = proposal.symKeyHex;
-  if (pairing && proposal.peerPublicKey) {
-    sessionSym = b.wcDeriveSharedKey(pairing.secretHex, proposal.peerPublicKey);
-    const respPayload = JSON.stringify({
-      id: proposal.id,
-      jsonrpc: "2.0",
-      result: {
-        relay: { protocol: "irn" },
-        responderPublicKey: pairing.publicHex,
-      },
-    });
-    const env = b.wcEncryptEnvelope(proposal.symKeyHex, respPayload, pairing.publicHex);
-    sendIrn("irn_publish", { topic: proposal.topic, message: env, ttl: 300, tag: 1101 });
-    sessionTopic = proposal.topic;
+  const b = getBridge();
+  const kp = JSON.parse(b.wcGenerateKeypair()) as { secretHex: string; publicHex: string };
+  const sessionSym = b.wcDeriveSharedKey(kp.secretHex, proposal.peerPublicKey);
+  const topic = b.wcSessionTopic(sessionSym);
+  if (!isHexKey(topic) || topic === proposal.topic || wcSessions().some((item) => item.topic === topic)) {
+    throw new Error(t("wc.relayError"));
   }
-
   const record: WcSession = {
-    topic: sessionTopic,
+    topic,
     peerName: proposal.peerName,
     peerUrl: proposal.peerUrl,
     walletName: w.name,
@@ -245,38 +302,83 @@ export function approveWcProposal(proposal: WcPendingProposal): WcSession {
     network: net,
     symKeyHex: sessionSym,
     createdAtMs: Date.now(),
-    expiresAtSecs: Math.floor(Date.now() / 1000) + 7 * 86_400,
+    expiresAtSecs: nowSecs() + 7 * 86_400,
   };
-  b.wcSaveSession(record.topic, JSON.stringify(record));
-  wcSessions.set([...wcSessions().filter((s) => s.topic !== record.topic), record]);
+  const refreshContext = () => {
+    if (relay !== activeTransport || !relay.isOpen || !isCurrentProposal(proposal) ||
+        pairing.expiresAtSecs <= nowSecs() || appLocked() || selectedWallet()?.name !== w.name ||
+        selectedWallet()?.address !== w.address || network() !== net) {
+      throw new Error(t("wc.relayError"));
+    }
+  };
+  wcApproving.set(true);
+  let stored = false;
+  try {
+    await relay.subscribe(topic);
+    refreshContext();
+    const result = JSON.stringify({
+      id: proposal.id, jsonrpc: "2.0",
+      result: { relay: { protocol: "irn" }, responderPublicKey: kp.publicHex },
+    });
+    await publishWcEnvelope(proposal.topic, b.wcEncryptEnvelope(pairing.symKeyHex, result, ""), 1101, 300, relay);
+    refreshContext();
 
-  const settlePayload = JSON.stringify({
-    id: rpcSeq++,
-    jsonrpc: "2.0",
-    method: "wc_sessionSettle",
-    params: {
-      relay: { protocol: "irn" },
-      namespaces,
-      expiry: record.expiresAtSecs,
-    },
-  });
-  const settleEnv = b.wcEncryptEnvelope(record.symKeyHex, settlePayload, "");
-  sendIrn("irn_publish", { topic: record.topic, message: settleEnv, ttl: 300, tag: 1102 });
-  wcPendingProposal.set(null);
-  return record;
+    const id = ++rpcSeq;
+    const payload = JSON.stringify({
+      id, jsonrpc: "2.0", method: "wc_sessionSettle",
+      params: {
+        relay: { protocol: "irn" },
+        controller: { publicKey: kp.publicHex, metadata: {
+          name: "Fresnica", description: "", url: "https://github.com/Fresnica/fresnica-nsh", icons: [],
+        } },
+        namespaces: { stellar: { chains: [chain], accounts: [`${chain}:${w.address}`], methods: ["stellar_signXDR"], events: [] } },
+        expiry: record.expiresAtSecs,
+      },
+    });
+    const peerAck = new Promise<boolean>((resolve) => {
+      const timeout = setTimeout(() => settling?.topic === topic && settling.finish(false), PEER_ACK_MS);
+      settling = { topic, key: sessionSym, id, finish: (result) => { clearTimeout(timeout); resolve(result); } };
+    });
+    await publishWcEnvelope(topic, b.wcEncryptEnvelope(sessionSym, payload, ""), 1102, 300, relay);
+    if (!await peerAck) throw new Error(t("wc.relayError"));
+    refreshContext();
+    b.wcSaveSession(topic, JSON.stringify(record));
+    stored = true;
+    wcSessions.set([...wcSessions(), record]);
+    statusBanner.set(t("wc.sessionConnected"));
+    return record;
+  } finally {
+    settling?.finish(false);
+    settling = null;
+    wcApproving.set(false);
+    clearPairing(proposal.topic);
+    void relay.unsubscribe(proposal.topic).catch(() => {});
+    if (!stored) void relay.unsubscribe(topic).catch(() => {});
+  }
 }
 
-export function rejectWcProposal(proposal: WcPendingProposal): void {
-  if (!WALLET_CONNECT_ENABLED) return;
-  const b = getBridge();
-  const payload = JSON.stringify({
-    id: proposal.id,
-    jsonrpc: "2.0",
-    error: { code: 5000, message: "User rejected session" },
-  });
-  const env = b.wcEncryptEnvelope(proposal.symKeyHex, payload, "");
-  sendIrn("irn_publish", { topic: proposal.topic, message: env, ttl: 300, tag: 1101 });
+async function rejectOnPairing(
+  topic: string, pairing: WcPairing, id: number, code: number, message: string, tag: number,
+): Promise<void> {
+  const relay = activeTransport;
+  try {
+    if (!relay?.isOpen) return;
+    const payload = JSON.stringify({ id, jsonrpc: "2.0", error: { code, message } });
+    const env = getBridge().wcEncryptEnvelope(pairing.symKeyHex, payload, "");
+    await publishWcEnvelope(topic, env, tag, 300, relay);
+  } finally {
+    clearPairing(topic);
+    if (relay) void relay.unsubscribe(topic).catch(() => {});
+  }
+}
+
+export async function rejectWcProposal(proposal: WcPendingProposal): Promise<void> {
+  if (!WALLET_CONNECT_ENABLED || wcApproving() || !isCurrentProposal(proposal)) return;
+  const pairing = pairingKeys.get(proposal.topic);
+  if (!pairing) return;
+  // Remove the proposal immediately so reopening a stale sheet cannot approve it.
   wcPendingProposal.set(null);
+  await rejectOnPairing(proposal.topic, pairing, proposal.id, 5000, "User rejected session", 1120);
 }
 
 /** Sends a signed XDR result (or rejection error) back to the paired dApp over Relay. */
@@ -297,16 +399,32 @@ export function respondWcSignRequest(req: WcPendingSignRequest, signedXdr: strin
           error: { code: 5000, message: "User declined transaction" },
         });
     const env = b.wcEncryptEnvelope(sess.symKeyHex, payload, "");
-    sendIrn("irn_publish", { topic: req.topic, message: env, ttl: 300, tag: 1109 });
+    const relay = activeTransport;
+    if (relay) void publishWcEnvelope(req.topic, env, 1109, 300, relay).catch(() => {});
   }
   wcPendingSign.set(null);
 }
 
+function removeWcSession(topic: string): void {
+  getBridge().wcRemoveSession(topic);
+  wcSessions.set(wcSessions().filter((s) => s.topic !== topic));
+  if (wcPendingSign()?.topic === topic) wcPendingSign.set(null);
+  statusBanner.set(t("wc.disconnected"));
+}
+
 export function disconnectWcSession(topic: string): void {
   if (!WALLET_CONNECT_ENABLED) return;
-  const b = getBridge();
-  b.wcRemoveSession(topic);
-  wcSessions.set(wcSessions().filter((s) => s.topic !== topic));
-  pairingKeys.delete(topic);
-  statusBanner.set(t("wc.disconnected"));
+  const session = wcSessions().find((candidate) => candidate.topic === topic);
+  if (!session) return;
+  removeWcSession(topic);
+  const relay = activeTransport;
+  if (relay?.isOpen) {
+    const payload = JSON.stringify({
+      id: ++rpcSeq, jsonrpc: "2.0", method: "wc_sessionDelete",
+      params: { code: 6000, message: "User disconnected" },
+    });
+    const envelope = getBridge().wcEncryptEnvelope(session.symKeyHex, payload, "");
+    void publishWcEnvelope(topic, envelope, 1112, 86_400, relay).catch(() => {})
+      .finally(() => { void relay.unsubscribe(topic).catch(() => {}); });
+  }
 }
