@@ -86,3 +86,10 @@
 - The negotiated namespace currently supports Stellar sign-only. A proposal that
   requires sign-and-submit or state-change events is not approved as if those
   features were implemented. No relay mock result proves live interoperability.
+
+### 2026-12-23 Android 35 敏感窗口补充验收（独立模拟器）
+
+- 源码 **6bfdc2c3e5c504c36bde39bc65e474c5eaa8d6f8**，双 ABI debug APK SHA-256 `4e5f6809ecc5f75fa97377d9714c8f84894f1c78abe210ea54fb6d85aeb0fd0c`；核对已安装 base.apk 一致。Android API 35、ARM64、运行时页大小 16384。
+- 合成账户：生成默认 24 词，先放弃草稿再用同一标签选择稍后验证；未备份标记如预期。随后在开发者模式将全局截图保护关闭，普通首页通过 Android 系统截图接口可见。
+- 从账户详情完成备份入口验证口令并显示恢复材料，系统截图中央和底部区域均为纯黑（接近黑色像素比例 1.0000，各只有 1 种颜色）；关闭敏感窗口后普通页面可截图（中央和底部比例均 0.0000）。未保存截图或恢复材料。
+- 这是指定旧构建的隔离 Android 模拟器实测，不能替代当前 HEAD 重新打包验收、真机录屏/任务切换、iOS 或其他敏感页面的独立验收。不影响日常原版模拟器，也未发送链上交易。
