@@ -408,16 +408,8 @@ export interface NetworkConfigInfo {
   mainnetWriteEnabled: boolean;
 }
 
-import type { MnemonicBackupVerificationState } from "./core/ref/mnemonicBackupVerificationState";
 export type {
   ContractBalanceObservation,
   ContractTokenMetadata,
   ContractTokenRecord,
 } from "./core/ref/contractAssets";
-
-export interface BackupChallenge {
-  walletName: string;
-  address: string;
-  phrase: string;
-  verification: MnemonicBackupVerificationState;
-}

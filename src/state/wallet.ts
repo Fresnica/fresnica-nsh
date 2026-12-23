@@ -13,9 +13,7 @@ import {
   normalizeHorizonEndpoint,
 } from "../core/ref/networkPreferences";
 import {
-  beginMnemonicBackupVerification,
-  evaluateMnemonicBackupVerification,
-  updateMnemonicBackupAnswer,
+  type MnemonicBackupVerificationState,
 } from "../core/ref/mnemonicBackupVerificationState";
 import {
   formatHomeAmount,
@@ -66,7 +64,6 @@ export {
 import type {
   AnchorDiscoveryInfo,
   AssetCatalogEntry,
-  BackupChallenge,
   BalanceSnapshot,
   ClaimableBalanceRecord,
   ContractTokenRecord,
@@ -417,16 +414,29 @@ export function nodeProbeKey(net: NetworkId, endpoint: string): string {
 
 export const statusBanner = signal<string | null>(null);
 export const errorBanner = signal<string | null>(null);
-export const lastCreatedMnemonic = signal<{ name: string; address: string; phrase: string } | null>(null);
+type NewWalletDraft = Readonly<{
+  draftId: string;
+  wordCount: number;
+  phrase: string;
+  network: NetworkId;
+}>;
+
+export const newWalletDraft = signal<NewWalletDraft | null>(null);
+
 // Epoch invalidates sensitive sheet drafts even if the app returns within its lock grace period.
 export const backupScreenEpoch = signal(0);
-function discardBackupScreen(): void {
-  lastCreatedMnemonic.set(null);
-  pendingBackupChallenge.set(null);
-  backupScreenEpoch.set(backupScreenEpoch() + 1);
+
+export function discardNewWalletDraft(draftId: string): void {
+  if (newWalletDraft()?.draftId !== draftId) return;
+  newWalletDraft.set(null);
+  try { _bridge?.discardMnemonicWalletDraft(draftId); } catch { /* no draft may be saved on discard */ }
 }
 
-export const pendingBackupChallenge = signal<BackupChallenge | null>(null);
+function discardBackupScreen(): void {
+  const id = newWalletDraft()?.draftId;
+  if (id) discardNewWalletDraft(id);
+  backupScreenEpoch.set(backupScreenEpoch() + 1);
+}
 
 export function canUseBiometricTxSigning(walletName?: string): boolean {
   return biometricTxSigningEnabled() && isWalletBiometricEnrolled(walletName);
@@ -602,6 +612,7 @@ export async function selectHorizonNode(net: NetworkId, endpoint: string): Promi
   const updated = JSON.parse(raw) as NetworkNodesState;
   networkNodes.set(updated);
   const switchingNetwork = network() !== net;
+  if (switchingNetwork) discardBackupScreen();
   scopeEpoch += 1;
   network.set(net);
   if (switchingNetwork) {
@@ -1378,87 +1389,62 @@ export function createProtectedWallet(
   nameInput: string,
   passcode: string,
   wordCount: NewMnemonicWordCount = DEFAULT_NEW_MNEMONIC_WORD_COUNT,
-): boolean {
+): string | null {
+  if (appLocked()) return null;
+  const oldDraftId = newWalletDraft()?.draftId;
+  if (oldDraftId) discardNewWalletDraft(oldDraftId);
   errorBanner.set(null);
   statusBanner.set(null);
   try {
+    const net = network();
     const label = nameInput.trim() || defaultWalletName("Wallet");
     const res = JSON.parse(
-      getBridge().createMnemonicWallet(network(), label, passcode, Number(wordCount)),
-    ) as { wallet: WalletSummary; phrase: string };
-    lastCreatedMnemonic.set({
-      name: res.wallet.name,
-      address: res.wallet.address,
-      phrase: res.phrase,
-    });
-    const wordsCount = res.phrase.trim().split(/\s+/u).filter(Boolean).length;
-    pendingBackupChallenge.set({
-      walletName: res.wallet.name,
-      address: res.wallet.address,
-      phrase: res.phrase,
-      verification: beginMnemonicBackupVerification(Math.max(wordsCount, 1)),
-    });
-    selectedWalletName.set(res.wallet.name);
-    reloadWalletScopedState();
-    void savePrefs();
-    statusBanner.set(t("wallet.statusCreated", { name: res.wallet.name }));
-    logEvent("wallet", `Created mnemonic wallet ${res.wallet.name}`);
-    return true;
+      getBridge().beginMnemonicWalletDraft(net, label, passcode, Number(wordCount)),
+    ) as Omit<NewWalletDraft, "network">;
+    newWalletDraft.set({ ...res, network: net });
+    return res.draftId;
+  } catch (err) {
+    errorBanner.set(err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+export function saveGeneratedWallet(
+  draftId: string,
+  proof: Readonly<{ state: MnemonicBackupVerificationState; answers: readonly string[] }> | null,
+): boolean {
+  const draft = newWalletDraft();
+  if (!draft || draft.draftId !== draftId || draft.network !== network() || appLocked()) return false;
+  if (proof && proof.state.kind !== "challenge") return false;
+  const pairs = proof?.state.kind === "challenge"
+    ? proof.state.positions.map((position, index) => [position, proof.answers[index] ?? ""])
+    : null;
+  let wallet: WalletSummary;
+  try {
+    wallet = JSON.parse(getBridge().saveMnemonicWalletDraft(draftId, draft.network, JSON.stringify(pairs))) as WalletSummary;
   } catch (err) {
     errorBanner.set(err instanceof Error ? err.message : String(err));
     return false;
   }
+  newWalletDraft.set(null);
+  selectedWalletName.set(wallet.name);
+  balanceSnapshot.set(null);
+  historyOps.set([]);
+  reloadWalletScopedState();
+  void savePrefs();
+  if (storagePersistent()) void refreshHorizon();
+  statusBanner.set(t(proof ? "wallet.statusBackupVerified" : "wallet.statusBackupDeferred", { name: wallet.name }));
+  logEvent("wallet", `Saved generated wallet ${wallet.name}`);
+  return true;
 }
 
 export function finishVerifiedBackup(walletName: string, address: string): void {
   if (!getBridge().finishWalletBackup(walletName, address)) throw new Error(t("accounts.backup.unverified"));
   // The record is authoritative; prefs are only a legacy compatibility cache.
   clearDeferredBackupFor(walletName);
-  if (pendingBackupChallenge()?.walletName === walletName) pendingBackupChallenge.set(null);
-  if (lastCreatedMnemonic()?.name === walletName) lastCreatedMnemonic.set(null);
   wallets.set(wallets().map((w) => w.name === walletName && w.address === address
     ? { ...w, backupPending: false } : w));
   statusBanner.set(t("wallet.statusBackupVerified", { name: walletName }));
-}
-
-export function updatePendingBackupAnswer(answerIndex: number, present: boolean): void {
-  const ch = pendingBackupChallenge();
-  if (!ch) return;
-  pendingBackupChallenge.set({
-    ...ch,
-    verification: updateMnemonicBackupAnswer(ch.verification, answerIndex, present),
-  });
-}
-
-export function verifyPendingBackup(answers: readonly string[]): boolean {
-  const ch = pendingBackupChallenge();
-  if (!ch || selectedWallet()?.name !== ch.walletName || selectedWallet()?.address !== ch.address || appLocked()) return false;
-  const evaluated = evaluateMnemonicBackupVerification(ch.phrase, ch.verification, answers);
-  if (evaluated.verified) {
-    try { finishVerifiedBackup(ch.walletName, ch.address); }
-    catch { errorBanner.set(t("accounts.backup.unverified")); return false; }
-    pendingBackupChallenge.set(null);
-    lastCreatedMnemonic.set(null);
-    logEvent("security", `Proof-of-backup verified for ${ch.walletName}`);
-    return true;
-  }
-  pendingBackupChallenge.set({ ...ch, verification: evaluated.state });
-  logEvent("security", `Proof-of-backup mismatch for ${ch.walletName}`, "warn");
-  return false;
-}
-
-export async function deferPendingBackup(): Promise<void> {
-  const target = lastCreatedMnemonic()?.name ?? pendingBackupChallenge()?.walletName;
-  if (target && !deferredBackupWalletNames().includes(target)) {
-    deferredBackupWalletNames.set([...deferredBackupWalletNames(), target]);
-  }
-  lastCreatedMnemonic.set(null);
-  pendingBackupChallenge.set(null);
-  await savePrefs();
-  if (target) {
-    statusBanner.set(t("wallet.statusBackupDeferred", { name: target }));
-    logEvent("security", `Deferred backup for ${target}`);
-  }
 }
 
 export function deriveHdWallet(
@@ -1627,8 +1613,6 @@ export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "add
     if (!getBridge().removeWallet(network(), w.name, expected.address)) throw new Error(t("accounts.delete.error"));
     void revokeWalletBiometrics(w.name);
     clearDeferredBackupFor(w.name);
-    if (lastCreatedMnemonic()?.name === w.name) lastCreatedMnemonic.set(null);
-    if (pendingBackupChallenge()?.walletName === w.name) pendingBackupChallenge.set(null);
     if (selectedWalletName() === w.name) selectedWalletName.set(null);
     clearHomeSubModes();
     balanceSnapshot.set(null);

@@ -1,4 +1,4 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, View, cleanup, signal, untracked } from "nsh";
 import { t } from "../i18n";
 import {
   addWatchOnlyWallet,
@@ -7,9 +7,11 @@ import {
   DEFAULT_NEW_MNEMONIC_WORD_COUNT,
   type NewMnemonicWordCount,
   deriveHdWallet,
+  discardNewWalletDraft,
   importMnemonicWallet,
   importSecretWallet,
   network,
+  newWalletDraft,
   showNetworkBadge,
   networkBadgeLabel,
   wallets,
@@ -17,6 +19,7 @@ import {
 import {
   AppBrandMark,
   AppIcon,
+  BottomSheet,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
@@ -29,6 +32,8 @@ import {
   SubpageHeader,
   type AppIconName,
 } from "../ui/components";
+
+import { GeneratedWalletBackup } from "./GeneratedWalletBackup";
 
 type AddMethod = "create" | "derive" | "phrase" | "import" | "watch" | null;
 
@@ -72,6 +77,16 @@ export function OnboardingScreen(props: {
   const passcodeInput = signal("");
   const hdIndexInput = signal("1");
   const mnemonicWordCount = signal<NewMnemonicWordCount>(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
+  const ownedDraftId = signal<string | null>(null);
+  const activeDraftId = () => {
+    const current = newWalletDraft();
+    return current && current.draftId === ownedDraftId() ? current.draftId : null;
+  };
+  const discard = () => {
+    const id = untracked(ownedDraftId);
+    if (id) discardNewWalletDraft(id);
+  };
+  cleanup(discard);
 
   const resetInputs = () => {
     labelInput.set("");
@@ -151,7 +166,9 @@ export function OnboardingScreen(props: {
                   label={t("accounts.add.create.generateAction")}
                   icon="plus"
                   onPress={() => {
-                    if (createProtectedWallet(labelInput(), passcodeInput(), mnemonicWordCount())) finish();
+                    const id = createProtectedWallet(labelInput(), passcodeInput(), mnemonicWordCount());
+                    ownedDraftId.set(id);
+                    if (id) passcodeInput.set("");
                   }}
                 />
               </FresnicaCard>
@@ -441,8 +458,21 @@ export function OnboardingScreen(props: {
     </View>
   );
 
+  const draftSheet = () => (
+    <BottomSheet
+      sensitive={true}
+      open={activeDraftId() !== null}
+      title={t("accounts.add.backup.title")}
+      onClose={discard}
+    >
+      <If when={activeDraftId()}>
+        {(draftId) => <GeneratedWalletBackup draftId={draftId()} onSaved={finish} />}
+      </If>
+    </BottomSheet>
+  );
+
   if (props.embedded) {
-    return body();
+    return <View>{body()}{draftSheet()}</View>;
   }
 
   return (
@@ -452,6 +482,7 @@ export function OnboardingScreen(props: {
         subtitle={method() === null && showNetworkBadge() ? networkBadgeLabel() : undefined}
         onBack={() => {
           if (method() !== null) {
+            discard();
             method.set(null);
           } else {
             props.onBack?.();
@@ -461,6 +492,7 @@ export function OnboardingScreen(props: {
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28 }}>{body()}</View>
       </Scroll>
+      {draftSheet()}
     </View>
   );
 }

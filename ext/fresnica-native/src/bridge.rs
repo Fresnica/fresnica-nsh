@@ -57,6 +57,12 @@ enum PreparedOp {
     },
 }
 
+struct MnemonicWalletDraft {
+    id: String,
+    record: WalletRecord,
+    phrase: Zeroizing<String>,
+}
+
 struct TempHomeGuard(Option<PathBuf>);
 
 impl Drop for TempHomeGuard {
@@ -78,6 +84,7 @@ struct BridgeInner {
     fee_cache: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     prepared: Mutex<HashMap<String, PreparedOp>>,
     active_submits: Mutex<HashMap<String, usize>>,
+    mnemonic_draft: Mutex<Option<MnemonicWalletDraft>>,
     prep_seq: AtomicU64,
     _temp_guard: TempHomeGuard,
 }
@@ -150,6 +157,7 @@ impl BridgeInner {
             fee_cache: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
             active_submits: Mutex::new(HashMap::new()),
+            mnemonic_draft: Mutex::new(None),
             prep_seq: AtomicU64::new(1),
             _temp_guard: guard,
         })
@@ -897,8 +905,8 @@ impl FresnicaBridge {
         serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
     }
 
-    /// Generates a new 12- or 24-word mnemonic wallet protected with `passcode` via `fresnica-client`.
-    pub fn create_mnemonic_wallet(
+    /// Generates an in-memory, protected 12- or 24-word draft without creating a wallet record.
+    pub fn begin_mnemonic_wallet_draft(
         &self,
         network: String,
         name: String,
@@ -911,8 +919,10 @@ impl FresnicaBridge {
             24 => 256,
             _ => return Err("invalid-mnemonic-word-count".to_owned()),
         };
-        let storage = WalletStorage::new(&self.inner.home)?;
-        let (mut record, phrase) = create_mnemonic_record(
+        let mut slot = self.inner.mnemonic_draft.lock().map_err(|_| "mnemonic-draft-unavailable")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        *slot = None;
+        let (record, phrase) = create_mnemonic_record(
             name.trim(),
             &network,
             "",
@@ -921,13 +931,60 @@ impl FresnicaBridge {
             strength,
             passcode.as_str(),
         )?;
-        store_backup_state(&mut record, false);
-        storage.save(&record, false)?;
-        Ok(json!({
-            "wallet": wallet_to_json(&record),
+        let id = format!("mnemonic-{}", self.inner.prep_seq.fetch_add(1, Ordering::Relaxed));
+        let payload = json!({
+            "draftId": id,
+            "wordCount": word_count,
             "phrase": phrase.as_str(),
         })
-        .to_string())
+        .to_string();
+        *slot = Some(MnemonicWalletDraft { id, record, phrase });
+        Ok(payload)
+    }
+
+    /// Drops only the matching draft, such as the one owned by a departing screen.
+    pub fn discard_mnemonic_wallet_draft(&self, draft_id: String) -> Result<bool, String> {
+        let mut slot = self.inner.mnemonic_draft.lock().map_err(|_| "mnemonic-draft-unavailable")?;
+        let matches = slot.as_ref().is_some_and(|d| d.id == draft_id);
+        if matches { *slot = None; }
+        Ok(matches)
+    }
+
+    /// Commits the exact draft. JSON null defers verification; three exact answers verify it.
+    pub fn save_mnemonic_wallet_draft(
+        &self,
+        draft_id: String,
+        network: String,
+        proof_json: String,
+    ) -> Result<String, String> {
+        let proof_json = Zeroizing::new(proof_json);
+        let mut slot = self.inner.mnemonic_draft.lock().map_err(|_| "mnemonic-draft-unavailable")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        let draft = slot.as_mut()
+            .filter(|d| d.id == draft_id && d.record.network == network)
+            .ok_or("mnemonic-draft-unavailable")?;
+        let proof: Option<Vec<(usize, String)>> = serde_json::from_str(proof_json.as_str())
+            .map_err(|_| "mnemonic-backup-mismatch")?;
+        let verified = match proof {
+            None => false,
+            Some(answers) => {
+                let answers: Vec<_> = answers.into_iter().map(|(i, w)| (i, Zeroizing::new(w))).collect();
+                let words: Vec<_> = draft.phrase.split_whitespace().collect();
+                let positions: std::collections::HashSet<_> = answers.iter().map(|(i, _)| *i).collect();
+                if answers.len() != 3 || positions.len() != 3 || !answers.iter().all(|(i, answer)| {
+                    words.get(*i).is_some_and(|word| word.eq_ignore_ascii_case(answer.trim()))
+                }) {
+                    return Err("mnemonic-backup-mismatch".to_owned());
+                }
+                true
+            }
+        };
+        store_backup_state(&mut draft.record, verified);
+        let storage = WalletStorage::new(&self.inner.home)?;
+        storage.save(&draft.record, false)?;
+        let payload = wallet_to_json(&draft.record).to_string();
+        *slot = None;
+        Ok(payload)
     }
 
     /// Imports and protects an existing `S...` secret key via `fresnica-client`.
@@ -3584,7 +3641,9 @@ impl FresnicaBridge {
 
     /// Locks the Rust session immediately (hard-blocks signing/reveal/reprotect/HD).
     pub fn lock_session(&self) -> bool {
+        let draft = self.inner.mnemonic_draft.lock();
         self.inner.lock_gate.lock();
+        if let Ok(mut slot) = draft { *slot = None; }
         self.inner.lock_gate.is_locked()
     }
 
@@ -4028,6 +4087,50 @@ mod tests {
     const WATCH_ADDR: &str = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
     const CONTACT_ADDR: &str = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 
+    fn create_test_mnemonic_wallet(
+        b: &FresnicaBridge,
+        network: String,
+        name: String,
+        passcode: String,
+        word_count: u32,
+    ) -> Result<String, String> {
+        let staged: serde_json::Value = serde_json::from_str(
+            &b.begin_mnemonic_wallet_draft(network.clone(), name, passcode, word_count)?,
+        ).map_err(|e| e.to_string())?;
+        let id = staged["draftId"].as_str().ok_or("missing-draft-id")?;
+        let saved: serde_json::Value = serde_json::from_str(
+            &b.save_mnemonic_wallet_draft(id.to_owned(), network, "null".to_owned())?,
+        ).map_err(|e| e.to_string())?;
+        Ok(json!({"wallet": saved, "phrase": staged["phrase"]}).to_string())
+    }
+
+    #[test]
+    fn mnemonic_draft_never_saves_until_explicit_commit_with_matching_scope() {
+        let b = FresnicaBridge { inner: Arc::new(BridgeInner::open(None).unwrap()) };
+        let draft = |name: &str| -> serde_json::Value {
+            serde_json::from_str(&b.begin_mnemonic_wallet_draft(
+                "testnet".to_owned(), name.to_owned(), "test-passphrase".to_owned(), 24
+            ).unwrap()).unwrap()
+        };
+        let first = draft("Discarded");
+        let id = first["draftId"].as_str().unwrap().to_owned();
+        assert_eq!(b.list_wallets("testnet".to_owned()).unwrap(), "[]");
+        assert!(b.discard_mnemonic_wallet_draft(id.clone()).unwrap());
+        assert!(b.save_mnemonic_wallet_draft(id, "testnet".to_owned(), "null".to_owned()).is_err());
+        let d = draft("Retained");
+        let id = d["draftId"].as_str().unwrap().to_owned();
+        assert!(b.save_mnemonic_wallet_draft(id.clone(), "mainnet".to_owned(), "null".to_owned()).is_err());
+        assert!(b.save_mnemonic_wallet_draft(id.clone(), "testnet".to_owned(), "[]".to_owned()).is_err());
+        assert_eq!(b.list_wallets("testnet".to_owned()).unwrap(), "[]");
+        let words: Vec<_> = d["phrase"].as_str().unwrap().split_whitespace().collect();
+        let proof = json!([(0, words[0]), (10, words[10]), (23, words[23])]).to_string();
+        let saved: serde_json::Value = serde_json::from_str(
+            &b.save_mnemonic_wallet_draft(id.clone(), "testnet".to_owned(), proof).unwrap()
+        ).unwrap();
+        assert_eq!(saved["backupPending"], false);
+        assert!(b.save_mnemonic_wallet_draft(id, "testnet".to_owned(), "null".to_owned()).is_err());
+    }
+
     #[test]
     fn removal_guards_are_per_identity_across_networks_and_fail_closed() {
         let b = FresnicaBridge { inner: Arc::new(BridgeInner::open(None).unwrap()) };
@@ -4066,14 +4169,14 @@ mod tests {
         assert!(b.sdk_version().contains("sdkApiVersion"));
         assert!(b.parse_account("BAD".to_owned()).is_err());
 
-        let w_json = b
-            .create_mnemonic_wallet(
-                "testnet".to_owned(),
-                "MainWallet".to_owned(),
-                "pass-123".to_owned(),
-                24,
-            )
-            .unwrap();
+        let w_json = create_test_mnemonic_wallet(
+            &b,
+            "testnet".to_owned(),
+            "MainWallet".to_owned(),
+            "pass-123".to_owned(),
+            24,
+        )
+        .unwrap();
         let w_val: serde_json::Value = serde_json::from_str(&w_json).unwrap();
         assert_eq!(w_val["wallet"]["name"], "MainWallet");
         assert_eq!(w_val["phrase"].as_str().unwrap().split_whitespace().count(), 24);
@@ -4150,7 +4253,8 @@ mod tests {
         let b = FresnicaBridge { inner };
 
         let created: serde_json::Value = serde_json::from_str(
-            &b.create_mnemonic_wallet(
+            &create_test_mnemonic_wallet(
+                &b,
                 "testnet".to_owned(),
                 "Src".to_owned(),
                 "init-1234".to_owned(),
@@ -4227,7 +4331,8 @@ mod tests {
         let b = FresnicaBridge { inner };
 
         let created: serde_json::Value = serde_json::from_str(
-            &b.create_mnemonic_wallet(
+            &create_test_mnemonic_wallet(
+                &b,
                 "testnet".to_owned(),
                 "Root".to_owned(),
                 "hd-pass-1".to_owned(),
@@ -4281,7 +4386,8 @@ mod tests {
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
 
-        b.create_mnemonic_wallet(
+        create_test_mnemonic_wallet(
+            &b,
             "testnet".to_owned(),
             "BioWallet".to_owned(),
             "bio-pass-1".to_owned(),
@@ -4338,7 +4444,8 @@ mod tests {
         let b = FresnicaBridge { inner };
 
         let created: serde_json::Value = serde_json::from_str(
-            &b.create_mnemonic_wallet(
+            &create_test_mnemonic_wallet(
+                &b,
                 "testnet".to_owned(),
                 "BioTxWallet".to_owned(),
                 "old-pass-1".to_owned(),
@@ -4452,7 +4559,8 @@ mod tests {
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
 
-        b.create_mnemonic_wallet(
+        create_test_mnemonic_wallet(
+            &b,
             "mainnet".to_owned(),
             "Primary".to_owned(),
             "pass-shared-123".to_owned(),
@@ -4799,7 +4907,7 @@ mod tests {
     fn rust_session_lock_gate_blocks_signing_and_reveal() {
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
-        b.create_mnemonic_wallet("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned(), 24)
+        create_test_mnemonic_wallet(&b, "testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned(), 24)
             .unwrap();
         assert!(!b.is_session_locked());
         b.set_app_lock_enabled(true);
@@ -4837,7 +4945,7 @@ mod tests {
 
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
-        b.create_mnemonic_wallet("testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned(), 24)
+        create_test_mnemonic_wallet(&b, "testnet".to_owned(), "BSW".to_owned(), "pass12345".to_owned(), 24)
             .unwrap();
         let net_id: [u8; 32] = Sha256::digest(b"Test SDF Network ; September 2015").into();
         let pre = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {

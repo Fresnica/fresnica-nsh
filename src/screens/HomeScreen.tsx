@@ -26,7 +26,6 @@ import {
   biometricsAvailable,
   claimableBalances,
   contractTokens,
-  deferPendingBackup,
   developerMode,
   discreetMode,
   estimateFiat,
@@ -42,12 +41,10 @@ import {
   homeAssetFilters,
   isWalletBackupDeferred,
   isWalletBiometricEnrolled,
-  lastCreatedMnemonic,
   liquidityPools,
   nativeBalanceBreakdown,
   network,
   openOffers,
-  pendingBackupChallenge,
   prepareCancelOfferOp,
   prepareClaimBalanceOp,
   prepareLpWithdrawOp,
@@ -65,8 +62,6 @@ import {
   submitOfferOp,
   submitOfferWithBiometrics,
   toggleFavoriteAsset,
-  updatePendingBackupAnswer,
-  verifyPendingBackup,
   walletDisplayName,
   xlmQuote,
   horizonDotColor,
@@ -158,15 +153,6 @@ export function HomeScreen() {
   const category = signal<HomeCategory>("assets");
   const categorySheetOpen = signal(false);
   const filtersSheetOpen = signal(false);
-  const backupSheetOpen = signal(false);
-  const backupAns0 = signal("");
-  const backupAns1 = signal("");
-  const backupAns2 = signal("");
-  const backupPositions = computed<readonly number[]>(() => {
-    const v = pendingBackupChallenge()?.verification;
-    return v && v.kind === "challenge" ? v.positions : [];
-  });
-  const backupError = signal<string | null>(null);
   const busy = signal(false);
 
   const pendingAction = signal<{ prepId: string; review: CustomTxReview | OfferReview } | null>(null);
@@ -222,21 +208,6 @@ export function HomeScreen() {
     const est = estimateFiat(snap.xlmBalance, q.rate);
     return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()}` : null;
   });
-
-  const handleVerifyBackup = () => {
-    backupError.set(null);
-    const ch = pendingBackupChallenge();
-    const count = ch?.verification.kind === "challenge" ? ch.verification.positions.length : 0;
-    const allAns = [backupAns0(), backupAns1(), backupAns2()].slice(0, count);
-    if (verifyPendingBackup(allAns)) {
-      backupAns0.set("");
-      backupAns1.set("");
-      backupAns2.set("");
-      backupSheetOpen.set(false);
-    } else {
-      backupError.set(t("home.backupWordsMismatch"));
-    }
-  };
 
   const loadCategory = async (next: HomeCategory) => {
     category.set(next);
@@ -442,7 +413,7 @@ export function HomeScreen() {
                 </Button>
 
                 {/* Deferred backup reminder */}
-                <If when={!pendingBackupChallenge() && isWalletBackupDeferred(wallet().name)}>
+                <If when={isWalletBackupDeferred(wallet().name)}>
                   <View
                     style={{
                       backgroundColor: appTheme().colors.warningMuted,
@@ -468,38 +439,6 @@ export function HomeScreen() {
                       compact={true}
                       onPress={() => { inspectedWalletName.set(wallet().name); homeStack.push("account-details"); }}
                     />
-                  </View>
-                </If>
-
-                {/* Pending backup prompt */}
-                <If when={pendingBackupChallenge()?.walletName === wallet().name}>
-                  <View
-                    style={{
-                      backgroundColor: appTheme().colors.warningMuted,
-                      borderRadius: 14,
-                      padding: 14,
-                      gap: 10,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <AppIcon name="circleAlert" size={18} color={appTheme().colors.warning} />
-                      <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                        {t("home.pendingBackup")}
-                      </Text>
-                    </View>
-                    <View style={{ flexDirection: "row", gap: 8 }}>
-                      <FresnicaButton
-                        label={t("home.backupNow")}
-                        compact={true}
-                        onPress={() => backupSheetOpen.set(true)}
-                      />
-                      <FresnicaButton
-                        label={t("home.backupLater")}
-                        variant="secondary"
-                        compact={true}
-                        onPress={() => void deferPendingBackup()}
-                      />
-                    </View>
                   </View>
                 </If>
 
@@ -1196,131 +1135,6 @@ export function HomeScreen() {
       </BottomSheet>
 
       <AddAssetSheet />
-
-      {/* Backup Verification Sheet */}
-      <BottomSheet
-        sensitive={true}
-        open={backupSheetOpen()}
-        title={t("home.backupNow")}
-        onClose={() => backupSheetOpen.set(false)}
-      >
-        <If when={pendingBackupChallenge()}>
-          {(pb) => (
-            <View style={{ gap: 12 }}>
-              <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                {t("home.backupVerifyDesc")}
-              </Text>
-              <View style={{ alignItems: "center", gap: 6, paddingVertical: 4 }}>
-                <View
-                  style={{
-                    width: 56,
-                    height: 56,
-                    borderRadius: 28,
-                    backgroundColor: appTheme().colors.actionPrimary,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <AppIcon name="check" size={26} color={appTheme().colors.onActionPrimary} strokeWidth={2.5} />
-                </View>
-                <Text style={{ fontSize: 18, fontWeight: "800", color: appTheme().colors.textPrimary }}>
-                  {t("onboarding.walletReadyTitle")}
-                </Text>
-                <Text style={{ fontSize: 12, lineHeight: 17, color: appTheme().colors.textSecondary, textAlign: "center" }}>
-                  {t("onboarding.walletReadyBody")}
-                </Text>
-              </View>
-              <If when={lastCreatedMnemonic()?.phrase}>
-                {(phrase) => {
-                  const words = () => phrase().trim().split(/\s+/).filter(Boolean);
-                  const half = () => Math.ceil(words().length / 2);
-                  return (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        gap: 8,
-                        padding: 12,
-                        borderRadius: 14,
-                        backgroundColor: appTheme().colors.surfaceMuted,
-                      }}
-                    >
-                      <View style={{ flex: 1, gap: 6 }}>
-                        <Each of={words().slice(0, half()).map((w, i) => ({ idx: i + 1, word: w }))} key={(it) => String(it.idx)}>
-                          {(it) => (
-                            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                              <Text style={{ width: 20, fontSize: 11, fontWeight: "700", color: appTheme().colors.textTertiary }}>
-                                {it().idx}.
-                              </Text>
-                              <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                                {it().word}
-                              </Text>
-                            </View>
-                          )}
-                        </Each>
-                      </View>
-                      <View style={{ flex: 1, gap: 6 }}>
-                        <Each of={words().slice(half()).map((w, i) => ({ idx: half() + i + 1, word: w }))} key={(it) => String(it.idx)}>
-                          {(it) => (
-                            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                              <Text style={{ width: 20, fontSize: 11, fontWeight: "700", color: appTheme().colors.textTertiary }}>
-                                {it().idx}.
-                              </Text>
-                              <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                                {it().word}
-                              </Text>
-                            </View>
-                          )}
-                        </Each>
-                      </View>
-                    </View>
-                  );
-                }}
-              </If>
-              <If when={backupPositions().length > 0}>
-                <View style={{ gap: 10 }}>
-                  <If when={backupPositions().length >= 1}>
-                    <FieldInput
-                      label={`Word #${(backupPositions()[0] ?? 0) + 1}`}
-                      placeholder={t("home.enterWord")}
-                      value={backupAns0()}
-                      onChange={(v) => {
-                        backupAns0.set(v);
-                        updatePendingBackupAnswer(0, v.trim().length > 0);
-                      }}
-                    />
-                  </If>
-                  <If when={backupPositions().length >= 2}>
-                    <FieldInput
-                      label={`Word #${(backupPositions()[1] ?? 1) + 1}`}
-                      placeholder={t("home.enterWord")}
-                      value={backupAns1()}
-                      onChange={(v) => {
-                        backupAns1.set(v);
-                        updatePendingBackupAnswer(1, v.trim().length > 0);
-                      }}
-                    />
-                  </If>
-                  <If when={backupPositions().length >= 3}>
-                    <FieldInput
-                      label={`Word #${(backupPositions()[2] ?? 2) + 1}`}
-                      placeholder={t("home.enterWord")}
-                      value={backupAns2()}
-                      onChange={(v) => {
-                        backupAns2.set(v);
-                        updatePendingBackupAnswer(2, v.trim().length > 0);
-                      }}
-                    />
-                  </If>
-                </View>
-              </If>
-              <If when={backupError()}>
-                {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
-              </If>
-              <FresnicaButton label={t("home.confirmBackup")} onPress={handleVerifyBackup} />
-            </View>
-          )}
-        </If>
-      </BottomSheet>
 
       {/* LP Withdraw Sheet */}
       <BottomSheet

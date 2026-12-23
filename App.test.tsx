@@ -104,9 +104,10 @@ test("3. creates a wallet, rejects wrong passcode, and signs SEP-53 via Markets"
   await app.type("Wallet name", "Primary Signer");
   await app.type("Passcode", "pass-1234");
   await app.press("Generate");
+  await app.press("Verify later");
   const homeTexts = app.texts().join("\n");
   expect(homeTexts).toContain("Primary Signer");
-  expect(homeTexts).toContain("Recovery phrase backup pending");
+  expect(homeTexts).toContain("Backup not verified yet");
 
   await app.press("Assets");
   await app.press("Orders");
@@ -126,13 +127,14 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.type("Wallet name", "Lifecycle Wallet");
   await app.type("Passcode", "pass-1111");
   await app.press("Generate");
-  await app.press("Verify backup");
   const words = readGeneratedTestWords(app);
+  await app.press("Verify backup");
+  expect(app.texts().includes("1.")).toBe(false);
   const labels = app.texts().filter(value => /^Word #\d+$/.test(value));
   expect(labels.length).toBe(3);
   for (const label of labels) await app.type(label, words[Number(label.slice(6)) - 1]!);
   await app.press("Confirm backup");
-  expect(app.texts().join("\n")).not.toContain("Recovery phrase backup pending");
+  expect(app.texts().join("\n")).not.toContain("Backup not verified yet");
 
   await app.press("Settings");
   await app.press("Accounts");
@@ -171,6 +173,28 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.type("Passcode", "pass-2222");
   await app.press("Convert to watch-only >> nth=1");
   expect(app.texts().join("\n")).toContain("Read-only");
+});
+
+test("dismissing a generated draft does not create the first account", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Create new wallet");
+  await app.type("Wallet name", "Discarded Draft");
+  await app.type("Passcode", "draft-pass-123");
+  await app.press("Generate");
+  expect(app.texts().includes("24.")).toBe(true);
+  await app.press("Dismiss");
+  expect(app.texts().includes("Back up recovery phrase")).toBe(false);
+  expect(app.texts().includes("Backup not verified yet")).toBe(false);
+  await app.press("Back");
+  await app.press("Create new wallet");
+  // Reusing the label must succeed because the dismissed draft did not reserve it.
+  await app.clear("Wallet name");
+  await app.type("Wallet name", "Discarded Draft");
+  await app.type("Passcode", "draft-pass-123");
+  await app.press("Generate");
+  await app.press("Verify later");
+  expect(app.texts().includes("Discarded Draft")).toBe(true);
+  expect(app.texts().includes("Backup not verified yet")).toBe(true);
 });
 
 test("5. imports 12-word BIP-39 recovery phrase via Onboarding", async () => {
@@ -373,17 +397,17 @@ test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending b
   await app2.press("12 words");
   await app2.press("Generate");
 
+  const words2 = readGeneratedTestWords(app2, 12);
   await app2.press("Verify backup");
   const labels2 = app2.texts().filter((t) => /^Word #\d+$/.test(t));
   expect(labels2.length).toBe(3);
-  const words2 = readGeneratedTestWords(app2, 12);
   for (const lbl of labels2) {
     const idx = parseInt(lbl.replace("Word #", ""), 10) - 1;
     await app2.type(lbl, words2[idx]!);
   }
   await app2.press("Confirm backup");
   expect(app2.texts().join("\n")).toContain("Backup verified for BackupWallet2");
-  expect(app2.texts().join("\n")).not.toContain("Recovery phrase backup pending");
+  expect(app2.texts().join("\n")).not.toContain("Backup not verified yet");
 });
 
 test("12. HD sub-account derivation via Account Details Sheet derives index=1 wallet", async () => {
@@ -411,6 +435,7 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
   await app.type("Wallet name", "LockedWallet");
   await app.type("Passcode", "lock-4321");
   await app.press("Generate");
+  await app.press("Verify later");
 
   await app.press("Settings");
   await app.press("Security");
@@ -464,6 +489,7 @@ test("15. Biometric / SecureStorage system_auth enrollment and revocation via Ac
   await app.type("Wallet name", "BioWallet");
   await app.type("Passcode", "bio-pass-1");
   await app.press("Generate");
+  await app.press("Verify later");
 
   await app.press("Settings");
   await app.press("Security");
@@ -551,6 +577,7 @@ test("18. Reprotect preserves biometric enrollment and Biometric Transaction Sig
   await app.type("Wallet name", "BioPreserve");
   await app.type("Passcode", "oldpass-1");
   await app.press("Generate");
+  await app.press("Verify later");
 
   await app.press("Settings");
   await app.press("Security");
@@ -576,11 +603,8 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   await app.type("Wallet name", "DeferWallet");
   await app.type("Passcode", "defer-123");
   await app.press("Generate");
-  await app.press("Verify backup");
   const originalWords = readGeneratedTestWords(app);
-  await app.press("Dismiss");
-
-  await app.press("Backup later");
+  await app.press("Verify later");
   expect(app.texts().join("\n")).toContain("Backup not verified yet");
 
   await app.press("Open Account Details");
@@ -618,6 +642,7 @@ test("20. Background lifecycle shows privacy cover and respects grace period on 
   await app.type("Wallet name", "PrivacyWallet");
   await app.type("Passcode", "lock-7777");
   await app.press("Generate");
+  await app.press("Verify later");
 
   await app.press("Settings");
   await app.press("Security");

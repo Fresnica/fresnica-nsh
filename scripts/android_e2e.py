@@ -397,8 +397,8 @@ def _run_main():
     fill_input("Wallet name", "E2EWallet")
     fill_input("Passcode", "passe2e2026")
     tap_label("Generate", exact=True, scroll=True)
+    tap_label("Verify later", exact=True, scroll=True)
     wait_for_text("E2EWallet", timeout=20)
-    tap_label("Backup later", exact=True, scroll=False)
     time.sleep(0.4)
     try:
         tap_label("Dismiss notification", exact=True, scroll=False)
