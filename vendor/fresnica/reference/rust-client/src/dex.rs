@@ -146,6 +146,13 @@ pub struct PreparedOffer {
     envelope: TransactionEnvelope,
 }
 
+impl PreparedOffer {
+    /// The on-ledger expiry of the exact reviewed unsigned offer.
+    pub fn expires_at_unix_seconds(&self) -> Option<u64> {
+        crate::transaction::classic_transaction_expiry(&self.envelope)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenOffer {
     pub offer_id: i64,

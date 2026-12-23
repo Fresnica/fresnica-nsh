@@ -40,11 +40,12 @@ type AuthorizationOperation = Promise<void>;
 export function createTransactionAuthorization<R extends { authorization: ReviewAuthorizationStamp }>(
   options: {
     route: HomeRoute;
+    biometricEligible?: () => boolean;
     review: () => R | null;
     setBusy: (value: boolean) => void;
     error: () => string | null;
     setError: (value: string | null) => void;
-    retire: () => void;
+    retire: (expired: boolean) => void;
     useBiometrics: (review: R, attempt: BiometricAttempt) => AuthorizationOperation;
     usePassphrase: (review: R, passphrase: string) => AuthorizationOperation;
   },
@@ -75,7 +76,7 @@ export function createTransactionAuthorization<R extends { authorization: Review
     shown.set(false);
     passphrase.set("");
     failedBiometricReview.set(null);
-    options.retire();
+    options.retire(expired);
     if (expired) options.setError(t("passphrase.review.expired"));
   }
 
@@ -169,7 +170,7 @@ export function createTransactionAuthorization<R extends { authorization: Review
   function confirm() {
     const review = options.review();
     if (!review || shown() || pending() || !current(review)) return;
-    if (canUseBiometricTxSigning()) void run("biometric");
+    if (options.biometricEligible?.() ?? canUseBiometricTxSigning()) void run("biometric");
     else openPassphrase();
   }
 
@@ -203,24 +204,30 @@ type AuthorizationSheetProps = ReturnType<typeof createTransactionAuthorization>
 export function TransactionAuthorizationSheet(props: AuthorizationSheetProps) {
   return (
     <BottomSheet sensitive open={props.open()} title={t("passphrase.prompt.title")} onClose={props.close}>
-      <View style={{ gap: 12 }}>
-        <FieldInput
-          label={t("send.authorization.appPassphrase")}
-          placeholder={t("common.enterWalletPasscode")}
-          value={props.passphrase()}
-          masked={true}
-          onChange={(value) => { if (!props.busy()) props.passphrase.set(value); }}
-        />
-        <If when={props.error()}>
-          {(error) => <Text style={{ color: appTheme().colors.negative }}>{error()}</Text>}
-        </If>
-        <FresnicaButton
-          label={t("passphrase.prompt.sign")}
-          icon="shieldCheck"
-          disabled={props.busy() || props.passphrase().length === 0}
-          onPress={props.submit}
-        />
-      </View>
+      <TransactionAuthorizationFields {...props} />
     </BottomSheet>
+  );
+}
+
+export function TransactionAuthorizationFields(props: AuthorizationSheetProps) {
+  return (
+    <View style={{ gap: 12 }}>
+      <FieldInput
+        label={t("send.authorization.appPassphrase")}
+        placeholder={t("common.enterWalletPasscode")}
+        value={props.passphrase()}
+        masked={true}
+        onChange={(value) => { if (!props.busy()) props.passphrase.set(value); }}
+      />
+      <If when={props.error()}>
+        {(error) => <Text style={{ color: appTheme().colors.negative }}>{error()}</Text>}
+      </If>
+      <FresnicaButton
+        label={t("passphrase.prompt.sign")}
+        icon="shieldCheck"
+        disabled={props.busy() || props.passphrase().length === 0}
+        onPress={props.submit}
+      />
+    </View>
   );
 }

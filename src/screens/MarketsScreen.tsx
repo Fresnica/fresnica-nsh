@@ -1,4 +1,9 @@
 import { t } from "../i18n";
+import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import {
+  bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
+  TransactionAuthorizationSheet,
+} from "../ui/TransactionAuthorization";
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
 import { offerDisplayPrice } from "../core/ref/offerDisplayPrice";
 import { rationalPrice } from "../core/ref/offerPolicy";
@@ -22,6 +27,7 @@ import {
 import type {
   ContractInterfaceInfo,
   OfferReview,
+  NetworkId,
   OrderBookSnapshot,
   PairTradesSnapshot,
   Sep53SignatureResult,
@@ -55,7 +61,15 @@ export function MarketsScreen() {
   const offerPrice = signal("0.2");
   const orderBook = signal<OrderBookSnapshot | null>(null);
   const pairTrades = signal<PairTradesSnapshot | null>(null);
-  const offerPrep = signal<{ prepId: string; review: OfferReview } | null>(null);
+  const offerPrep = signal<{
+    prepId: string; review: OfferReview; authorization: ReviewAuthorizationStamp;
+    normalizedPrice: string | null; reviewedNetwork: NetworkId;
+  } | null>(null);
+  let offerDraftRevision = 0;
+  const invalidateOfferDraft = () => {
+    offerDraftRevision += 1;
+    offerPrep.set(null);
+  };
 
   const contractId = signal("");
   const contractInfo = signal<ContractInterfaceInfo | null>(null);
@@ -67,7 +81,7 @@ export function MarketsScreen() {
   const busy = signal(false);
   const errMsg = signal<string | null>(null);
   const outputMsg = signal<string | null>(null);
-  const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
+  const txResult = signal<{ title: string; summary: string; res: SubmitResult; network: NetworkId } | null>(null);
 
   const isMainnetLocked = () => false;
 
@@ -96,56 +110,57 @@ export function MarketsScreen() {
   };
 
   const handlePrepareOffer = async () => {
+    const scope = signingReviewContext("markets");
+    if (!scope || busy() || toolTab() !== "sdex") return;
     errMsg.set(null);
     txResult.set(null);
-    offerPrep.set(null);
+    invalidateOfferDraft();
+    const revision = offerDraftRevision;
+    const reviewedNetwork = network();
+    const [side, base, counter, amount, price] = [offerSide(), baseAsset(), counterAsset(), offerAmount(), offerPrice()] as const;
     if (isMainnetLocked()) {
       errMsg.set(t("common.mainnetLocked"));
       return;
     }
     busy.set(true);
     try {
-      offerPrep.set(await prepareOfferOp(offerSide(), baseAsset(), counterAsset(), offerAmount(), offerPrice()));
+      const prep = await prepareOfferOp(side, base, counter, amount, price);
+      if (revision !== offerDraftRevision || toolTab() !== "sdex") return;
+      const authorization = bindReviewAuthorization("markets", scope, prep.review);
+      if (!authorization) throw new Error(t("passphrase.review.expired"));
+      let normalizedPrice: string | null = null;
+      try {
+        normalizedPrice = offerDisplayPrice(rationalPrice(price), base.split(":")[0] ?? "BASE", counter.split(":")[0] ?? "QUOTE");
+      } catch { /* The native review remains the authority for an invalid display conversion. */ }
+      offerPrep.set({ ...prep, authorization, normalizedPrice, reviewedNetwork });
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      if (revision === offerDraftRevision && signingReviewContext("markets") === scope) {
+        errMsg.set(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       busy.set(false);
     }
   };
 
-  const handleSubmitOffer = async () => {
-    const prep = offerPrep();
-    if (!prep) return;
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      const res = await submitOfferOp(prep.prepId, passcode(), prep.review.summary);
-      passcode.set("");
-      offerPrep.set(null);
-      txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res });
-    } catch (err) {
-      passcode.set("");
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const showOfferSubmission = (prep: NonNullable<ReturnType<typeof offerPrep>>, res: SubmitResult) => {
+    if (offerPrep() !== prep || signingReviewContext("markets") !== prep.authorization.scope) return;
+    offerPrep.set(null);
+    txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res, network: prep.reviewedNetwork });
   };
-
-  const handleSubmitOfferBio = async () => {
-    const prep = offerPrep();
-    if (!prep) return;
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      const res = await submitOfferWithBiometrics(prep.prepId, prep.review.summary);
-      offerPrep.set(null);
-      txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res });
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
-  };
+  const offerAuthorization = createTransactionAuthorization({
+    route: "markets",
+    review: offerPrep,
+    setBusy: (value) => busy.set(value),
+    error: errMsg,
+    setError: (value) => errMsg.set(value),
+    retire: () => offerPrep.set(null),
+    useBiometrics: async (prep, attempt) => {
+      showOfferSubmission(prep, await submitOfferWithBiometrics(prep.prepId, prep.review.summary, attempt));
+    },
+    usePassphrase: async (prep, passphrase) => {
+      showOfferSubmission(prep, await submitOfferOp(prep.prepId, passphrase, prep.review.summary));
+    },
+  });
 
   const handleInspectContract = async () => {
     errMsg.set(null);
@@ -210,6 +225,7 @@ export function MarketsScreen() {
             ]}
             selected={toolTab()}
             onSelect={(next) => {
+              if (toolTab() !== next) invalidateOfferDraft();
               toolTab.set(next);
               errMsg.set(null);
               outputMsg.set(null);
@@ -223,7 +239,7 @@ export function MarketsScreen() {
                 summary={tr().summary}
                 hash={tr().res.hash}
                 ledger={tr().res.ledger}
-                network={network()}
+                network={tr().network}
                 onDone={() => txResult.set(null)}
               />
             )}
@@ -261,16 +277,16 @@ export function MarketsScreen() {
                     subtitle={t("markets.dexPairSubtitle")}
                   />
                 </View>
-                <FieldInput label={t("markets.baseAsset")} placeholder="XLM" value={baseAsset()} onChange={(v) => baseAsset.set(v)} />
+                <FieldInput label={t("markets.baseAsset")} placeholder="XLM" value={baseAsset()} onChange={(v) => { baseAsset.set(v); invalidateOfferDraft(); }} />
                 <FieldInput
                   label={t("markets.counterAsset")}
                   placeholder="USDC:G..."
                   value={counterAsset()}
-                  onChange={(v) => counterAsset.set(v)}
+                  onChange={(v) => { counterAsset.set(v); invalidateOfferDraft(); }}
                 />
                 <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <SelectableChip label={t("markets.buy")} selected={offerSide() === "buy"} onPress={() => offerSide.set("buy")} />
-                  <SelectableChip label={t("markets.sell")} selected={offerSide() === "sell"} onPress={() => offerSide.set("sell")} />
+                  <SelectableChip label={t("markets.buy")} selected={offerSide() === "buy"} onPress={() => { offerSide.set("buy"); invalidateOfferDraft(); }} />
+                  <SelectableChip label={t("markets.sell")} selected={offerSide() === "sell"} onPress={() => { offerSide.set("sell"); invalidateOfferDraft(); }} />
                   <FresnicaButton
                     label={t("markets.orderBook")}
                     variant="secondary"
@@ -286,10 +302,10 @@ export function MarketsScreen() {
                 </View>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput label={t("markets.offerAmount")} placeholder="5" value={offerAmount()} onChange={(v) => offerAmount.set(v)} />
+                    <FieldInput label={t("markets.offerAmount")} placeholder="5" value={offerAmount()} onChange={(v) => { offerAmount.set(v); invalidateOfferDraft(); }} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <FieldInput label={t("markets.offerPrice")} placeholder="0.2" value={offerPrice()} onChange={(v) => offerPrice.set(v)} />
+                    <FieldInput label={t("markets.offerPrice")} placeholder="0.2" value={offerPrice()} onChange={(v) => { offerPrice.set(v); invalidateOfferDraft(); }} />
                   </View>
                 </View>
                 <FresnicaButton
@@ -385,42 +401,25 @@ export function MarketsScreen() {
                       title={t("markets.offerReview")}
                       rows={[
                         { label: t("common.summary"), value: prep().review.summary },
-                        ...(() => {
-                          try {
-                            const rp = rationalPrice(offerPrice());
-                            return [{ label: t("markets.normalizedPrice"), value: offerDisplayPrice(rp, baseAsset().split(":")[0] ?? "BASE", counterAsset().split(":")[0] ?? "QUOTE") }];
-                          } catch {
-                            return [];
-                          }
-                        })(),
+                        ...(prep().normalizedPrice ? [{ label: t("markets.normalizedPrice"), value: prep().normalizedPrice! }] : []),
+                        { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
                         { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
                         { label: t("account.network"), value: prep().review.network },
                       ]}
                     />
-                    <FresnicaCard gap={10}>
-                      <FieldInput
-                        label={t("common.signingPasscode")}
-                        placeholder={t("common.enterWalletPasscode")}
-                        value={passcode()}
-                        masked={true}
-                        onChange={(v) => passcode.set(v)}
-                      />
+                    <FresnicaButton
+                      label={t("passphrase.review.continue")}
+                      icon="shieldCheck"
+                      disabled={busy() || isMainnetLocked() || !offerAuthorization.canConfirm()}
+                      onPress={offerAuthorization.confirm}
+                    />
+                    <If when={offerAuthorization.canOfferPassphrase()}>
                       <FresnicaButton
-                        label={t("markets.signSubmitOffer")}
-                        icon="shieldCheck"
-                        disabled={busy() || isMainnetLocked()}
-                        onPress={() => void handleSubmitOffer()}
+                        label={t("session.usePassphrase")}
+                        variant="secondary"
+                        onPress={offerAuthorization.openPassphrase}
                       />
-                      <If when={canUseBiometricTxSigning()}>
-                        <FresnicaButton
-                          label={t("markets.signOfferBio")}
-                          icon="fingerprint"
-                          variant="secondary"
-                          disabled={busy() || isMainnetLocked()}
-                          onPress={() => void handleSubmitOfferBio()}
-                        />
-                      </If>
-                    </FresnicaCard>
+                    </If>
                   </View>
                 )}
               </If>
@@ -558,6 +557,7 @@ export function MarketsScreen() {
           </If>
         </View>
       </Scroll>
+      <TransactionAuthorizationSheet {...offerAuthorization.sheet} />
     </View>
   );
 }

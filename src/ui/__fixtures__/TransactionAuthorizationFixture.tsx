@@ -1,6 +1,6 @@
 import { Text, View, mount, signal } from "nsh";
 import { homeStack } from "../../state/navigation";
-import { biometricEnrolledNames, network, wallets } from "../../state/wallet";
+import { biometricEnrolledNames, canUseBiometricTxSigning, network, wallets } from "../../state/wallet";
 import { FresnicaButton } from "../components";
 import { bindReviewAuthorization, createTransactionAuthorization, signingReviewContext, TransactionAuthorizationSheet } from "../TransactionAuthorization";
 
@@ -15,6 +15,7 @@ const account = {
 function Fixture() {
   const outcome = signal("not authorized");
   const error = signal<string | null>(null);
+  const osBiometricsAvailable = signal(true);
   const mode = signal<"cancel" | "lockout" | "late">("cancel");
   const authorization = bindReviewAuthorization("send-form", signingReviewContext("send-form"), {
     network: "testnet", source: account.address,
@@ -23,6 +24,7 @@ function Fixture() {
   const review = signal<{ authorization: typeof authorization } | null>({ authorization });
   const controls = createTransactionAuthorization({
     route: "send-form",
+    biometricEligible: () => osBiometricsAvailable() && canUseBiometricTxSigning(),
     review,
     setBusy: () => undefined,
     error,
@@ -46,6 +48,7 @@ function Fixture() {
       <Text>{error()}</Text>
       <FresnicaButton label="Confirm fixture" onPress={controls.confirm} />
       <FresnicaButton label="Enable fixture biometric" onPress={() => biometricEnrolledNames.set([account.name])} />
+      <FresnicaButton label="Make fixture biometrics unavailable" onPress={() => osBiometricsAvailable.set(false)} />
       <FresnicaButton label="Set fixture lockout" onPress={() => mode.set("lockout")} />
       <FresnicaButton label="Set fixture delay" onPress={() => mode.set("late")} />
       <FresnicaButton label="Replace fixture account" onPress={() => wallets.set([{ ...account, address: "changed-fixture-identity" }])} />

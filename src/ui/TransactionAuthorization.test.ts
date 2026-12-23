@@ -47,3 +47,13 @@ test("transaction review retires biometric results after an account change", asy
   expect(app.texts().join("\n")).not.toContain("Review fixture");
   expect(app.texts().join("\n")).toContain("not authorized");
 });
+
+test("transaction review respects the caller's narrower biometric eligibility even when enrolled", async () => {
+  const app = await open("./__fixtures__/TransactionAuthorizationFixture.tsx");
+  await app.press("Enable fixture biometric");
+  await app.press("Make fixture biometrics unavailable");
+  await app.press("Confirm fixture");
+  expect(app.texts().join("\n")).toContain("Verify App Passphrase");
+  expect(app.texts().join("\n")).not.toContain("fixture cancelled");
+  expect(app.texts().join("\n")).toContain("not authorized");
+});

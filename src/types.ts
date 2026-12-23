@@ -168,6 +168,8 @@ export interface TrustlineReview {
 }
 
 export interface OfferReview {
+  source: string;
+  expiresAtUnixSeconds: number | null;
   action: string;
   operation: string;
   summary: string;

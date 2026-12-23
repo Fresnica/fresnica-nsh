@@ -1527,9 +1527,11 @@ impl FresnicaBridge {
         unlock_key_b64: String,
     ) -> Result<String, String> {
         this.with(|b| b.inner.ensure_write_allowed(&network))?;
+        this.with(|b| b.inner.lock_gate.ensure_unlocked())?;
         let inner = this.with(|b| Arc::clone(&b.inner));
         let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
         blocking(move || {
+            inner.lock_gate.ensure_unlocked()?;
             let PreparedOp::Offer {
                 network: prep_net,
                 prepared,
@@ -2342,6 +2344,8 @@ impl FresnicaBridge {
                 "summary": summary,
                 "feeXlm": prepared.review.fee_xlm,
                 "network": prepared.review.network,
+                "source": prepared.review.source,
+                "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
             });
             let prep_id = inner.store_prepared(
                 "offer",
@@ -2514,6 +2518,8 @@ impl FresnicaBridge {
                 "summary": summary,
                 "feeXlm": prepared.review.fee_xlm,
                 "network": prepared.review.network,
+                "source": prepared.review.source,
+                "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
             });
             let prep_id = inner.store_prepared(
                 "offer",

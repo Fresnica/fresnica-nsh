@@ -1071,9 +1071,13 @@ export async function submitTrustlineWithBiometrics(
 export async function submitOfferWithBiometrics(
   prepId: string,
   summary: string,
+  reviewAttempt: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthOffer"));
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthOffer"), reviewAttempt);
+  if (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent()) {
+    throw new Error(t("wallet.errBioCancelled"));
+  }
   const raw = await getBridge().submitPreparedOfferWithSystemAuthKey(
     network(),
     prepId,

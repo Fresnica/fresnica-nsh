@@ -3,6 +3,11 @@ import { Button } from "nsh/base";
 import { FresnicaQr } from "fresnica/native";
 import { Share } from "nsh-extra";
 import { t } from "../i18n";
+import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import {
+  bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
+  TransactionAuthorizationFields,
+} from "../ui/TransactionAuthorization";
 import {
   addAssetSheetOpen,
   homeStack,
@@ -24,6 +29,7 @@ import {
   balanceLoading,
   balanceSnapshot,
   biometricsAvailable,
+  canUseBiometricTxSigning,
   claimableBalances,
   contractTokens,
   developerMode,
@@ -67,7 +73,7 @@ import {
   horizonDotColor,
   networkBadgeLabel,
 } from "../state/wallet";
-import type { CustomTxReview, OfferReview } from "../types";
+import type { CustomTxReview, OfferReview, SubmitResult } from "../types";
 import {
   AccountAvatar,
   AppIcon,
@@ -155,8 +161,10 @@ export function HomeScreen() {
   const filtersSheetOpen = signal(false);
   const busy = signal(false);
 
-  const pendingAction = signal<{ prepId: string; review: CustomTxReview | OfferReview } | null>(null);
-  const pendingKind = signal<"claim" | "lp" | "cancelOffer">("claim");
+  const pendingAction = signal<{ prepId: string; review: CustomTxReview } | null>(null);
+  const pendingKind = signal<"claim" | "lp">("claim");
+  const cancelOfferPrep = signal<{ prepId: string; review: OfferReview; authorization: ReviewAuthorizationStamp } | null>(null);
+  const cancelOfferError = signal<string | null>(null);
   const actionPasscode = signal("");
   const actionHash = signal<string | null>(null);
   const lpPoolId = signal<string | null>(null);
@@ -250,18 +258,49 @@ export function HomeScreen() {
   };
 
   const handleCancelOffer = async (offerId: string) => {
+    const scope = signingReviewContext("home");
+    if (!scope || busy() || pendingAction() || cancelOfferPrep()) return;
     busy.set(true);
     actionHash.set(null);
+    cancelOfferError.set(null);
     try {
       const prep = await prepareCancelOfferOp(offerId);
-      pendingKind.set("cancelOffer");
-      pendingAction.set(prep);
+      const authorization = bindReviewAuthorization("home", scope, prep.review);
+      if (!authorization) throw new Error(t("passphrase.review.expired"));
+      cancelOfferPrep.set({ ...prep, authorization });
     } catch (err) {
-      statusBanner.set(String(err));
+      if (signingReviewContext("home") === scope) statusBanner.set(String(err));
     } finally {
       busy.set(false);
     }
   };
+
+  const showCancelledOffer = async (prep: NonNullable<ReturnType<typeof cancelOfferPrep>>, res: SubmitResult) => {
+    if (cancelOfferPrep() !== prep || signingReviewContext("home") !== prep.authorization.scope) return;
+    cancelOfferPrep.set(null);
+    actionHash.set(res.hash);
+    await fetchOpenOffers().catch(() => {});
+    if (signingReviewContext("home") === prep.authorization.scope) await refreshHorizon({ force: true });
+  };
+  const cancelOfferAuthorization = createTransactionAuthorization({
+    route: "home",
+    biometricEligible: () => biometricsAvailable() && canUseBiometricTxSigning(),
+    review: cancelOfferPrep,
+    setBusy: (value) => busy.set(value),
+    error: cancelOfferError,
+    setError: (value) => cancelOfferError.set(value),
+    retire: (expired) => {
+      cancelOfferPrep.set(null);
+      cancelOfferError.set(null);
+      if (expired) statusBanner.set(t("passphrase.review.expired"));
+    },
+    useBiometrics: async (prep, attempt) => {
+      await showCancelledOffer(prep, await submitOfferWithBiometrics(prep.prepId, prep.review.summary, attempt));
+    },
+    usePassphrase: async (prep, passphrase) => {
+      await showCancelledOffer(prep, await submitOfferOp(prep.prepId, passphrase, prep.review.summary));
+    },
+  });
 
   const submitPrepared = async (useBio: boolean) => {
     const prep = pendingAction();
@@ -269,25 +308,15 @@ export function HomeScreen() {
     busy.set(true);
     try {
       const kind = pendingKind();
-      let resHash = "";
-      if (kind === "cancelOffer") {
-        const res = useBio
-          ? await submitOfferWithBiometrics(prep.prepId, prep.review.summary)
-          : await submitOfferOp(prep.prepId, actionPasscode(), prep.review.summary);
-        resHash = res.hash;
-        await fetchOpenOffers().catch(() => {});
-      } else {
-        const label = kind === "claim" ? "claimable" : "lp-withdraw";
-        const res = useBio
-          ? await submitCustomTxWithBiometrics(prep.prepId, label, prep.review.summary)
-          : await submitCustomTxOp(prep.prepId, actionPasscode(), label, prep.review.summary);
-        resHash = res.hash;
-        if (kind === "claim") await fetchClaimableBalances().catch(() => {});
-        if (kind === "lp") await fetchLiquidityPools().catch(() => {});
-      }
+      const label = kind === "claim" ? "claimable" : "lp-withdraw";
+      const res = useBio
+        ? await submitCustomTxWithBiometrics(prep.prepId, label, prep.review.summary)
+        : await submitCustomTxOp(prep.prepId, actionPasscode(), label, prep.review.summary);
+      if (kind === "claim") await fetchClaimableBalances().catch(() => {});
+      if (kind === "lp") await fetchLiquidityPools().catch(() => {});
       pendingAction.set(null);
       actionPasscode.set("");
-      actionHash.set(resHash);
+      actionHash.set(res.hash);
       await refreshHorizon({ force: true });
     } catch (err) {
       statusBanner.set(String(err));
@@ -1239,6 +1268,51 @@ export function HomeScreen() {
               </If>
             </View>
           )}
+        </If>
+      </BottomSheet>
+      <BottomSheet
+        sensitive={true}
+        open={cancelOfferPrep() !== null}
+        title={t(cancelOfferAuthorization.sheet.open() ? "passphrase.prompt.title" : "common.reviewTx")}
+        onClose={() => {
+          if (cancelOfferAuthorization.sheet.open()) cancelOfferAuthorization.sheet.close();
+          else cancelOfferPrep.set(null);
+        }}
+      >
+        <If when={cancelOfferAuthorization.sheet.open()} else={
+          <If when={cancelOfferPrep()}>
+            {(prep) => (
+              <View style={{ gap: 12 }}>
+                <ReviewDetails
+                  title={t("common.summary")}
+                  rows={[
+                    { label: t("common.operation"), value: prep().review.operation },
+                    { label: t("common.summary"), value: prep().review.summary },
+                    { label: t("common.feeXlm"), value: prep().review.feeXlm },
+                    { label: t("account.network"), value: prep().review.network },
+                    { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
+                  ]}
+                />
+                <If when={cancelOfferError()}>
+                  {(error) => <Text style={{ color: appTheme().colors.negative }}>{error()}</Text>}
+                </If>
+                <FresnicaButton
+                  label={t("passphrase.review.continue")}
+                  disabled={busy() || !cancelOfferAuthorization.canConfirm()}
+                  onPress={cancelOfferAuthorization.confirm}
+                />
+                <If when={cancelOfferAuthorization.canOfferPassphrase()}>
+                  <FresnicaButton
+                    label={t("session.usePassphrase")}
+                    variant="secondary"
+                    onPress={cancelOfferAuthorization.openPassphrase}
+                  />
+                </If>
+              </View>
+            )}
+          </If>
+        }>
+          <TransactionAuthorizationFields {...cancelOfferAuthorization.sheet} />
         </If>
       </BottomSheet>
     </View>
