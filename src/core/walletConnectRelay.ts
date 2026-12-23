@@ -46,6 +46,7 @@ export class WcRelay {
   private readonly deadline: ReturnType<typeof setTimeout>;
   private readonly pending = new Map<string, (response?: WcRelayMessage) => void>();
   private readonly subscriptions = new Map<string, Promise<string>>();
+  private readonly acknowledgedTopics = new Set<string>();
 
   constructor(
     url: string,
@@ -133,11 +134,16 @@ export class WcRelay {
     });
   }
 
+  hasAcknowledgedSubscription(topic: string): boolean {
+    return this.isOpen && this.acknowledgedTopics.has(topic);
+  }
+
   subscribe(topic: string): Promise<string> {
     const existing = this.subscriptions.get(topic);
     if (existing) return existing;
     const pending = this.request("irn_subscribe", { topic }).then((result) => {
       if (typeof result !== "string" || !result) throw new Error("WalletConnect relay rejected the subscription.");
+      if (this.isOpen && this.subscriptions.get(topic) === pending) this.acknowledgedTopics.add(topic);
       return result;
     });
     this.subscriptions.set(topic, pending);
@@ -151,6 +157,7 @@ export class WcRelay {
     const pending = this.subscriptions.get(topic);
     if (!pending) return;
     this.subscriptions.delete(topic);
+    this.acknowledgedTopics.delete(topic);
     const id = await pending;
     await this.request("irn_unsubscribe", { topic, id });
   }
@@ -162,6 +169,7 @@ export class WcRelay {
     this.rejectReady(new Error("WalletConnect relay is disconnected."));
     for (const finish of this.pending.values()) finish();
     this.subscriptions.clear();
+    this.acknowledgedTopics.clear();
     try { this.transport?.close(); } catch { /* Socket is already closed. */ }
     this.onStatus(false);
   }

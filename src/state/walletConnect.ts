@@ -248,8 +248,7 @@ function syncRelaySubscriptions(relay: WcRelay): void {
     if (relay.isOpen) setRelayState("connected");
     return;
   }
-  setRelayState(retries ? "reconnecting" : "connecting");
-  void Promise.all(targets.map((topic) => relay.subscribe(topic))).then(() => {
+  const markConnected = () => {
     if (activeTransport !== relay || subscriptionSync !== sync || !relay.isOpen ||
         !walletRelayScope() || !desiredRelaySessions().length) return;
     setRelayState("connected");
@@ -260,7 +259,15 @@ function syncRelaySubscriptions(relay: WcRelay): void {
         if (activeTransport === relay && relay.isOpen && wcRelayConnected()) retries = 0;
       }, 30_000);
     }
-  }).catch(() => {
+  };
+  // An entitled topic may have already been subscribed during user-approved
+  // settlement. Refreshing Settings must not suspend a live signing request.
+  if (targets.every((topic) => relay.hasAcknowledgedSubscription(topic))) {
+    markConnected();
+    return;
+  }
+  setRelayState(retries ? "reconnecting" : "connecting");
+  void Promise.all(targets.map((topic) => relay.subscribe(topic))).then(markConnected).catch(() => {
     if (activeTransport === relay && subscriptionSync === sync) relay.close();
   });
 }
