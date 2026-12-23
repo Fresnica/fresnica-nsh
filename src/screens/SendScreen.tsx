@@ -32,6 +32,7 @@ import {
   networkBadgeLabel,
 } from "../state/wallet";
 import type { PaymentMemoType, PaymentReview, SubmitResult } from "../types";
+import { SendAccountPicker } from "../ui/SendAccountPicker";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
   AccountAvatar,
@@ -682,63 +683,35 @@ export function SendScreen() {
         />
       </BottomSheet>
 
-      <BottomSheet
-        open={recipientPickerOpen()}
-        title={t("send.chooseRecipient")}
-        onClose={() => recipientPickerOpen.set(false)}
-      >
-        <GroupedCard>
-          <Each of={contacts()} key={(c) => `c:${c.name}`}>
-            {(c) => (
-              <ListRow
-                title={c().name}
-                subtitle={shortAddress(c().address)}
-                leading={<AccountAvatar address={c().address} size={34} />}
-                onPress={() => {
-                  applyRecipient(c().address, c().memo);
-                  recipientPickerOpen.set(false);
-                }}
-              />
-            )}
-          </Each>
-          <Each of={visibleWallets().filter((x) => x.address !== selectedWallet()?.address)} key={(w) => `w:${w.name}`}>
-            {(w) => (
-              <ListRow
-                title={walletDisplayName(w())}
-                subtitle={shortAddress(w().address)}
-                leading={<AccountAvatar address={w().address} size={34} />}
-                onPress={() => {
-                  applyRecipient(w().address);
-                  recipientPickerOpen.set(false);
-                }}
-              />
-            )}
-          </Each>
-        </GroupedCard>
-      </BottomSheet>
+      <If when={recipientPickerOpen()}>
+        <SendAccountPicker
+          title={t("send.chooseRecipient")}
+          onClose={() => recipientPickerOpen.set(false)}
+          contacts={contacts().map(c => ({ id: c.name, name: c.name, address: c.address, memo: c.memo }))}
+          wallets={visibleWallets().filter(w => w.address !== selectedWallet()?.address)
+            .map(w => ({ id: w.name, name: walletDisplayName(w), address: w.address }))}
+          onSelect={(_tab, option) => {
+            if (!recipientPickerOpen()) return;
+            recipientPickerOpen.set(false);
+            applyRecipient(option.address, option.memo);
+          }}
+        />
+      </If>
 
-      <BottomSheet
-        open={payerPickerOpen()}
-        title={t("home.selectWallet")}
-        onClose={() => payerPickerOpen.set(false)}
-      >
-        <GroupedCard>
-          <Each of={visibleWallets().filter((x) => x.protected)} key={(w) => w.name}>
-            {(w) => (
-              <ListRow
-                title={walletDisplayName(w())}
-                subtitle={shortAddress(w().address)}
-                leading={<AccountAvatar address={w().address} size={36} />}
-                selected={selectedWallet()?.name === w().name}
-                onPress={() => {
-                  selectWallet(w().name);
-                  payerPickerOpen.set(false);
-                }}
-              />
-            )}
-          </Each>
-        </GroupedCard>
-      </BottomSheet>
+      <If when={payerPickerOpen()}>
+        <SendAccountPicker
+          title={t("home.selectWallet")}
+          onClose={() => payerPickerOpen.set(false)}
+          wallets={visibleWallets().filter(w => w.protected)
+            .map(w => ({ id: w.name, name: walletDisplayName(w), address: w.address }))}
+          selected={selectedWallet()?.name}
+          onSelect={(_tab, option) => {
+            if (!payerPickerOpen()) return;
+            payerPickerOpen.set(false);
+            selectWallet(option.id);
+          }}
+        />
+      </If>
 
       <QrScannerSheet
         open={scannerOpen()}

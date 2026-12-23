@@ -1,3 +1,4 @@
+import { partyAddressLabels } from "./src/ui/SendAccountPicker";
 import { routeGlobalScan } from "./src/core/globalScan";
 import { entryAssetIdentities } from "./src/core/ref/activityAssetVisibility";
 import { matchesActivityQuantity } from "./src/core/ref/activityQuantityFilter";
@@ -303,6 +304,21 @@ test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, an
   expect(app.texts().join("\n")).toContain("Prepare Payment");
 });
 
+test("Send picker preserves exact addresses when 4+4 previews collide", () => {
+  const first = "GABC" + "A".repeat(48) + "WXYZ";
+  const second = "GABC" + "B".repeat(48) + "WXYZ";
+  const options = [
+    { id: "first", name: "Contact", address: first },
+    { id: "second", name: "Wallet", address: second },
+    { id: "third", name: "Other", address: WATCH_ADDRESS },
+  ];
+  const labels = partyAddressLabels(options);
+  expect(labels.get(first)).toBe(first);
+  expect(labels.get(second)).toBe(second);
+  expect(labels.get(WATCH_ADDRESS)).toBe("GDLV…VHUR");
+  expect(partyAddressLabels([options[0]!, options[0]!]).get(first)).toBe("GABC…WXYZ");
+});
+
 test("Send replaces recipient-derived Memo when choosing or entering a different recipient", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
@@ -326,7 +342,14 @@ test("Send replaces recipient-derived Memo when choosing or entering a different
   await app.press("Send");
   await app.press("Continue");
   await app.press("Choose recipient");
+  expect(app.texts()).toContain("GAXU…RWNY");
+  expect(app.texts()).toContain("Memo: invoice-7");
+  await app.press("My wallets");
+  expect(app.texts()).not.toContain("Invoice Contact");
+  expect(app.texts()).toContain("No accounts");
+  await app.press("Address book");
   await app.press("Invoice Contact");
+  expect(app.value("Destination address")).toBe(CONTACT_ADDRESS);
   await app.press("Back");
   expect(app.texts().join("\n")).toContain("Memo (TEXT)");
 
