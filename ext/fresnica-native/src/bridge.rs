@@ -2580,6 +2580,43 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
+    /// Validates and atomically replaces an unselected custom Horizon node after a live probe.
+    pub async fn edit_horizon_node(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        existing: String,
+        replacement: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        blocking(move || {
+            let endpoint = {
+                let nodes = inner
+                    .network_nodes
+                    .lock()
+                    .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+                nodes.clone().replace_custom_node(&network, &existing, &replacement)?
+            };
+            let probe = ops::probe_horizon_node_sync(&network, &endpoint)?;
+            match probe.get("status").and_then(|v| v.as_str()) {
+                Some("reachable") => (),
+                Some("wrong-network") => return Err("wrong-network".to_owned()),
+                _ => return Err("node-unavailable".to_owned()),
+            }
+            let mut nodes = inner
+                .network_nodes
+                .lock()
+                .map_err(|_| "network nodes mutex poisoned".to_owned())?;
+            // Revalidate against the current config; persist before publishing the replacement.
+            let mut next = nodes.clone();
+            next.replace_custom_node(&network, &existing, &endpoint)?;
+            inner.persist_network_nodes(&next)?;
+            *nodes = next;
+            Ok(json!({ "nodes": nodes.to_json_value(), "probe": probe, "endpoint": endpoint }).to_string())
+        })
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+    }
+
     /// Switches the active Horizon server for `network` (must be the built-in default or an added custom node).
     pub fn select_horizon_node(&self, network: String, endpoint: String) -> Result<String, String> {
         let mut nodes = self
@@ -4492,6 +4529,35 @@ mod tests {
         assert_eq!(cfg.active_horizon("mainnet").unwrap(), "https://h1.example.org");
         cfg.remove_custom_node("mainnet", &added).unwrap();
         assert_eq!(cfg.active_horizon("mainnet").unwrap(), ops::DEFAULT_MAINNET_HORIZON);
+    }
+
+    #[test]
+    fn horizon_custom_edit_preserves_order_network_and_active_node() {
+        let mut nodes = ops::NetworkNodesConfig::default();
+        let first = nodes.add_custom_node("mainnet", "https://first.example.org").unwrap();
+        let active = nodes.add_custom_node("mainnet", "https://active.example.org").unwrap();
+        let test = nodes.add_custom_node("testnet", "https://test.example.org").unwrap();
+        nodes.select_node("mainnet", &active).unwrap();
+        let before = nodes.mainnet_custom.clone();
+        assert_eq!(
+            nodes.replace_custom_node("mainnet", &active, "https://new.example.org").unwrap_err(),
+            "selected-node-protected"
+        );
+        assert_eq!(
+            nodes.replace_custom_node("mainnet", ops::DEFAULT_MAINNET_HORIZON, "https://new.example.org").unwrap_err(),
+            "built-in-node"
+        );
+        assert_eq!(nodes.replace_custom_node("mainnet", &first, &active).unwrap_err(), "duplicate-node");
+        assert_eq!(nodes.replace_custom_node("mainnet", &first, &first).unwrap_err(), "duplicate-node");
+        assert_eq!(nodes.replace_custom_node("testnet", &first, &test).unwrap_err(), "unknown-node");
+        assert!(nodes.replace_custom_node("mainnet", &first, "http://insecure.example.org").is_err());
+        assert_eq!(nodes.mainnet_custom, before);
+
+        let replacement = nodes.replace_custom_node("mainnet", &first, "https://new.example.org/").unwrap();
+        assert_eq!(replacement, "https://new.example.org");
+        assert_eq!(nodes.mainnet_custom, vec![replacement, active.clone()]);
+        assert_eq!(nodes.active_horizon("mainnet").unwrap(), active);
+        assert_eq!(nodes.testnet_custom, vec![test]);
     }
 
     #[test]

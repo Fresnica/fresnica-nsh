@@ -1,4 +1,4 @@
-import { Text, View, computed, signal } from "nsh";
+import { Text, View, effect, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
 import { networkSheetOpen } from "../state/navigation";
@@ -6,6 +6,7 @@ import {
   addHorizonNode,
   appTheme,
   developerMode,
+  editHorizonNode,
   horizonDotColor,
   horizonHealth,
   network,
@@ -23,507 +24,429 @@ import {
   BottomSheet,
   FieldInput,
   FresnicaButton,
+  GroupedCard,
   IconButton,
-  hapticLight,
+  SegmentedControl,
+  StatusPill,
 } from "./components";
 
-type SheetPrompt =
-  | { kind: "select"; net: NetworkId; endpoint: string }
-  | { kind: "remove"; net: NetworkId; endpoint: string }
-  | { kind: "add"; net: NetworkId }
-  | { kind: "added"; net: NetworkId; endpoint: string };
+type Review = { kind: "review"; from: NetworkId; target: NetworkId; endpoint: string; back: "overview" | "manage" };
+type Manage = { kind: "manage"; net: NetworkId; back: Review | null };
+type Page =
+  | { kind: "overview" }
+  | Review
+  | Manage
+  | { kind: "add"; manage: Manage }
+  | { kind: "edit" | "remove"; endpoint: string; manage: Manage };
+
+const networkTitle = (net: NetworkId) => t(net === "mainnet" ? "network.mainnetFull" : "network.testnetFull");
+const allowed = (net: NetworkId) => net === "mainnet" || developerMode();
+const overview: Page = { kind: "overview" };
+
+function nodesFor(net: NetworkId) {
+  const entry = networkNodes()?.[net];
+  const builtIn = entry?.defaultEndpoint ?? (net === "mainnet"
+    ? "https://horizon.stellar.org"
+    : "https://horizon-testnet.stellar.org");
+  const list = [builtIn, ...(entry?.customNodes ?? [])];
+  const saved = entry?.activeEndpoint ?? builtIn;
+  return { builtIn, list, saved: list.includes(saved) ? saved : builtIn };
+}
+
+function nodeError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.includes("invalid-endpoint")) return t("network.errInvalid");
+  if (message.includes("duplicate-node")) return t("network.errDuplicate");
+  if (message.includes("node-limit")) return t("network.errLimit");
+  if (message.includes("wrong-network")) return t("network.errWrongNetwork");
+  if (message.includes("built-in-node")) return t("network.errBuiltIn");
+  if (message.includes("selected-node-protected")) return t("networkManage.error.selected-node-protected");
+  return t("network.errUnavailable");
+}
 
 export function NetworkSwitchSheet() {
-  const expandedNet = signal<NetworkId>(network());
-  const prompt = signal<SheetPrompt | null>(null);
+  const page = signal<Page>(overview);
+  const menuOpen = signal(false);
   const endpointInput = signal("");
-  const busy = signal(false);
-  const errMsg = signal<string | null>(null);
+  const busy = signal<"verify" | "commit" | null>(null);
+  const error = signal<string | null>(null);
+  let epoch = 0;
 
-  const visibleNetworks = computed<NetworkId[]>(() =>
-    developerMode() ? ["mainnet", "testnet"] : ["mainnet"],
-  );
-
-  const networkTitle = (net: NetworkId) =>
-    net === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull");
-
-  const nodesFor = (net: NetworkId): { defaultEp: string; activeEp: string; list: string[] } => {
-    const cfg = networkNodes();
-    if (cfg) {
-      const entry = net === "mainnet" ? cfg.mainnet : cfg.testnet;
-      return {
-        defaultEp: entry.defaultEndpoint,
-        activeEp: entry.activeEndpoint,
-        list: [entry.defaultEndpoint, ...entry.customNodes],
-      };
-    }
-    const def = net === "mainnet" ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org";
-    return { defaultEp: def, activeEp: def, list: [def] };
+  const go = (next: Page) => {
+    epoch++;
+    menuOpen.set(false);
+    error.set(null);
+    endpointInput.set(next.kind === "edit" ? next.endpoint : "");
+    page.set(next);
   };
-
-  const resetPrompt = () => {
-    prompt.set(null);
-    errMsg.set(null);
-    endpointInput.set("");
-  };
-
-  const closeSheet = () => {
-    resetPrompt();
+  const close = () => {
+    if (busy() === "commit") return;
+    busy.set(null);
+    go(overview);
     networkSheetOpen.set(false);
   };
+  // Navigation or locking can dismiss the parent without invoking its close callback.
+  effect(() => {
+    if (!networkSheetOpen()) {
+      const closedAt = ++epoch;
+      // Reset outside the effect's reactive run; never reset a newly opened sheet.
+      void Promise.resolve().then(() => {
+        if (closedAt === epoch && !networkSheetOpen()) {
+          busy.set(null);
+          go(overview);
+        }
+      });
+    }
+    return () => { epoch++; };
+  });
 
-  const handleConfirmSelect = async (net: NetworkId, endpoint: string) => {
-    if (busy()) return;
-    busy.set(true);
-    errMsg.set(null);
+  const begin = (target: NetworkId, endpoint: string, back: Review["back"]) => {
+    if (!busy() && allowed(target)) go({ kind: "review", from: network(), target, endpoint, back });
+  };
+  const sameReview = (r: Review) => allowed(r.target) && network() === r.from &&
+    nodesFor(r.target).list.includes(r.endpoint);
+  const confirmSwitch = async (r: Review) => {
+    if (busy() || !sameReview(r)) return;
+    const op = ++epoch;
+    busy.set("verify");
+    menuOpen.set(false);
+    error.set(null);
     try {
-      await selectHorizonNode(net, endpoint);
-      resetPrompt();
-      networkSheetOpen.set(false);
+      const result = await probeHorizonNode(r.target, r.endpoint);
+      if (op !== epoch || !networkSheetOpen() || page() !== r) return;
+      if (!sameReview(r) || result.status !== "reachable") {
+        error.set(t(result.status === "wrong-network" ? "network.errWrongNetwork" : "network.errUnavailable"));
+        return;
+      }
+      busy.set("commit");
+      await selectHorizonNode(r.target, r.endpoint);
+      if (op === epoch && networkSheetOpen()) {
+        busy.set(null);
+        close();
+      }
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      if (op === epoch && networkSheetOpen()) error.set(nodeError(err));
     } finally {
-      busy.set(false);
+      if (op === epoch) busy.set(null);
     }
   };
 
-  const handleConfirmRemove = async (net: NetworkId, endpoint: string) => {
+  const leaveReview = (r: Review) => {
+    if (busy() === "commit") return;
+    busy.set(null);
+    go(r.back === "manage" ? { kind: "manage", net: r.target, back: null } : overview);
+  };
+
+  const leaveManage = (m: Manage) => {
     if (busy()) return;
-    busy.set(true);
-    errMsg.set(null);
-    try {
-      await removeHorizonNode(net, endpoint);
-      resetPrompt();
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
+    if (m.back && m.back.from === network() && allowed(m.back.target)) {
+      const nodes = nodesFor(m.back.target);
+      go({
+        ...m.back,
+        endpoint: nodes.list.includes(m.back.endpoint) ? m.back.endpoint : nodes.saved,
+      });
+    } else {
+      go(overview);
     }
   };
 
-  const handleAddServer = async (net: NetworkId) => {
-    if (busy() || !endpointInput().trim()) return;
-    busy.set(true);
-    errMsg.set(null);
+  const manageEdit = async (p: Extract<Page, { kind: "add" | "edit" | "remove" }>) => {
+    const net = p.manage.net;
+    const input = endpointInput().trim();
+    if (busy() || !allowed(net) || (p.kind !== "remove" && !input)) return;
+    if (p.kind !== "add") {
+      const info = nodesFor(net);
+      if (p.endpoint === info.saved || p.endpoint === info.builtIn || !info.list.includes(p.endpoint)) return;
+    }
+    const op = ++epoch;
+    busy.set("commit");
+    error.set(null);
     try {
-      const res = await addHorizonNode(net, endpointInput().trim());
-      endpointInput.set("");
-      prompt.set({ kind: "added", net, endpoint: res.endpoint });
+      let next = p.manage;
+      if (p.kind === "add") await addHorizonNode(net, input);
+      else if (p.kind === "remove") removeHorizonNode(net, p.endpoint);
+      else {
+        const res = await editHorizonNode(net, p.endpoint, input);
+        if (next.back?.target === net && next.back.endpoint === p.endpoint) {
+          next = { ...next, back: { ...next.back, endpoint: res.endpoint } };
+        }
+      }
+      if (op === epoch && networkSheetOpen()) {
+        busy.set(null);
+        go(next);
+      }
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      if (op === epoch && networkSheetOpen()) error.set(nodeError(err));
     } finally {
-      busy.set(false);
+      if (op === epoch) busy.set(null);
     }
   };
 
-  const handleProbe = async (net: NetworkId, endpoint: string) => {
-    if (busy()) return;
-    busy.set(true);
-    errMsg.set(null);
+  const testNode = async (net: NetworkId, endpoint: string) => {
+    if (busy() || !allowed(net)) return;
+    const op = ++epoch;
+    busy.set("verify");
+    error.set(null);
     try {
       await probeHorizonNode(net, endpoint);
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      if (op === epoch && networkSheetOpen()) error.set(nodeError(err));
     } finally {
-      busy.set(false);
+      if (op === epoch) busy.set(null);
     }
   };
 
-  const radioCircle = (checked: boolean) => (
-    <View
-      style={{
-        width: 20,
-        height: 20,
-        borderRadius: 10,
-        borderWidth: 2,
-        borderColor: checked ? appTheme().colors.actionPrimary : appTheme().colors.border,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <If when={checked}>
-        <View
-          style={{
-            width: 10,
-            height: 10,
-            borderRadius: 5,
-            backgroundColor: appTheme().colors.actionPrimary,
-          }}
-        />
-      </If>
-    </View>
-  );
-
-  const healthStatusText = () => {
-    const h = horizonHealth();
-    if (h.status === "failover") {
-      return t("network.statusFailover", { endpoint: h.servedEndpoint ?? "" });
-    }
-    if (h.status === "cached") return t("network.statusCached");
-    if (h.status === "offline") return t("network.statusOffline");
+  const healthText = () => {
+    const status = horizonHealth();
+    if (status.status === "failover") return t("network.statusFailover", { endpoint: status.servedEndpoint ?? "" });
+    if (status.status === "cached") return t("network.statusCached");
+    if (status.status === "offline") return t("network.statusOffline");
     return t("network.statusOnline");
   };
-
-  const sheetTitle = () => {
-    const p = prompt();
-    if (!p) return t("network.switchTitle");
+  const title = () => {
+    const p = page();
+    if (p.kind === "manage") return t("networkSwitch.manageNodes");
+    if (p.kind === "review") return p.from === p.target ? t("network.switchConfirm")
+      : t("network.switchNetworkConfirm", { net: networkTitle(p.target) });
     if (p.kind === "add") return t("network.addServer");
-    if (p.kind === "added") return t("network.added");
+    if (p.kind === "edit") return t("networkSwitch.editNode");
     if (p.kind === "remove") return t("network.removeConfirm");
-    return t("network.switchConfirm");
+    return t("network.switchTitle");
   };
+  const errText = () => (
+    <If when={error()}>{(message) => <Text style={{ color: appTheme().colors.negative }}>{message()}</Text>}</If>
+  );
+  const panel = () => ({
+    padding: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    borderColor: appTheme().colors.separatorSubtle,
+    backgroundColor: appTheme().colors.surfaceMuted,
+  });
+  const endpointStyle = () => ({
+    fontSize: 13,
+    color: appTheme().colors.textSecondary,
+  });
 
   return (
-    <BottomSheet
-      open={networkSheetOpen()}
-      title={sheetTitle()}
-      onClose={closeSheet}
-    >
-      <If when={prompt() === null}>
+    <BottomSheet open={networkSheetOpen()} title={title()} onClose={close}>
+      <If when={page().kind === "overview"}>
         <View style={{ gap: 12 }}>
-          {/* Active Horizon live health / failover status bar */}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-              borderRadius: 12,
-              backgroundColor: appTheme().colors.surfaceMuted,
-            }}
-          >
-            <View
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: horizonDotColor(),
+          <View style={{ ...panel(), gap: 5 }}>
+            <Text style={endpointStyle()}>{t("networkManage.currentNetwork")}</Text>
+            <Text style={{ fontSize: 16, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+              {networkTitle(network())}
+            </Text>
+            <Text style={endpointStyle()}>{nodesFor(network()).saved}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: horizonDotColor() }} />
+              <Text style={{ ...endpointStyle(), flex: 1 }}>{healthText()}</Text>
+              <If when={horizonHealth().status !== "online"}>
+                <Button accessibilityLabel={t("network.retry")} onPress={() => void refreshHorizon({ force: true })}>
+                  <Text style={{ color: appTheme().colors.actionPrimary }}>{t("network.retry")}</Text>
+                </Button>
+              </If>
+            </View>
+          </View>
+          <If when={developerMode()}>
+            <FresnicaButton
+              label={t("networkSwitch.switchTo", { network: networkTitle(network() === "mainnet" ? "testnet" : "mainnet") })}
+              onPress={() => {
+                const target = network() === "mainnet" ? "testnet" : "mainnet";
+                begin(target, nodesFor(target).saved, "overview");
               }}
             />
-            <Text style={{ flex: 1, fontSize: 12, lineHeight: 16, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-              {healthStatusText()}
-            </Text>
-            <If when={horizonHealth().status !== "online"}>
-              <Button
-                accessibilityLabel={t("network.retry")}
-                onPress={() => void refreshHorizon({ force: true })}
-                style={{ paddingHorizontal: 8, paddingVertical: 4 }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.actionPrimary }}>
-                  {t("network.retry")}
-                </Text>
-              </Button>
-            </If>
-          </View>
+          </If>
+          <FresnicaButton
+            label={t("networkSwitch.manageNodes")}
+            variant="secondary"
+            onPress={() => go({ kind: "manage", net: network(), back: null })}
+          />
+        </View>
+      </If>
 
-          {/* Expandable per-network cards (Mainnet always; Testnet in Developer Mode) */}
-          <Each of={visibleNetworks()} key={(id) => id}>
-            {(netId) => {
-              const isCurrentNet = () => network() === netId();
-              const isExpanded = () => visibleNetworks().length === 1 || expandedNet() === netId();
-              const info = () => nodesFor(netId());
-              return (
-                <View
-                  style={{
-                    borderRadius: 14,
-                    borderWidth: 1,
-                    borderColor: isCurrentNet() ? appTheme().colors.actionPrimary : appTheme().colors.border,
-                    backgroundColor: appTheme().colors.background,
-                    overflow: "hidden",
-                  }}
-                >
-                  {/* Network card header */}
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                      paddingHorizontal: 14,
-                      paddingVertical: 12,
-                      borderBottomWidth: isExpanded() ? 1 : 0,
-                      borderBottomColor: appTheme().colors.separatorSubtle,
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: 5,
-                        backgroundColor:
-                          isCurrentNet()
-                            ? horizonDotColor()
-                            : netId() === "mainnet"
-                              ? appTheme().colors.positive
-                              : appTheme().colors.warning,
-                      }}
-                    />
+      <If when={page().kind === "review" ? page() as Review : null}>
+        {(draft) => (
+          <View style={{ gap: 12 }}>
+            <If when={draft().from !== draft().target}>
+              <View style={{ ...panel(), flexDirection: "row", alignItems: "center", gap: 12 }}>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={endpointStyle()}>{t("networkManage.currentNetwork")}</Text>
+                  <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
+                    {networkTitle(draft().from)}
+                  </Text>
+                </View>
+                <AppIcon name="chevronRight" size={18} color={appTheme().colors.textSecondary} />
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={endpointStyle()}>{t("networkSwitch.targetNetwork")}</Text>
+                  <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.actionPrimary }}>
+                    {networkTitle(draft().target)}
+                  </Text>
+                </View>
+              </View>
+            </If>
+            <Button
+              accessibilityLabel={t("networkSwitch.chooseNode")}
+              disabled={!!busy()}
+              onPress={() => menuOpen.set(!menuOpen())}
+              style={{ ...panel(), flexDirection: "row", alignItems: "center", gap: 10 }}
+            >
+              <Text style={{ ...endpointStyle(), flex: 1 }}>{draft().endpoint}</Text>
+              <AppIcon name={menuOpen() ? "chevronUp" : "chevronDown"} size={18} />
+            </Button>
+            <If when={menuOpen()}>
+              <GroupedCard>
+                <Each of={nodesFor(draft().target).list} key={(node) => node}>
+                  {(node) => (
                     <Button
-                      accessibilityLabel={networkTitle(netId())}
+                      accessibilityLabel={node()}
                       onPress={() => {
-                        hapticLight();
-                        expandedNet.set(netId());
-                        errMsg.set(null);
-                      }}
-                      style={{ flex: 1, gap: 2 }}
-                    >
-                      <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                        {networkTitle(netId())}
-                      </Text>
-                      <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                        {info().activeEp.replace(/^https:\/\//, "")}
-                      </Text>
-                    </Button>
-                    <Button
-                      accessibilityLabel={networkTitle(netId())}
-                      disabled={busy()}
-                      onPress={() => {
-                        hapticLight();
-                        expandedNet.set(netId());
-                        if (!isCurrentNet()) {
-                          prompt.set({ kind: "select", net: netId(), endpoint: info().activeEp });
+                        const p = draft();
+                        if (!busy() && allowed(p.target) && nodesFor(p.target).list.includes(node())) {
+                          go({ ...p, endpoint: node() });
                         }
                       }}
-                      style={{ padding: 6 }}
+                      style={{ padding: 12, flexDirection: "row", alignItems: "center", gap: 8 }}
                     >
-                      {radioCircle(isCurrentNet())}
+                      <Text style={{ ...endpointStyle(), flex: 1 }}>{node()}</Text>
+                      <If when={node() === draft().endpoint}>
+                        <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
+                      </If>
                     </Button>
-                  </View>
-
-                  {/* Expanded Endpoints list */}
-                  <If when={isExpanded()}>
-                    <View style={{ paddingHorizontal: 14, paddingVertical: 10, gap: 8 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                        <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
-                          {t("network.endpoints")}
-                        </Text>
-                        <IconButton
-                          icon="plus"
-                          size={18}
-                          color={appTheme().colors.actionPrimary}
-                          accessibilityLabel={t("network.addServer")}
-                          onPress={() => {
-                            endpointInput.set("");
-                            errMsg.set(null);
-                            prompt.set({ kind: "add", net: netId() });
-                          }}
-                        />
-                      </View>
-
-                      <Each of={info().list} key={(ep) => `${netId()}:${ep}`}>
-                        {(ep, idx) => {
-                          const selected = () => ep() === info().activeEp;
-                          const active = () => isCurrentNet() && selected();
-                          const builtIn = () => ep() === info().defaultEp;
-                          const probe = () => nodeProbeResults()[nodeProbeKey(netId(), ep())];
-                          const isFailoverServing = () =>
-                            isCurrentNet() && horizonHealth().failoverUsed && horizonHealth().servedEndpoint === ep();
-                          return (
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 8,
-                                paddingVertical: 8,
-                                borderBottomWidth: idx() < info().list.length - 1 ? 1 : 0,
-                                borderBottomColor: appTheme().colors.separatorSubtle,
-                              }}
-                            >
-                              <Button
-                                accessibilityLabel={ep()}
-                                disabled={busy() || active()}
-                                onPress={() => {
-                                  if (!active()) prompt.set({ kind: "select", net: netId(), endpoint: ep() });
-                                }}
-                                style={{ flex: 1, gap: 2 }}
-                              >
-                                <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                                  {ep()}
-                                </Text>
-                                <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
-                                  {builtIn() ? t("network.defaultNode") : t("network.customNode")}
-                                  {active() ? ` · ${t("network.current")}` : ""}
-                                  {isFailoverServing() ? ` · ${t("network.failoverTag")}` : ""}
-                                </Text>
-                                <Text
-                                  style={{
-                                    fontSize: 11,
-                                    color:
-                                      probe()?.status === "reachable"
-                                        ? appTheme().colors.positive
-                                        : probe()
-                                          ? appTheme().colors.negative
-                                          : appTheme().colors.textTertiary,
-                                  }}
-                                >
-                                  {probe()
-                                    ? probe()!.status === "reachable"
-                                      ? t("network.reachable")
-                                      : probe()!.status === "wrong-network"
-                                        ? t("network.wrongNetwork")
-                                        : t("network.unavailable")
-                                    : t("network.notTested")}
-                                </Text>
-                              </Button>
-
-                              <IconButton
-                                icon="refreshCw"
-                                size={16}
-                                color={appTheme().colors.textSecondary}
-                                accessibilityLabel={`Test ${ep()}`}
-                                onPress={() => void handleProbe(netId(), ep())}
-                              />
-                              <If when={!builtIn()}>
-                                <IconButton
-                                  icon="trash2"
-                                  size={16}
-                                  color={appTheme().colors.negative}
-                                  accessibilityLabel={`${t("network.removeConfirm")} ${ep()}`}
-                                  onPress={() => prompt.set({ kind: "remove", net: netId(), endpoint: ep() })}
-                                />
-                              </If>
-                              <Button
-                                accessibilityLabel={`Select ${ep()}`}
-                                disabled={busy()}
-                                onPress={() => {
-                                  if (!active()) prompt.set({ kind: "select", net: netId(), endpoint: ep() });
-                                }}
-                                style={{ padding: 4 }}
-                              >
-                                {radioCircle(selected())}
-                              </Button>
-                            </View>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </If>
-                </View>
-              );
-            }}
-          </Each>
-
-          <If when={errMsg()}>
-            {(err) => (
-              <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>
-            )}
-          </If>
-        </View>
-      </If>
-
-      {/* Add Horizon Server prompt */}
-      <If when={prompt()?.kind === "add"}>
-        <View style={{ gap: 12 }}>
-          <FieldInput
-            label={t("network.addServer")}
-            placeholder="https://"
-            value={endpointInput()}
-            onChange={(v) => endpointInput.set(v)}
-          />
-          <If when={errMsg()}>
-            {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
-          </If>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <View style={{ flex: 1 }}>
-              <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={resetPrompt} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <FresnicaButton
-                label={t("network.verifyAndAdd")}
-                disabled={busy() || !endpointInput().trim()}
-                onPress={() => {
-                  const p = prompt();
-                  if (p?.kind === "add") void handleAddServer(p.net);
-                }}
-              />
+                  )}
+                </Each>
+                <FresnicaButton
+                  label={t("networkSwitch.manageNodes")}
+                  variant="secondary"
+                  onPress={() => go({ kind: "manage", net: draft().target, back: draft() })}
+                />
+              </GroupedCard>
+            </If>
+            {errText()}
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <FresnicaButton label={t("common.cancel")} variant="secondary"
+                  disabled={busy() === "commit"} onPress={() => leaveReview(draft())} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <FresnicaButton label={t(busy() ? "networkManage.working" : "networkSwitch.confirmSwitch")}
+                  disabled={!!busy() || !sameReview(draft())} onPress={() => void confirmSwitch(draft())} />
+              </View>
             </View>
           </View>
-        </View>
+        )}
       </If>
 
-      {/* Confirm Select Network/Node prompt */}
-      <If when={prompt()?.kind === "select"}>
-        <View style={{ gap: 12 }}>
-          <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-            {(() => {
-              const p = prompt();
-              if (!p || p.kind !== "select") return "";
-              return p.net !== network()
-                ? t("network.switchNetworkConfirm", { net: networkTitle(p.net) })
-                : t("network.switchNodeConfirm", { net: networkTitle(p.net) });
-            })()}
-          </Text>
-          <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-            {(() => {
-              const p = prompt();
-              return p && p.kind === "select" ? p.endpoint : "";
-            })()}
-          </Text>
-          <If when={errMsg()}>
-            {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
-          </If>
-          <FresnicaButton
-            label={t("network.switchNow")}
-            disabled={busy()}
-            onPress={() => {
-              const p = prompt();
-              if (p?.kind === "select") void handleConfirmSelect(p.net, p.endpoint);
-            }}
-          />
-          <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={resetPrompt} />
-        </View>
+      <If when={page().kind === "manage" ? page() as Manage : null}>
+        {(manage) => (
+          <View style={{ gap: 12 }}>
+            <If when={developerMode()}>
+              <SegmentedControl
+                options={[
+                  { id: "mainnet", label: t("network.mainnet") },
+                  { id: "testnet", label: t("network.testnet") },
+                ]}
+                selected={manage().net}
+                onSelect={(net: NetworkId) => { if (!busy() && allowed(net)) go({ ...manage(), net }); }}
+              />
+            </If>
+            <GroupedCard>
+              <Each of={nodesFor(manage().net).list} key={(node) => node}>
+                {(node, index) => {
+                  const info = () => nodesFor(manage().net);
+                  const selected = () => info().saved === node();
+                  const preset = () => info().builtIn === node();
+                  const probe = () => nodeProbeResults()[nodeProbeKey(manage().net, node())];
+                  return (
+                    <View style={{
+                      padding: 12,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      borderBottomWidth: index() < info().list.length - 1 ? 1 : 0,
+                      borderBottomColor: appTheme().colors.separatorSubtle,
+                    }}>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+                          {node()}
+                        </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 4 }}>
+                          <If when={preset()}>
+                            <StatusPill label={t("networkSwitch.presetNode")} />
+                          </If>
+                          <If when={selected()}>
+                            <StatusPill label={t("network.defaultNode")} />
+                          </If>
+                          <If when={probe()}>
+                            {(result) => (
+                              <AppIcon
+                                name={result().status === "reachable" ? "check" : "x"}
+                                size={15}
+                                color={result().status === "reachable" ? appTheme().colors.positive : appTheme().colors.negative}
+                              />
+                            )}
+                          </If>
+                        </View>
+                      </View>
+                      <IconButton icon="refreshCw" size={16} disabled={!!busy()}
+                        accessibilityLabel={t("networkManage.test") + ": " + node()}
+                        onPress={() => void testNode(manage().net, node())} />
+                      <If when={!manage().back && !selected() && manage().net === network()}>
+                        <IconButton icon="check" size={16} disabled={!!busy()}
+                          accessibilityLabel={t("common.select") + ": " + node()}
+                          onPress={() => begin(manage().net, node(), "manage")} />
+                      </If>
+                      <If when={!preset() && !selected()}>
+                        <IconButton icon="pencil" size={16} disabled={!!busy()}
+                          accessibilityLabel={t("networkSwitch.editNode") + ": " + node()}
+                          onPress={() => go({ kind: "edit", manage: manage(), endpoint: node() })} />
+                        <IconButton icon="trash2" size={16} disabled={!!busy()} color={appTheme().colors.negative}
+                          accessibilityLabel={t("common.remove") + ": " + node()}
+                          onPress={() => go({ kind: "remove", manage: manage(), endpoint: node() })} />
+                      </If>
+                    </View>
+                  );
+                }}
+              </Each>
+            </GroupedCard>
+            {errText()}
+            <FresnicaButton label={t("network.addServer")} icon="plus" disabled={!!busy()}
+              onPress={() => go({ kind: "add", manage: manage() })} />
+            <FresnicaButton label={t("common.back")} variant="secondary" disabled={!!busy()}
+              onPress={() => leaveManage(manage())} />
+          </View>
+        )}
       </If>
 
-      {/* Server Added prompt */}
-      <If when={prompt()?.kind === "added"}>
-        <View style={{ gap: 12 }}>
-          <Text style={{ fontSize: 14, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-            {(() => {
-              const p = prompt();
-              return p && p.kind === "added" ? networkTitle(p.net) : "";
-            })()}
-          </Text>
-          <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-            {(() => {
-              const p = prompt();
-              return p && p.kind === "added" ? p.endpoint : "";
-            })()}
-          </Text>
-          <FresnicaButton
-            label={t("network.switchNow")}
-            disabled={busy()}
-            onPress={() => {
-              const p = prompt();
-              if (p?.kind === "added") void handleConfirmSelect(p.net, p.endpoint);
-            }}
-          />
-          <FresnicaButton label={t("network.notNow")} variant="secondary" onPress={resetPrompt} />
-        </View>
-      </If>
-
-      {/* Confirm Remove Custom Server prompt */}
-      <If when={prompt()?.kind === "remove"}>
-        <View style={{ gap: 12 }}>
-          <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-            {(() => {
-              const p = prompt();
-              return p && p.kind === "remove" ? p.endpoint : "";
-            })()}
-          </Text>
-          <If when={errMsg()}>
-            {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
-          </If>
-          <FresnicaButton
-            label={t("network.removeConfirm")}
-            variant="danger"
-            disabled={busy()}
-            onPress={() => {
-              const p = prompt();
-              if (p?.kind === "remove") void handleConfirmRemove(p.net, p.endpoint);
-            }}
-          />
-          <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={resetPrompt} />
-        </View>
+      <If when={page().kind === "add" || page().kind === "edit" || page().kind === "remove"
+        ? page() as Extract<Page, { kind: "add" | "edit" | "remove" }> : null}>
+        {(form) => (
+          <View style={{ gap: 12 }}>
+            <Text style={endpointStyle()}>{networkTitle(form().manage.net)}</Text>
+            <If when={form().kind !== "remove"} else={
+              <Text style={endpointStyle()}>{(form() as { endpoint: string }).endpoint}</Text>
+            }>
+              <FieldInput label={t("networkManage.endpoint")} placeholder="https://" value={endpointInput()}
+                onChange={(value) => { if (!busy()) endpointInput.set(value); }} />
+            </If>
+            {errText()}
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <FresnicaButton label={t("common.cancel")} variant="secondary" disabled={!!busy()}
+                  onPress={() => { if (!busy()) go(form().manage); }} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <FresnicaButton
+                  label={t(form().kind === "remove" ? "common.remove"
+                    : form().kind === "edit" ? "common.save" : "network.verifyAndAdd")}
+                  variant={form().kind === "remove" ? "danger" : "primary"}
+                  disabled={!!busy() || (form().kind !== "remove" && !endpointInput().trim())}
+                  onPress={() => void manageEdit(form())}
+                />
+              </View>
+            </View>
+          </View>
+        )}
       </If>
     </BottomSheet>
   );

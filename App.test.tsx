@@ -1575,7 +1575,7 @@ test("49. Bottom Fresnica Actions sheet strictly matches ref-mobile (Swap + Scan
   expect(txt).not.toContain("Markets");
 });
 
-test("50. NetworkSwitchSheet gates Testnet cards behind Developer Mode and exposes inline Add Horizon", async () => {
+test("50. NetworkSwitchSheet separates network review, target draft and node management", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "NetSheetWallet");
@@ -1597,7 +1597,23 @@ test("50. NetworkSwitchSheet gates Testnet cards behind Developer Mode and expos
   const devTxt = app.texts().join("\n");
   expect(devTxt).toContain("Stellar Mainnet");
   expect(devTxt).toContain("Stellar Testnet");
-  expect(devTxt).toContain("Endpoints");
+  expect(devTxt).toContain("Manage nodes");
+  expect(devTxt).not.toContain("Add Horizon server");
+  await app.press("Switch to Stellar Testnet");
+  const reviewTxt = app.texts().join("\n");
+  expect(reviewTxt).toContain("Target network");
+  expect(reviewTxt).toContain("https://horizon-testnet.stellar.org");
+  await app.press("Select a node");
+  await app.press("label:https://horizon-testnet.stellar.org");
+  await app.press("Select a node");
+  await app.press("Manage nodes");
+  expect(app.texts().join("\n")).toContain("Add Horizon server");
+  expect(app.texts().join("\n")).toContain("Default");
+  await app.press("Back");
+  expect(app.texts().join("\n")).toContain("Confirm switch");
+  await app.press("Cancel");
+  expect(app.texts().join("\n")).toContain("Switch to Stellar Testnet");
+  expect(app.texts().join("\n")).toContain("https://horizon.stellar.org");
 });
 
 test("51. HomeScreen ReceiveSheet, Asset options, and Category dialog (Contracts + Orders) align with ref-mobile", async () => {

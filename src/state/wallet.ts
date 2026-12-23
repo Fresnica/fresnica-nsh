@@ -577,6 +577,26 @@ export async function addHorizonNode(
   return res;
 }
 
+export async function editHorizonNode(
+  net: NetworkId,
+  existing: string,
+  endpoint: string,
+): Promise<{ nodes: NetworkNodesState; probe: NodeProbeResult; endpoint: string }> {
+  const replacement = normalizeHorizonEndpoint(endpoint);
+  const raw = await getBridge().editHorizonNode(net, existing, replacement);
+  const res = JSON.parse(raw) as {
+    nodes: NetworkNodesState;
+    probe: NodeProbeResult;
+    endpoint: string;
+  };
+  networkNodes.set(res.nodes);
+  const probes = { ...nodeProbeResults() };
+  delete probes[nodeProbeKey(net, existing)];
+  probes[nodeProbeKey(net, res.endpoint)] = res.probe;
+  nodeProbeResults.set(probes);
+  return res;
+}
+
 export async function selectHorizonNode(net: NetworkId, endpoint: string): Promise<void> {
   const raw = getBridge().selectHorizonNode(net, endpoint.trim());
   const updated = JSON.parse(raw) as NetworkNodesState;

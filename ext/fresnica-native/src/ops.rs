@@ -1216,6 +1216,37 @@ impl NetworkNodesConfig {
         Ok(normalized)
     }
 
+    pub fn replace_custom_node(
+        &mut self,
+        network: &str,
+        raw_existing: &str,
+        raw_replacement: &str,
+    ) -> Result<String, String> {
+        let default = default_horizon_for(network)?;
+        let existing = normalize_horizon_endpoint(raw_existing)?;
+        let replacement = normalize_horizon_endpoint(raw_replacement)?;
+        if existing == default {
+            return Err("built-in-node".to_owned());
+        }
+        if self.active_horizon(network)? == existing {
+            return Err("selected-node-protected".to_owned());
+        }
+        let list = match network {
+            "mainnet" => &mut self.mainnet_custom,
+            "testnet" => &mut self.testnet_custom,
+            other => return Err(format!("unsupported network: {other}")),
+        };
+        let index = list
+            .iter()
+            .position(|item| item == &existing)
+            .ok_or_else(|| "unknown-node".to_owned())?;
+        if replacement == default || list.iter().any(|item| item == &replacement) {
+            return Err("duplicate-node".to_owned());
+        }
+        list[index] = replacement.clone();
+        Ok(replacement)
+    }
+
     pub fn select_node(&mut self, network: &str, raw_endpoint: &str) -> Result<String, String> {
         let default = default_horizon_for(network)?;
         let normalized = normalize_horizon_endpoint(raw_endpoint)?;
