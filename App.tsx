@@ -89,7 +89,8 @@ import type { TabId } from "./src/types";
 import { NetworkSwitchSheet } from "./src/ui/NetworkSwitchSheet";
 import { SessionUnlockScreen, createSessionUnlockInteraction } from "./src/ui/SessionUnlockScreen";
 import { QrScannerSheet } from "./src/ui/QrScannerSheet";
-import { WalletConnectSigningSheet } from "./src/ui/WalletConnectSigningSheet";
+import { createWalletConnectReviewEntry, WalletConnectPendingReviewBanner, WalletConnectSigningSheet }
+  from "./src/ui/WalletConnectSigningSheet";
 import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
   AccountAvatar,
@@ -197,6 +198,7 @@ function FresnicaApp() {
     initDeepLinkListener();
   });
   const unlockInteraction = createSessionUnlockInteraction(flushQueuedDeepLinks);
+  const walletConnectReviewEntry = createWalletConnectReviewEntry();
   const dappChrome = signal<DappBrowserChrome | null>(null);
   const visibleDappChrome = () => activeTab() === "dapps" && dappsStack.routes().at(-1) === "dapp-browser"
     ? dappChrome()
@@ -319,6 +321,10 @@ function FresnicaApp() {
                       />
                     </View>
                   )}
+                </If>
+
+                <If when={WALLET_CONNECT_ENABLED}>
+                  <WalletConnectPendingReviewBanner entry={walletConnectReviewEntry} />
                 </If>
 
                 <View style={{ flex: 1 }}>
@@ -865,7 +871,7 @@ function FresnicaApp() {
           </Text>
         </View>
       </If>
-      <If when={WALLET_CONNECT_ENABLED}><WalletConnectSigningSheet /></If>
+      <If when={WALLET_CONNECT_ENABLED}><WalletConnectSigningSheet entry={walletConnectReviewEntry} /></If>
     </ErrorBoundary>
     </FresnicaUiProvider>
   );

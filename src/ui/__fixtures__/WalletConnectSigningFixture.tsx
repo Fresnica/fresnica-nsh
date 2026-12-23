@@ -1,9 +1,10 @@
 import { Text, View, mount, signal } from "nsh";
-import { activeTab, dappsStack } from "../../state/navigation";
-import { addWatchOnlyWallet, getBridge, importSecretWallet, network, selectWallet } from "../../state/wallet";
-import { loadWcSessions, setWcTransportFactory, wcPendingSign, wcRelayConnected } from "../../state/walletConnect";
+import { activeTab } from "../../state/navigation";
+import { addWatchOnlyWallet, appLocked, getBridge, importSecretWallet, network, selectWallet } from "../../state/wallet";
+import { disconnectWcSession, loadWcSessions, setWcTransportFactory, wcPendingSign, wcRelayConnected } from "../../state/walletConnect";
 import { FresnicaButton } from "../components";
-import { WalletConnectSigningSheet } from "../WalletConnectSigningSheet";
+import { createWalletConnectReviewEntry, WalletConnectPendingReviewBanner, WalletConnectSigningSheet }
+  from "../WalletConnectSigningSheet";
 
 // Public, deterministic local test fixture. Never funded or broadcast.
 const TEST_SECRET = "SACAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAINUQ";
@@ -12,6 +13,7 @@ const RECIPIENT = "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN";
 const PAYMENT = "AAAAAgAAAADKk6wXBRhwcdZ7g8f/Dv6BCOjsRTBXXXcmh5Mz29q+fAAAAGQAAAAAAAAAfAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAxObyBicm9hZGNhc3QAAAABAAAAAAAAAAEAAAAAbnoc3Smwt4/ROvTFWY/v9O8qlxZuPKby5Pv8zYBQW/EAAAAAAAAAAAF9eEAAAAAAAAAAAA==";
 
 function Fixture() {
+  const entry = createWalletConnectReviewEntry();
   const key = "b".repeat(64);
   const b = getBridge();
   const results = signal("");
@@ -73,11 +75,14 @@ function Fixture() {
         loadWcSessions();
         onOpen();
         await drain();
-        activeTab.set("dapps");
-        dappsStack.setRoutes(["dapps"]);
+        activeTab.set("home");
         ready.set(subscription && wcRelayConnected());
       }} />
       <Text>{ready() ? "Mock relay ready" : "Mock relay idle"}</Text>
+      <Text>{`Page: ${activeTab()}`}</Text>
+      <WalletConnectPendingReviewBanner entry={entry} />
+      <FresnicaButton label="Next wallet page" onPress={() =>
+        activeTab.set(activeTab() === "home" ? "settings" : "activity")} />
       <Text>{results()}</Text>
       <Text>{wcPendingSign()?.id ? `Pending ${wcPendingSign()!.id}` : "No request"}</Text>
       <FresnicaButton label="Invalid requests" onPress={() => {
@@ -93,7 +98,9 @@ function Fixture() {
         selectWallet("Other WC account");
       }} />
       <FresnicaButton label="Request wrong selected account" onPress={() => push(7)} />
-      <WalletConnectSigningSheet />
+      <FresnicaButton compact label="Toggle fixture lock" onPress={() => appLocked.set(!appLocked())} />
+      <FresnicaButton compact label="Revoke fixture session" onPress={() => disconnectWcSession(topic)} />
+      <WalletConnectSigningSheet entry={entry} />
     </View>
   );
 }

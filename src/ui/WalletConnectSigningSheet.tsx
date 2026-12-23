@@ -6,11 +6,12 @@ import { appTheme, prepareDappTxReview, signReviewedExternalXdr,
   signReviewedExternalXdrWithBiometrics, statusBanner, type DappTxReviewPacket } from "../state/wallet";
 import { isWcSignRequestCurrent, respondWcSignRequest, wcPendingSign,
   type WcPendingSignRequest } from "../state/walletConnect";
-import { BottomSheet, FresnicaButton, ReviewDetails } from "./components";
+import { AppIcon, BottomSheet, FresnicaButton, ListRow, ReviewDetails } from "./components";
 import { createTransactionAuthorization, signingReviewContext, TransactionAuthorizationFields }
   from "./TransactionAuthorization";
 
 interface PendingReview {
+  readonly entry: WalletConnectReviewSelection;
   readonly request: WcPendingSignRequest;
   readonly authorization: WcPendingSignRequest["authorization"];
   readonly packet: DappTxReviewPacket;
@@ -77,40 +78,89 @@ function reviewRows(req: WcPendingSignRequest, packet: DappTxReviewPacket): Pend
   return rows;
 }
 
-export function WalletConnectSigningSheet() {
+interface WalletConnectReviewSelection {
+  readonly request: WcPendingSignRequest;
+}
+
+export function createWalletConnectReviewEntry() {
+  return signal<WalletConnectReviewSelection | null>(null);
+}
+
+type EntryProps = { entry: ReturnType<typeof createWalletConnectReviewEntry> };
+
+export function WalletConnectPendingReviewBanner(props: EntryProps) {
+  const pending = () => {
+    const req = wcPendingSign();
+    return req && lifecycle() === "active" && isWcSignRequestCurrent(req) ? req : null;
+  };
+  return (
+    <If when={pending()}>
+      {(req) => (
+        <View style={{
+          backgroundColor: appTheme().colors.actionPrimarySubtle,
+          borderBottomColor: appTheme().colors.separatorSubtle,
+          borderBottomWidth: 1,
+        }}>
+          <ListRow
+            title={t("wc.pendingReview")}
+            value={t("wc.openReview")}
+            navigation
+            last
+            accessibilityLabel={t("wc.pendingReview")}
+            leading={<AppIcon name="fileText" size={20} color={appTheme().colors.actionPrimary} />}
+            onPress={() => {
+              // Hostname, peer name, wallet and transaction data belong only in the secured review.
+              if (!props.entry() && pending() === req()) props.entry.set({ request: req() });
+            }}
+          />
+        </View>
+      )}
+    </If>
+  );
+}
+
+export function WalletConnectSigningSheet(props: EntryProps) {
   const review = signal<PendingReview | null>(null);
   const error = signal<string | null>(null);
-  const busy = signal(false);
-  let shown: WcPendingSignRequest | null = null;
 
   function complete(req: WcPendingSignRequest, signature: string | null) {
     void respondWcSignRequest(req, signature).catch(() => statusBanner.set(t("wc.replyFailed")));
   }
 
+  function visibleEntry(): WalletConnectReviewSelection | null {
+    const entry = props.entry();
+    return entry && isWcSignRequestCurrent(entry.request) &&
+      signingReviewContext("walletconnect") === entry.request.authorization.scope ? entry : null;
+  }
+
+  function closeReview() {
+    props.entry.set(null);
+    review.set(null);
+    error.set(null);
+  }
+
+  // Retire invalid or detached requests even while only the banner, or no wallet surface, is visible.
   effect(() => {
     const req = wcPendingSign();
-    const routeScope = signingReviewContext("walletconnect");
-    const current = req && isWcSignRequestCurrent(req);
-    if (!req || !current || (shown === req && routeScope !== req.authorization.scope)) {
-      queueMicrotask(() => {
-        if (req && wcPendingSign() === req) complete(req, null);
-        if (wcPendingSign() && wcPendingSign() !== req) return;
-        shown = null;
-        review.set(null);
-        error.set(null);
-      });
-      return;
+    const entry = props.entry();
+    if (req && !isWcSignRequestCurrent(req)) {
+      queueMicrotask(() => { if (wcPendingSign() === req) complete(req, null); });
     }
-    if (shown === req || routeScope !== req.authorization.scope || lifecycle() !== "active") return;
-    shown = req;
+    if (entry && visibleEntry() !== entry) {
+      queueMicrotask(() => { if (props.entry() === entry) closeReview(); });
+    }
+  });
+
+  effect(() => {
+    const entry = props.entry();
+    if (!entry) return;
+    const req = entry.request;
     queueMicrotask(() => {
-      if (!isWcSignRequestCurrent(req) || signingReviewContext("walletconnect") !== req.authorization.scope) return;
-      review.set(null);
-      error.set(null);
+      if (visibleEntry() !== entry) return;
       const origin = requestOrigin(req);
       // A peer URL is WalletConnect-supplied metadata; it is not native browser provenance.
       void prepareDappTxReview(req.xdr, origin, req).then((packet) => {
-        if (!isWcSignRequestCurrent(req) || signingReviewContext("walletconnect") !== req.authorization.scope) return;
+        if (visibleEntry() !== entry) return;
         if (!packet.reviewId || packet.origin !== origin || packet.wallet !== req.walletName || packet.network !== req.network) {
           throw new Error(t("wc.reviewUnavailable"));
         }
@@ -128,9 +178,9 @@ export function WalletConnectSigningSheet() {
           expiresAtMs: Math.min(authorization.expiresAtMs, req.authorization.expiresAtMs),
           monotonicDeadline: Math.min(authorization.monotonicDeadline, req.authorization.monotonicDeadline),
         };
-        review.set({ request: req, authorization: expiry, packet, rows: reviewRows(req, packet) });
+        review.set({ entry, request: req, authorization: expiry, packet, rows: reviewRows(req, packet) });
       }).catch(() => {
-        if (isWcSignRequestCurrent(req)) error.set(t("wc.reviewUnavailable"));
+        if (visibleEntry() === entry) error.set(t("wc.reviewUnavailable"));
       });
     });
   });
@@ -149,13 +199,13 @@ export function WalletConnectSigningSheet() {
     route: "walletconnect",
     retireOnBackground: true,
     review,
-    isReviewCurrent: (item) => isWcSignRequestCurrent(item.request),
-    setBusy: busy.set,
+    isReviewCurrent: (item) => visibleEntry() === item.entry,
+    setBusy: () => undefined,
     error,
     setError: error.set,
     retire: () => { const req = review()?.request; if (req) complete(req, null); review.set(null); },
     usePassphrase: async (item, passphrase) => {
-      if (!isWcSignRequestCurrent(item.request)) return;
+      if (visibleEntry() !== item.entry) return;
       try {
         const signed = signReviewedExternalXdr(item.packet.reviewId, passphrase, item.request.xdr, item.request);
         complete(item.request, signed.signedXdr);
@@ -172,17 +222,11 @@ export function WalletConnectSigningSheet() {
       if (attempt.isCurrent()) complete(item.request, signed.signedXdr);
     },
   });
-  const open = () => {
-    const req = wcPendingSign();
-    return !!req && isWcSignRequestCurrent(req) && signingReviewContext("walletconnect") === req.authorization.scope;
-  };
-
   return (
-    <BottomSheet sensitive open={open()} title={t("dapps.sign.txTitle")}
+    <BottomSheet sensitive open={visibleEntry() !== null} title={t("dapps.sign.txTitle")}
       onClose={() => {
         if (authorization.sheet.open()) { authorization.sheet.close(); return; }
-        const req = wcPendingSign();
-        if (req) complete(req, null);
+        closeReview();
       }}>
       <View style={{ gap: 10 }}>
         <Text style={{ color: appTheme().colors.textSecondary }}>{t("wc.signOnlyNotice")}</Text>
@@ -218,8 +262,8 @@ export function WalletConnectSigningSheet() {
           <TransactionAuthorizationFields {...authorization.sheet} />
         </If>
         <FresnicaButton label={t("dapps.permission.reject")} variant="secondary" onPress={() => {
-          const req = wcPendingSign();
-          if (req) complete(req, null);
+          const entry = visibleEntry();
+          if (entry) complete(entry.request, null);
         }} />
       </View>
     </BottomSheet>
