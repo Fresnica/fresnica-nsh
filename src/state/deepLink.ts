@@ -1,5 +1,6 @@
 // Phase 2 P2-8: OS-level deep link router for `web+stellar:`, `fresnica:`, and `wc:` URIs.
 import { signal, UrlScheme } from "nsh";
+import { WALLET_CONNECT_ENABLED, isWalletConnectUri } from "../core/walletConnectPolicy";
 import { t } from "../i18n";
 import {
   activeTab,
@@ -34,6 +35,11 @@ let listenerStop: (() => void) | null = null;
 export function handleIncomingDeepLink(rawUrl: string): boolean {
   const url = (rawUrl || "").trim();
   if (!url) return false;
+  if (isWalletConnectUri(url) && !WALLET_CONNECT_ENABLED) {
+    // Never store a disabled pairing URI, including while the wallet is locked.
+    if (!sessionLocked()) errorBanner.set(t("deeplink.unsupported"));
+    return false;
+  }
 
   // Defer sensitive routing while locked so cold-start/background links never leak before unlock
   if (sessionLocked()) {
@@ -43,7 +49,7 @@ export function handleIncomingDeepLink(rawUrl: string): boolean {
   }
 
   const lower = url.toLowerCase();
-  if (lower.startsWith("wc:")) {
+  if (isWalletConnectUri(url)) {
     pendingWcPairUri.set(url);
     activeTab.set("dapps");
     return true;

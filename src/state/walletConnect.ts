@@ -1,5 +1,6 @@
 // Phase 2 P2-7: WalletConnect v2 Sign client over NSH native WebSocket + Rust crypto core.
 import { signal } from "nsh";
+import { WALLET_CONNECT_ENABLED, requireWalletConnectEnabled } from "../core/walletConnectPolicy";
 import { t } from "../i18n";
 import { getBridge, network, selectedWallet, statusBanner } from "./wallet";
 
@@ -59,6 +60,7 @@ export function setWcTransportFactory(
 }
 
 export function loadWcSessions(): void {
+  if (!WALLET_CONNECT_ENABLED) return;
   try {
     const raw = getBridge().wcListSessions();
     wcSessions.set(JSON.parse(raw) as WcSession[]);
@@ -91,6 +93,7 @@ function defaultConnect(url: string, onMessage: (data: string) => void, onClose:
 }
 
 function ensureRelayConnected(relayUrl = DEFAULT_RELAY_URL): WcRelayTransport {
+  requireWalletConnectEnabled();
   if (activeTransport) return activeTransport;
   const jwt = getBridge().wcBuildRelayAuthJwt(relayUrl);
   const fullUrl = `${relayUrl.replace(/\/$/, "")}/?auth=${encodeURIComponent(jwt)}`;
@@ -113,6 +116,7 @@ function sendIrn(method: string, params: Record<string, unknown>): void {
 }
 
 export function handleRelayFrame(raw: string): void {
+  if (!WALLET_CONNECT_ENABLED) return;
   let msg: Record<string, unknown>;
   try {
     msg = JSON.parse(raw) as Record<string, unknown>;
@@ -184,6 +188,7 @@ export function handleRelayFrame(raw: string): void {
 
 /** Parses a `wc:<topic>@2?...` URI, subscribes on the relay, and awaits `wc_sessionPropose`. */
 export async function pairWalletConnectUri(rawUri: string): Promise<void> {
+  requireWalletConnectEnabled();
   const b = getBridge();
   const parsed = JSON.parse(b.wcParseUri(rawUri.trim())) as {
     topic: string;
@@ -206,6 +211,7 @@ export async function pairWalletConnectUri(rawUri: string): Promise<void> {
 
 /** Approves a pending WalletConnect v2 proposal, deriving session symKey and persisting to `redb`. */
 export function approveWcProposal(proposal: WcPendingProposal): WcSession {
+  requireWalletConnectEnabled();
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const b = getBridge();
@@ -261,6 +267,7 @@ export function approveWcProposal(proposal: WcPendingProposal): WcSession {
 }
 
 export function rejectWcProposal(proposal: WcPendingProposal): void {
+  if (!WALLET_CONNECT_ENABLED) return;
   const b = getBridge();
   const payload = JSON.stringify({
     id: proposal.id,
@@ -274,6 +281,7 @@ export function rejectWcProposal(proposal: WcPendingProposal): void {
 
 /** Sends a signed XDR result (or rejection error) back to the paired dApp over Relay. */
 export function respondWcSignRequest(req: WcPendingSignRequest, signedXdr: string | null): void {
+  if (!WALLET_CONNECT_ENABLED) return;
   const sess = wcSessions().find((s) => s.topic === req.topic);
   if (sess) {
     const b = getBridge();
@@ -295,6 +303,7 @@ export function respondWcSignRequest(req: WcPendingSignRequest, signedXdr: strin
 }
 
 export function disconnectWcSession(topic: string): void {
+  if (!WALLET_CONNECT_ENABLED) return;
   const b = getBridge();
   b.wcRemoveSession(topic);
   wcSessions.set(wcSessions().filter((s) => s.topic !== topic));

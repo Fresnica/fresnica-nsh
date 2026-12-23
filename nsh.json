@@ -101,30 +101,6 @@
             "POST"
           ],
           "pathPrefix": "/"
-        },
-        {
-          "host": "relay.walletconnect.org",
-          "schemes": [
-            "https",
-            "wss"
-          ],
-          "methods": [
-            "GET",
-            "POST"
-          ],
-          "pathPrefix": "/"
-        },
-        {
-          "host": "relay.walletconnect.com",
-          "schemes": [
-            "https",
-            "wss"
-          ],
-          "methods": [
-            "GET",
-            "POST"
-          ],
-          "pathPrefix": "/"
         }
       ]
     },
@@ -213,8 +189,7 @@
   },
   "schemes": [
     "web+stellar",
-    "fresnica",
-    "wc"
+    "fresnica"
   ],
   "android": {
     "allowBackup": false

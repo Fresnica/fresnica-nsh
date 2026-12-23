@@ -1,3 +1,4 @@
+import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
 import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcSessions } from "../state/walletConnect";
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
 import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
@@ -1384,65 +1385,67 @@ export function PrivacySettingsPage() {
 }
 
 export function ConnectedDappsPage() {
-  loadWcSessions();
+  if (WALLET_CONNECT_ENABLED) loadWcSessions();
   const wcUri = signal("");
   const wcErr = signal<string | null>(null);
   return (
     <SettingsPageShell title={t("settings.connectedDapps")}>
-      <SectionTitle title={t("wc.title")} />
-      <FresnicaCard gap={10}>
-        <FieldInput
-          label={t("wc.pairUriLabel")}
-          placeholder={t("wc.pairPlaceholder")}
-          value={wcUri()}
-          onChange={(v) => { wcUri.set(v); if (wcErr()) wcErr.set(null); }}
-        />
-        <If when={wcErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <View style={{ flex: 1 }}>
-            <FresnicaButton
-              label={wcConnecting() ? t("wc.pairing") : t("wc.pairAction")}
-              disabled={wcConnecting() || !wcUri().trim()}
-              onPress={() => {
-                void pairWalletConnectUri(wcUri())
-                  .then(() => wcUri.set(""))
-                  .catch(() => wcErr.set(t("wc.invalidUri")));
-              }}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <FresnicaButton
-              label={t("wc.pairScanQr")}
-              variant="secondary"
-              icon="scanLine"
-              onPress={() => globalScannerOpen.set(true)}
-            />
-          </View>
-        </View>
-      </FresnicaCard>
-      <SectionTitle title={t("wc.sessionsTitle")} />
-      <If
-        when={wcSessions().length > 0}
-        else={<Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>{t("wc.emptySessions")}</Text>}
-      >
-        <GroupedCard>
-          <Each of={wcSessions()} key={(s) => s.topic}>
-            {(sess) => (
-              <ListRow
-                title={sess().peerName}
-                subtitle={`${sess().peerUrl || sess().network} · ${shortAddress(sess().walletAddress)}`}
-                trailing={
-                  <FresnicaButton
-                    label={t("wc.disconnect")}
-                    variant="danger"
-                    compact={true}
-                    onPress={() => disconnectWcSession(sess().topic)}
-                  />
-                }
+      <If when={WALLET_CONNECT_ENABLED}>
+        <SectionTitle title={t("wc.title")} />
+        <FresnicaCard gap={10}>
+          <FieldInput
+            label={t("wc.pairUriLabel")}
+            placeholder={t("wc.pairPlaceholder")}
+            value={wcUri()}
+            onChange={(v) => { wcUri.set(v); if (wcErr()) wcErr.set(null); }}
+          />
+          <If when={wcErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <FresnicaButton
+                label={wcConnecting() ? t("wc.pairing") : t("wc.pairAction")}
+                disabled={wcConnecting() || !wcUri().trim()}
+                onPress={() => {
+                  void pairWalletConnectUri(wcUri())
+                    .then(() => wcUri.set(""))
+                    .catch(() => wcErr.set(t("wc.invalidUri")));
+                }}
               />
-            )}
-          </Each>
-        </GroupedCard>
+            </View>
+            <View style={{ flex: 1 }}>
+              <FresnicaButton
+                label={t("wc.pairScanQr")}
+                variant="secondary"
+                icon="scanLine"
+                onPress={() => globalScannerOpen.set(true)}
+              />
+            </View>
+          </View>
+        </FresnicaCard>
+        <SectionTitle title={t("wc.sessionsTitle")} />
+        <If
+          when={wcSessions().length > 0}
+          else={<Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>{t("wc.emptySessions")}</Text>}
+        >
+          <GroupedCard>
+            <Each of={wcSessions()} key={(s) => s.topic}>
+              {(sess) => (
+                <ListRow
+                  title={sess().peerName}
+                  subtitle={`${sess().peerUrl || sess().network} · ${shortAddress(sess().walletAddress)}`}
+                  trailing={
+                    <FresnicaButton
+                      label={t("wc.disconnect")}
+                      variant="danger"
+                      compact={true}
+                      onPress={() => disconnectWcSession(sess().topic)}
+                    />
+                  }
+                />
+              )}
+            </Each>
+          </GroupedCard>
+        </If>
       </If>
       <If
         when={dappGrants().length > 0}

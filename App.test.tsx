@@ -1467,54 +1467,27 @@ test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lo
   expect(txt).toContain("Memo (TEXT)");
 });
 
-test("47. WalletConnect v2 pairing, proposal approval, and session persistence work with mock relay", async () => {
-  const {
-    approveWcProposal,
-    disconnectWcSession,
-    handleRelayFrame,
-    pairWalletConnectUri,
-    setWcTransportFactory,
-    wcPendingProposal,
-    wcSessions,
-  } = await import("./src/state/walletConnect");
-  const { addWatchOnlyWallet, bootstrapWallet } = await import("./src/state/wallet");
-  const { FresnicaBridge } = await import("fresnica/native");
-
-  const sent: string[] = [];
-  setWcTransportFactory(() => ({
-    send: (p) => sent.push(p),
-    close: () => {},
-  }));
+test("47. WalletConnect is disabled at OS, scan, and service entry points", async () => {
+  const { handleIncomingDeepLink, pendingWcPairUri } = await import("./src/state/deepLink");
+  const { pairWalletConnectUri, setWcTransportFactory, wcSessions } = await import("./src/state/walletConnect");
+  const uri = "WC:disabled-test";
+  let calls = 0;
+  setWcTransportFactory(() => {
+    calls += 1;
+    return { send: () => {}, close: () => {} };
+  });
   try {
-    await bootstrapWallet();
-    addWatchOnlyWallet(WATCH_ADDRESS, "WcWatch");
-
-    const topic = "a".repeat(64);
-    const sym = "b".repeat(64);
-    await pairWalletConnectUri(`wc:${topic}@2?relay-protocol=irn&symKey=${sym}`);
-    expect(sent.length).toBeGreaterThan(0);
-
-    const b = new FresnicaBridge();
-    const peerKp = JSON.parse(b.wcGenerateKeypair()) as { secretHex: string; publicHex: string };
-    const proposalPayload = JSON.stringify({
-      id: 99,
-      jsonrpc: "2.0",
-      method: "wc_sessionPropose",
-      params: {
-        proposer: { publicKey: peerKp.publicHex, metadata: { name: "Demo DEX", url: "https://dex.example" } },
-        requiredNamespaces: { stellar: { chains: ["stellar:testnet"] } },
-      },
-    });
-    const env = b.wcEncryptEnvelope(sym, proposalPayload, "");
-    handleRelayFrame(JSON.stringify({ method: "irn_subscription", params: { data: { topic, message: env } } }));
-    expect(wcPendingProposal()?.peerName).toBe("Demo DEX");
-
-    const sess = approveWcProposal(wcPendingProposal()!);
-    expect(sess.peerName).toBe("Demo DEX");
-    expect(wcSessions().some((s) => s.topic === topic)).toBe(true);
-
-    disconnectWcSession(topic);
-    expect(wcSessions().some((s) => s.topic === topic)).toBe(false);
+    expect(handleIncomingDeepLink(uri)).toBe(false);
+    expect(pendingWcPairUri()).toBe(null);
+    let error: unknown;
+    try {
+      await pairWalletConnectUri(uri);
+    } catch (caught) {
+      error = caught;
+    }
+    expect((error as Error)?.message).toBe("walletconnect-disabled");
+    expect(calls).toBe(0);
+    expect(wcSessions()).toEqual([]);
   } finally {
     setWcTransportFactory(null);
   }
@@ -1650,13 +1623,15 @@ test("Scanning a site only navigates; invalid URLs do not navigate or become pay
     openSite: (value: string) => { events.push("visit " + value); },
     invalidSite: () => { events.push("invalid"); },
     pair: () => { events.push("pair"); },
+    unsupported: () => { events.push("unsupported"); },
     send: () => { events.push("send"); },
   };
   routeGlobalScan(" https://scan.example/route?tab=1 ", handlers);
   routeGlobalScan("http://scan.example", handlers);
   routeGlobalScan("https://", handlers);
   routeGlobalScan(WATCH_ADDRESS, handlers);
-  expect(events).toEqual(["visit https://scan.example/route?tab=1", "invalid", "invalid", "send"]);
+  routeGlobalScan(" WC:disabled-test ", handlers);
+  expect(events).toEqual(["visit https://scan.example/route?tab=1", "invalid", "invalid", "send", "unsupported"]);
 });
 
 test("Private sheet body waits for the native window and ignores late responses after close", async () => {

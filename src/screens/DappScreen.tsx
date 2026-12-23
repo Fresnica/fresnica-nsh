@@ -15,6 +15,14 @@ import { Share } from "nsh-extra";
 import { BackHandler } from "nsh/mobile";
 import { t } from "../i18n";
 import { pendingWcPairUri } from "../state/deepLink";
+import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
+import { createDappBackNavigation } from "../core/dappBackNavigation";
+import {
+  DAPP_BROWSER_BACKGROUND_SAMPLE,
+  dappBrowserNetworkDot,
+  readDappBrowserChrome,
+  type DappBrowserChrome,
+} from "../core/dappBrowserChrome";
 import {
   approveWcProposal,
   pairWalletConnectUri,
@@ -315,6 +323,7 @@ export function DappDiscoverScreen() {
   };
 
   effect(() => {
+    if (!WALLET_CONNECT_ENABLED) return;
     const req = wcPendingSign();
     if (!req) return;
     queueMicrotask(() => {
@@ -328,6 +337,7 @@ export function DappDiscoverScreen() {
   });
 
   effect(() => {
+    if (!WALLET_CONNECT_ENABLED) return;
     const incomingWc = pendingWcPairUri();
     if (!incomingWc) return;
     queueMicrotask(() => {
@@ -716,7 +726,7 @@ export function DappDiscoverScreen() {
         />
       </BottomSheet>
 
-      <BottomSheet open={wcOpen()} title={t("wc.title")} onClose={() => wcOpen.set(false)}>
+      <BottomSheet open={WALLET_CONNECT_ENABLED && wcOpen()} title={t("wc.title")} onClose={() => wcOpen.set(false)}>
         <FieldInput
           label={t("wc.pairUriLabel")}
           placeholder={t("wc.pairPlaceholder")}
@@ -750,7 +760,7 @@ export function DappDiscoverScreen() {
       </BottomSheet>
 
       <BottomSheet
-        open={wcPendingProposal() !== null}
+        open={WALLET_CONNECT_ENABLED && wcPendingProposal() !== null}
         title={t("wc.proposalTitle")}
         onClose={() => {
           const prop = wcPendingProposal();
@@ -781,7 +791,7 @@ export function DappDiscoverScreen() {
 
       <BottomSheet
         sensitive={true}
-        open={wcPendingSign() !== null}
+        open={WALLET_CONNECT_ENABLED && wcPendingSign() !== null}
         title={t("dapps.sign.txTitle")}
         onClose={() => {
           const req = wcPendingSign();
@@ -1004,13 +1014,14 @@ interface PendingSignUi {
   encoding?: "base64" | "hex";
 }
 
-export function DappBrowserScreen() {
+export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserChrome | null) => void }) {
   const launchUrl = activeDappUrl() ?? "";
   const strictOrigin = extractStrictHttpsOrigin(launchUrl) ?? "";
   const isFexPage = launchUrl === FEX_BROWSER_URL;
   const currentUrl = signal(launchUrl);
   const pageTitle = signal("");
   const navLoading = signal(true);
+  const pageChrome = signal<DappBrowserChrome | null>(null);
   const canGoBack = signal(false);
   const canGoForward = signal(false);
   const menuOpen = signal(false);
@@ -1027,6 +1038,30 @@ export function DappBrowserScreen() {
   const connectedFlag = signal(isDappOriginGranted(strictOrigin));
 
   let webViewRef: WebViewRef | null = null;
+  let appearanceRequest = 0;
+  const clearChrome = () => {
+    appearanceRequest++;
+    pageChrome.set(null);
+    props.onChromeChange(null);
+  };
+  const sampleChrome = async (url: string) => {
+    const target = webViewRef;
+    if (!target || !strictOrigin || extractStrictHttpsOrigin(url) !== strictOrigin) return;
+    const request = ++appearanceRequest;
+    try {
+      const result = await target.evaluate(DAPP_BROWSER_BACKGROUND_SAMPLE, { timeout: 1200 });
+      if (appearanceRequest !== request || webViewRef !== target || currentUrl() !== url || navLoading()) return;
+      const value = readDappBrowserChrome(result.value);
+      pageChrome.set(value);
+      props.onChromeChange(value);
+    } catch {
+      // No evaluated paint, or WebView navigated while evaluating: keep app theme.
+    }
+  };
+  effect(() => () => {
+    appearanceRequest++;
+    props.onChromeChange(null);
+  });
   let selectionRevision = 1;
   let session: ReturnType<typeof createFreighterSession> | null = null;
 
@@ -1214,6 +1249,7 @@ export function DappBrowserScreen() {
   };
 
   const closeBrowser = () => {
+    clearChrome();
     session?.revoke();
     session = null;
     pendingPermission.set(null);
@@ -1228,8 +1264,16 @@ export function DappBrowserScreen() {
   };
 
   effect(() => {
+    const back = createDappBackNavigation();
+    let stopProgress: (() => void) | undefined;
     try {
-      return BackHandler.on("press", () => {
+      stopProgress = BackHandler.on("progress", back.record);
+    } catch {
+      // Older hosts still handle ordinary Back with the "press" callback.
+    }
+    try {
+      const stopPress = BackHandler.on("press", () => {
+        const action = back.consume(Boolean(webViewRef && canGoBack()), Boolean(webViewRef && canGoForward()));
         if (pendingSign()) {
           const reply = session?.finishSign({ status: "declined" });
           if (reply) sendReply(reply);
@@ -1250,14 +1294,17 @@ export function DappBrowserScreen() {
           menuOpen.set(false);
           return true;
         }
-        if (canGoBack() && webViewRef) {
-          webViewRef.goBack();
-          return true;
-        }
-        closeBrowser();
+        if (action === "forward") webViewRef?.goForward();
+        if (action === "back") webViewRef?.goBack();
+        if (action === "close") closeBrowser();
         return true;
       });
+      return () => {
+        stopPress();
+        stopProgress?.();
+      };
     } catch {
+      stopProgress?.();
       return undefined;
     }
   });
@@ -1424,8 +1471,13 @@ export function DappBrowserScreen() {
   const netDotColor = () =>
     network() === "mainnet" ? appTheme().colors.positive : "#D97706";
 
+  const chromeDot = () => {
+    const chrome = pageChrome();
+    return chrome ? dappBrowserNetworkDot(chrome, network() === "testnet") : netDotColor();
+  };
+
   return (
-    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+    <View style={{ flex: 1, backgroundColor: pageChrome()?.background ?? appTheme().colors.background }}>
       {/* Official ref-mobile compact browser header: icon + title + origin on left; [dot + ellipsis] & [x] on right */}
       <View
         style={{
@@ -1434,9 +1486,9 @@ export function DappBrowserScreen() {
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          backgroundColor: appTheme().colors.surface,
+          backgroundColor: pageChrome()?.background ?? appTheme().colors.surface,
           borderBottomWidth: 1,
-          borderBottomColor: appTheme().colors.separatorSubtle,
+          borderBottomColor: pageChrome()?.border ?? appTheme().colors.separatorSubtle,
         }}
       >
         <DappIconTile
@@ -1451,7 +1503,7 @@ export function DappBrowserScreen() {
             style={{
               fontSize: 14,
               fontWeight: "700",
-              color: appTheme().colors.textPrimary,
+              color: pageChrome()?.ink ?? appTheme().colors.textPrimary,
             }}
           >
             {displayTitle()}
@@ -1459,7 +1511,7 @@ export function DappBrowserScreen() {
           <Text
             style={{
               fontSize: 11,
-              color: appTheme().colors.textSecondary,
+              color: pageChrome()?.ink ?? appTheme().colors.textSecondary,
             }}
           >
             {displayOrigin()}
@@ -1485,14 +1537,15 @@ export function DappBrowserScreen() {
                 width: 7,
                 height: 7,
                 borderRadius: 4,
-                backgroundColor: netDotColor(),
+                backgroundColor: chromeDot(),
               }}
             />
-            <AppIcon name="ellipsis" size={19} color={appTheme().colors.textPrimary} />
+            <AppIcon name="ellipsis" size={19} color={pageChrome()?.ink ?? appTheme().colors.textPrimary} />
           </View>
           <IconButton
             icon="x"
             size={20}
+            color={pageChrome()?.ink}
             accessibilityLabel={t("dapps.closeBrowser")}
             onPress={closeBrowser}
           />
@@ -1541,6 +1594,7 @@ export function DappBrowserScreen() {
           injectedJavaScriptBeforeContentLoaded={FREIGHTER_BRIDGE_JS}
           injectedJavaScript={FREIGHTER_BRIDGE_JS}
           onLoadStart={(e) => {
+            clearChrome();
             navLoading.set(true);
             updateNav(e);
             pendingPermission.set(null);
@@ -1554,11 +1608,18 @@ export function DappBrowserScreen() {
             updateNav(e);
             if (extractStrictHttpsOrigin(e.url)) {
               webViewRef?.injectJavaScript(FREIGHTER_BRIDGE_JS);
+              void sampleChrome(e.url);
             }
           }}
-          onNavigationStateChange={(e) => updateNav(e)}
+          onNavigationStateChange={(e) => {
+            const urlChanged = Boolean(e.url) && currentUrl() !== e.url;
+            if (urlChanged) clearChrome();
+            updateNav(e);
+            if (urlChanged && !e.loading && !navLoading()) void sampleChrome(e.url);
+          }}
           onMessage={(e) => handleWebViewMessage(e.data)}
           onError={(e) => {
+            clearChrome();
             navLoading.set(false);
             bridgeStatus.set(t("dapps.webviewError", { code: e.code ?? "err", message: e.message }));
           }}

@@ -2,6 +2,8 @@ import { ErrorBoundary, Image, Scroll, Text, View, effect, lifecycle, mount, sig
 import { Button, NavPage, NavStack } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { routeGlobalScan } from "./src/core/globalScan";
+import type { DappBrowserChrome } from "./src/core/dappBrowserChrome";
+import { WALLET_CONNECT_ENABLED } from "./src/core/walletConnectPolicy";
 import { flushQueuedDeepLinks, initDeepLinkListener } from "./src/state/deepLink";
 import { loadWcSessions } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
@@ -192,10 +194,14 @@ function TabButton(props: {
 
 function FresnicaApp() {
   void bootstrapWallet().then(() => {
-    loadWcSessions();
+    if (WALLET_CONNECT_ENABLED) loadWcSessions();
     initDeepLinkListener();
   });
   const unlockInteraction = createSessionUnlockInteraction(flushQueuedDeepLinks);
+  const dappChrome = signal<DappBrowserChrome | null>(null);
+  const visibleDappChrome = () => activeTab() === "dapps" && dappsStack.routes().at(-1) === "dapp-browser"
+    ? dappChrome()
+    : null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   effect(() => {
@@ -273,7 +279,7 @@ function FresnicaApp() {
               <View
                 style={{
                   flex: 1,
-                  backgroundColor: appTheme().colors.background,
+                  backgroundColor: visibleDappChrome()?.background ?? appTheme().colors.background,
                   paddingTop: "env(safe-area-inset-top)",
                   paddingRight: "env(safe-area-inset-right)",
                   paddingBottom: "env(safe-area-inset-bottom)",
@@ -396,14 +402,18 @@ function FresnicaApp() {
                       {(route) => (
                         <NavPage
                           headerVisible={false}
-                          statusBar={{ foreground: themeMode() === "dark" ? "light" : "dark" }}
-                          style={{ flex: 1, backgroundColor: appTheme().colors.background }}
+                          statusBar={{ foreground: route === "dapp-browser"
+                            ? visibleDappChrome()?.statusForeground ?? appTheme().statusBarContent
+                            : appTheme().statusBarContent }}
+                          style={{ flex: 1, backgroundColor: route === "dapp-browser"
+                            ? visibleDappChrome()?.background ?? appTheme().colors.background
+                            : appTheme().colors.background }}
                         >
                           <If when={route === "dapps"}>
                             <DappDiscoverScreen />
                           </If>
                           <If when={route === "dapp-browser"}>
-                            <DappBrowserScreen />
+                            <DappBrowserScreen onChromeChange={value => dappChrome.set(value)} />
                           </If>
                         </NavPage>
                       )}
@@ -828,6 +838,7 @@ function FresnicaApp() {
                   onDecoded={(raw) => routeGlobalScan(raw, {
                     openSite: openDappInBrowser,
                     invalidSite: () => errorBanner.set(t("dapps.invalidHttpsUrl")),
+                    unsupported: () => errorBanner.set(t("deeplink.unsupported")),
                     pair: (uri) => {
                       void pairWalletConnectUri(uri);
                       openSettingsRoute("connected-dapps");
