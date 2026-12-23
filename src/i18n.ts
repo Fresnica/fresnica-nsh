@@ -8,6 +8,9 @@ export const locale = signal<LocaleId>("en");
 
 const DICT = {
   en: {
+    "send.picker.wallets": "My wallets",
+    "send.picker.noResults": "No matching entries",
+    "send.picker.memo": "Memo: {value}",
     "settings.activityFexShortcut": "Use Activity tab as FEX shortcut",
     "tab.fex": "fex",
     "privacy.screenCapture": "Screen capture protection",
@@ -877,6 +880,9 @@ const DICT = {
     "wc.invalidUri": "Enter a valid WalletConnect v2 URI (wc:...@2?...)",
   },
   zh: {
+    "send.picker.wallets": "我的钱包",
+    "send.picker.noResults": "没有匹配项",
+    "send.picker.memo": "Memo：{value}",
     "settings.activityFexShortcut": "将活动入口替换为 FEX",
     "tab.fex": "fex",
     "privacy.screenCapture": "截图与录屏防护",
@@ -1746,6 +1752,9 @@ const DICT = {
     "wc.invalidUri": "请输入有效的 WalletConnect v2 URI（wc:...@2?...）",
   },
   "zh-TW": {
+    "send.picker.wallets": "我的錢包",
+    "send.picker.noResults": "沒有符合的項目",
+    "send.picker.memo": "Memo：{value}",
     "tab.home": "首頁",
     "tab.activity": "活動",
     "tab.fex": "fex",
