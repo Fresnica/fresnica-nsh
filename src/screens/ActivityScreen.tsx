@@ -1,7 +1,7 @@
 // RN -> NSH port of ref-mobile/src/features/activity/{ActivityScreen,ActivityFiltersSheet,OperationDetailsScreen}.tsx
 // StyleSheet/FlatList/Modal replaced with inline theme styles, Scroll, BottomSheet, signal/computed.
 // Business filtering & explorer URLs reuse verbatim src/core/ref/{activityQuantityFilter,activityAssetVisibility,transactionExplorer}.ts.
-import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, cleanup, computed, effect, lifecycle, signal } from "nsh";
 import { t } from "../i18n";
 import { activityStack, selectedOperation } from "../state/navigation";
 import { isDustHistory, isNormallyHiddenHistory, toHistoryEntry } from "../core/historyDisplayVisibility";
@@ -19,6 +19,10 @@ import {
   historyOps,
   network,
   pendingTxs,
+  canAcceleratePendingTx,
+  discardFeeBump,
+  prepareFeeBump,
+  submitFeeBump,
   refreshHorizon,
   selectedWallet,
   sessionSubmissions,
@@ -29,7 +33,15 @@ import {
   statusBanner,
   balanceLoading,
 } from "../state/wallet";
-import type { HistoryOperation } from "../types";
+import type { HistoryOperation, PendingTx } from "../types";
+import type { FeeBumpAuthorization, PreparedFeeBump } from "../state/wallet";
+import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import {
+  TransactionAuthorizationFields,
+  bindReviewAuthorization,
+  createTransactionAuthorization,
+  signingReviewContext,
+} from "../ui/TransactionAuthorization";
 import {
   AppIcon,
   BottomSheet,
@@ -82,6 +94,7 @@ export function ActivityScreen() {
   const query = signal("");
   const filtersOpen = signal(false);
   const selectedOp = signal<HistoryOperation | null>(null);
+  const feeBump = useActivityFeeBump();
 
   const availableAssets = computed(() => {
     const addr = selectedWallet()?.address ?? "";
@@ -148,7 +161,7 @@ export function ActivityScreen() {
   const hasContent = computed(
     () =>
       filteredOps().length > 0 ||
-      pendingTxs().length > 0 ||
+      Boolean(feeBump.notice()) || pendingTxs().length > 0 ||
       sessionSubmissions().length > 0
   );
 
@@ -266,6 +279,9 @@ export function ActivityScreen() {
             }
           >
             <View style={{ gap: 14 }}>
+              <If when={feeBump.notice()}>
+                {(notice) => <Text style={{ color: appTheme().colors.textSecondary }}>{notice()}</Text>}
+              </If>
               <If when={pendingTxs().length > 0}>
                 <GroupedCard>
                   <Each of={pendingTxs()} key={(tx) => tx.tx_hash}>
@@ -288,6 +304,22 @@ export function ActivityScreen() {
                         title={tx().kind}
                         subtitle={tx().submitted_at}
                         value={shortAddress(tx().tx_hash)}
+                        trailing={
+                          <If when={canAcceleratePendingTx(tx())} else={
+                            <If when={tx().fee_bump_in_flight}>
+                              <Text style={{ color: appTheme().colors.textSecondary }}>
+                                {t("activity.feeBumpChecking")}
+                              </Text>
+                            </If>
+                          }>
+                            <FresnicaButton
+                              label={t("activity.feeBumpPrepare")}
+                              variant="secondary"
+                              disabled={feeBump.busy() || feeBump.review() !== null}
+                              onPress={() => void feeBump.prepare(tx())}
+                            />
+                          </If>
+                        }
                       />
                     )}
                   </Each>
@@ -448,6 +480,165 @@ export function ActivityScreen() {
         </View>
       </BottomSheet>
 
+      <BottomSheet
+        sensitive={feeBump.auth.sheet.open()}
+        open={feeBump.review() !== null}
+        title={t("activity.feeBumpTitle")}
+        onClose={feeBump.close}
+      >
+        <If when={feeBump.review()}>
+          {(prep) => (
+            <View style={{ gap: 12 }}>
+              <Text style={{ color: appTheme().colors.textSecondary }}>{t("activity.feeBumpHint")}</Text>
+              <ReviewDetails
+                title={t("activity.feeBumpTitle")}
+                rows={[
+                  { label: t("activity.feeBumpNetwork"), value: t(`network.${prep().review.network}`) },
+                  { label: t("activity.txHash"), value: prep().review.originalHash },
+                  { label: t("activity.feeBumpSource"), value: shortAddress(prep().review.source) },
+                  { label: t("activity.feeBumpOriginal"), value: `${prep().review.originalFeeXlm} XLM` },
+                  { label: t("activity.feeBumpMaxLabel"), value: `${prep().review.feeXlm} XLM` },
+                ]}
+              />
+              <If when={feeBump.auth.sheet.open()} else={
+                <View style={{ gap: 8 }}>
+                  <If when={feeBump.error()}>
+                    {(error) => <Text style={{ color: appTheme().colors.negative }}>{error()}</Text>}
+                  </If>
+                  <FresnicaButton
+                    label={t("activity.feeBumpSubmit")}
+                    icon="shieldCheck"
+                    disabled={feeBump.busy() || !feeBump.auth.canConfirm()}
+                    onPress={feeBump.auth.confirm}
+                  />
+                  <If when={feeBump.auth.canOfferPassphrase()}>
+                    <FresnicaButton
+                      label={t("session.usePassphrase")}
+                      variant="secondary"
+                      onPress={feeBump.auth.openPassphrase}
+                    />
+                  </If>
+                </View>
+              }>
+                <View style={{ gap: 8 }}>
+                  <TransactionAuthorizationFields {...feeBump.auth.sheet} />
+                  <FresnicaButton label={t("common.back")} variant="secondary"
+                    disabled={feeBump.busy()} onPress={feeBump.auth.sheet.close} />
+                </View>
+              </If>
+            </View>
+          )}
+        </If>
+      </BottomSheet>
     </View>
   );
+}
+
+function useActivityFeeBump() {
+  type ReviewedFeeBump = PreparedFeeBump & { authorization: ReviewAuthorizationStamp };
+  const review = signal<ReviewedFeeBump | null>(null);
+  const busy = signal(false);
+  const notice = signal<string | null>(null);
+  const error = signal<string | null>(null);
+  let generation = 0;
+  let disposed = false;
+  const retire = () => {
+    const prep = review();
+    if (prep) discardFeeBump(prep.prepId);
+    review.set(null);
+  };
+
+  function failure(err: unknown): string {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes("fee-bump-fee-unavailable")) return t("activity.feeBumpFeeUnavailable");
+    if (message.includes("fee-bump-status-unknown")) return t("activity.feeBumpUncertain");
+    if (message.includes("fee-bump-unavailable")) return t("activity.feeBumpUnavailable");
+    return message;
+  }
+
+  const prepare = async (row: PendingTx) => {
+    if (busy() || review()) return;
+    const scope = signingReviewContext("activity");
+    if (!scope || lifecycle() === "background") return;
+    const request = ++generation;
+    const current = () => !disposed && request === generation && lifecycle() !== "background" &&
+      signingReviewContext("activity") === scope;
+    busy.set(true);
+    notice.set(null);
+    error.set(null);
+    try {
+      const prep = await prepareFeeBump(row);
+      const stamp = current() ? bindReviewAuthorization("activity", scope, prep.review) : null;
+      if (!stamp) {
+        discardFeeBump(prep.prepId);
+        return;
+      }
+      review.set({ ...prep, authorization: stamp });
+    } catch (err) {
+      if (current()) notice.set(failure(err));
+    } finally {
+      if (current()) busy.set(false);
+    }
+  };
+
+  async function send(prep: ReviewedFeeBump, method: FeeBumpAuthorization) {
+    const current = () => !disposed && review() === prep && lifecycle() !== "background" &&
+      signingReviewContext("activity") === prep.authorization.scope;
+    try {
+      await submitFeeBump(prep, method);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("fee-bump-")) {
+        if (current()) { retire(); notice.set(failure(err)); }
+        void refreshHorizon({ force: true });
+        return;
+      }
+      throw err;
+    }
+    if (current()) { retire(); notice.set(t("activity.feeBumpSent")); }
+    void refreshHorizon({ force: true });
+  }
+
+  let previousScope: string | null | undefined;
+  effect(() => {
+    const scope = lifecycle() === "background" ? null : signingReviewContext("activity");
+    if (scope !== previousScope) {
+      previousScope = scope;
+      const stamp = ++generation;
+      queueMicrotask(() => {
+        if (disposed || stamp !== generation) return;
+        retire();
+        error.set(null);
+        notice.set(null);
+        busy.set(false);
+      });
+    }
+  });
+  cleanup(() => {
+    disposed = true;
+    ++generation;
+    const prep = review();
+    if (prep) discardFeeBump(prep.prepId);
+  });
+  const auth = createTransactionAuthorization({
+    route: "activity",
+    retireOnBackground: true,
+    review,
+    setBusy: (value) => busy.set(value),
+    error,
+    setError: (value) => error.set(value),
+    retire: (expired) => {
+      retire();
+      if (expired) notice.set(t("passphrase.review.expired"));
+    },
+    useBiometrics: (prep, attempt) => send(prep, { attempt }),
+    usePassphrase: (prep, passphrase) => send(prep, { passphrase }),
+  });
+  return {
+    auth, review, busy, prepare, notice, error,
+    close: () => {
+      retire();
+      error.set(null);
+    },
+  };
 }

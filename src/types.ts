@@ -134,6 +134,17 @@ export interface PendingTx {
   tx_hash: string;
   kind: string;
   submitted_at: string;
+  fee_bump_eligible?: boolean;
+  fee_bump_in_flight?: boolean;
+}
+
+export interface FeeBumpReview {
+  network: NetworkId;
+  source: string;
+  originalHash: string;
+  originalFeeXlm: string;
+  feeXlm: string;
+  expiresAtUnixSeconds: number;
 }
 
 export interface SessionSubmission {

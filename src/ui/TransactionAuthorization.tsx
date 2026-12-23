@@ -7,21 +7,25 @@ import {
   type ReviewAuthorizationStamp,
 } from "../core/reviewAuthorization";
 import { t } from "../i18n";
-import { activeTab, homeStack, type HomeRoute } from "../state/navigation";
+import { activeTab, activityStack, homeStack, type HomeRoute } from "../state/navigation";
 import { appLocked, appTheme, canUseBiometricTxSigning, network, selectedWallet } from "../state/wallet";
 import { BottomSheet, FieldInput, FresnicaButton } from "./components";
 
-export function signingReviewContext(route: HomeRoute): string | null {
+type TransactionReviewRoute = HomeRoute | "activity";
+
+export function signingReviewContext(route: TransactionReviewRoute): string | null {
   const wallet = selectedWallet();
   const net = network();
-  return wallet?.protected && !appLocked() && activeTab() === "home" &&
-    homeStack.routes().at(-1) === route
+  const correctRoute = route === "activity"
+    ? activeTab() === "activity" && activityStack.routes().at(-1) === route
+    : activeTab() === "home" && homeStack.routes().at(-1) === route;
+  return wallet?.protected && !appLocked() && correctRoute
     ? JSON.stringify([net, wallet.name, wallet.address])
     : null;
 }
 
 export function bindReviewAuthorization(
-  route: HomeRoute,
+  route: TransactionReviewRoute,
   initialScope: string | null,
   nativeReview: { network: string; source?: string; expiresAtUnixSeconds?: number | null },
 ): ReviewAuthorizationStamp | null {
@@ -39,7 +43,8 @@ type AuthorizationOperation = Promise<void>;
 
 export function createTransactionAuthorization<R extends { authorization: ReviewAuthorizationStamp }>(
   options: {
-    route: HomeRoute;
+    route: TransactionReviewRoute;
+    retireOnBackground?: boolean;
     biometricEligible?: () => boolean;
     review: () => R | null;
     setBusy: (value: boolean) => void;
@@ -103,6 +108,7 @@ export function createTransactionAuthorization<R extends { authorization: Review
       auth?.abort();
       queueMicrotask(() => {
         if (disposed || options.review() !== review) return;
+        if (options.retireOnBackground) { retire(review, false); return; }
         passphrase.set("");
         shown.set(false);
       });

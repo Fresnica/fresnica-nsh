@@ -18,6 +18,8 @@ use fresnica_client::{
     OfferSide, PaymentMemo, PreparedOffer, PreparedPayment, PreparedTrustline,
     SystemAuthRelease, SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord,
     WalletStorage, sign_transaction_xdr_with_passcode, sign_transaction_xdr_with_unlock_key,
+    account_sequence, balance_stroops, minimum_balance_stroops, has_valid_transaction_signature,
+    LedgerAccountAuthorization, LedgerSignerKind,
 };
 use stellar_xdr::{Limits, ReadXdr, TransactionEnvelope, WriteXdr};
 use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
@@ -55,6 +57,35 @@ enum PreparedOp {
         wallet_name: String,
         unsigned_xdr: Vec<u8>,
     },
+}
+
+const FEE_BUMP_MAX_STROOPS: i64 = 50_000_000;
+
+struct FeeBumpReview {
+    network: String,
+    wallet_name: String,
+    source: String,
+    original_hash: String,
+    horizon: String,
+    fee_stroops: i64,
+    unsigned_xdr: Vec<u8>,
+    expires_at: u64,
+    deadline: std::time::Instant,
+}
+
+fn fee_bump_bid(inner_fee: u32, operations: usize, per_op: u32) -> Option<i64> {
+    if operations == 0 { return None; }
+    let n = operations as u64;
+    let total = (u64::from(inner_fee) * 10).div_ceil(n)
+        .max(u64::from(per_op))
+        .checked_mul(n.checked_add(1)?)?;
+    if (200..=FEE_BUMP_MAX_STROOPS as u64).contains(&total) { Some(total as i64) } else { None }
+}
+
+impl FeeBumpReview {
+    fn is_live(&self) -> bool {
+        u64::try_from(policy::now_unix_secs()).unwrap_or(u64::MAX) < self.expires_at && std::time::Instant::now() < self.deadline
+    }
 }
 
 struct MnemonicWalletDraft {
@@ -96,6 +127,7 @@ struct BridgeInner {
     blind_sign: BlindSignGate,
     fee_cache: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     prepared: Mutex<HashMap<String, PreparedOp>>,
+    fee_bump_reviews: Mutex<HashMap<String, Arc<FeeBumpReview>>>,
     active_submits: Mutex<HashMap<String, usize>>,
     mnemonic_draft: Mutex<Option<MnemonicWalletDraft>>,
     prep_seq: AtomicU64,
@@ -169,6 +201,7 @@ impl BridgeInner {
             blind_sign: BlindSignGate::new(),
             fee_cache: Mutex::new(HashMap::new()),
             prepared: Mutex::new(HashMap::new()),
+            fee_bump_reviews: Mutex::new(HashMap::new()),
             active_submits: Mutex::new(HashMap::new()),
             mnemonic_draft: Mutex::new(None),
             prep_seq: AtomicU64::new(1),
@@ -286,6 +319,129 @@ impl Drop for ActiveSubmit<'_> {
                 if *count == 0 { active.remove(&self.address); }
             }
         }
+    }
+}
+
+trait FeeBumpGateway {
+    fn transaction_exists(&self, hash: &str) -> Result<bool, String>;
+    fn fee_account(&self, source: &str) -> Result<serde_json::Value, String>;
+    fn ledger_parameters(&self) -> Result<fresnica_client::horizon_gateway::LedgerParameters, String>;
+    fn submit_fee_bump(&self, signed_xdr: &str) -> Result<serde_json::Value, fresnica_client::SubmissionError>;
+}
+
+impl FeeBumpGateway for HorizonGateway {
+    fn transaction_exists(&self, hash: &str) -> Result<bool, String> {
+        self.get_transaction(hash).map(|row| row.is_some())
+    }
+    fn fee_account(&self, source: &str) -> Result<serde_json::Value, String> { self.get_account(source) }
+    fn ledger_parameters(&self) -> Result<fresnica_client::horizon_gateway::LedgerParameters, String> {
+        self.get_ledger_parameters()
+    }
+    fn submit_fee_bump(&self, signed_xdr: &str) -> Result<serde_json::Value, fresnica_client::SubmissionError> {
+        self.submit_transaction(signed_xdr)
+    }
+}
+
+fn fee_bump_account(
+    gw: &impl FeeBumpGateway, source: &str, original_hash: &str, signed_xdr: &str,
+) -> Result<serde_json::Value, String> {
+    // Treat a failed status read as unknown, not as eligible.
+    if gw.transaction_exists(original_hash)? {
+        return Err("fee-bump-unavailable".to_owned());
+    }
+    let envelope = fresnica_client::parse_transaction_xdr(
+        &STANDARD.decode(signed_xdr).map_err(|_| "fee-bump-unavailable".to_owned())?,
+    )?;
+    let TransactionEnvelope::Tx(tx) = envelope else {
+        return Err("fee-bump-unavailable".to_owned());
+    };
+    let account = gw.fee_account(source)?;
+    let authorization = LedgerAccountAuthorization::from_horizon(&account)?;
+    if account_sequence(&account)? >= tx.tx.seq_num.0 || authorization.account_id != source ||
+        !authorization.signers.iter().any(|s| s.condition.kind == LedgerSignerKind::Ed25519PublicKey &&
+            s.condition.key == source && s.weight >= authorization.low_threshold.max(1))
+    {
+        return Err("fee-bump-unavailable".to_owned());
+    }
+    Ok(account)
+}
+
+fn check_fee_bump_balance(account: &serde_json::Value, base_reserve: i64, fee: i64) -> Result<(), String> {
+    let native = account.get("balances").and_then(|v| v.as_array())
+        .and_then(|rows| rows.iter().find(|row| row["asset_type"] == "native"))
+        .ok_or_else(|| "fee-bump-fee-unavailable".to_owned())?;
+    let reserve = minimum_balance_stroops(account, base_reserve)?;
+    let available = balance_stroops(native, "balance")?
+        .saturating_sub(balance_stroops(native, "selling_liabilities")?)
+        .saturating_sub(reserve);
+    if fee > available { Err("fee-bump-fee-unavailable".to_owned()) } else { Ok(()) }
+}
+
+fn submit_fee_bump_review<G: FeeBumpGateway>(
+    inner: &BridgeInner, network: &str, wallet_name: &str, source: &str, prep_id: &str,
+    gateway: impl FnOnce(&str) -> G,
+    sign: impl FnOnce(&WalletRecord, Vec<u8>) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
+    inner.ensure_write_allowed(network)?;
+    inner.lock_gate.ensure_unlocked()?;
+    let unavailable = || "fee-bump-unavailable".to_owned();
+    let review = inner.fee_bump_reviews.lock().map_err(|_| unavailable())?
+        .get(prep_id).cloned().ok_or_else(unavailable)?;
+    if !review.is_live() || review.network != network || review.wallet_name != wallet_name || review.source != source {
+        return Err(unavailable());
+    }
+    let _active = inner.begin_submit(wallet_name, Some(source))?;
+    let client = inner.build_client(network)?;
+    if client.network_profile().horizon_url() != review.horizon {
+        return Err(unavailable());
+    }
+    let wallet = client.resolve_wallet(Some(wallet_name))?;
+    if wallet.watch_only() || wallet.address != source { return Err(unavailable()); }
+    let candidate = client.pending_fee_bump(source, &review.original_hash)?;
+    let gw = gateway(&review.horizon);
+    let fee_account = fee_bump_account(&gw, source, &review.original_hash, &candidate.signed_xdr)?;
+    let params = gw.ledger_parameters()?;
+    let min_fee = fee_bump_bid(candidate.inner_fee_stroops, candidate.operation_count, params.base_fee_in_stroops)
+        .ok_or_else(|| "fee-bump-fee-unavailable".to_owned())?;
+    if review.fee_stroops < min_fee { return Err("fee-bump-fee-unavailable".to_owned()); }
+    check_fee_bump_balance(&fee_account, params.base_reserve_in_stroops, review.fee_stroops)?;
+    let original = ops::build_fee_bump_envelope(&candidate.signed_xdr, source, review.fee_stroops)?;
+    if review.unsigned_xdr != original || !review.is_live() { return Err(unavailable()); }
+    inner.lock_gate.ensure_unlocked()?;
+    let signed = sign(&wallet, original)?;
+    let envelope = fresnica_client::parse_transaction_xdr(&signed)?;
+    let unsigned = fresnica_client::parse_transaction_xdr(&review.unsigned_xdr)?;
+    if !has_valid_transaction_signature(&envelope, network, source)? ||
+        client.fee_bump_transaction_hash(&envelope)? != client.fee_bump_transaction_hash(&unsigned)?
+    {
+        return Err(unavailable());
+    }
+    let outer_hash = client.fee_bump_transaction_hash(&envelope)?;
+    {
+        let mut pending_reviews = inner.fee_bump_reviews.lock().map_err(|_| unavailable())?;
+        inner.lock_gate.ensure_unlocked()?;
+        if !review.is_live() || !pending_reviews.get(prep_id).is_some_and(|r| Arc::ptr_eq(r, &review)) {
+            return Err(unavailable());
+        }
+        // Claim before the first POST. Cancellation wins up to this boundary.
+        client.begin_pending_fee_bump(source, &review.original_hash, &outer_hash)?;
+        pending_reviews.remove(prep_id);
+    }
+
+    // Never rebuild or retry a fee-bump automatically, including on tx_bad_seq.
+    // Preserve the original hash for reconciliation, including on ambiguous responses.
+    match gw.submit_fee_bump(&STANDARD.encode(signed)) {
+        Ok(resp) if resp["hash"].as_str() == Some(outer_hash.as_str()) => {
+            Ok(json!({ "hash": outer_hash, "ledger": resp.get("ledger").and_then(|v| v.as_u64()) }).to_string())
+        }
+        Err(fresnica_client::SubmissionError::Rejected(reason))
+            if reason.split("; ").next().is_some_and(|part| part.ends_with(": transaction=tx_insufficient_fee")) =>
+        {
+            // Only this explicit non-application response allows a fresh reviewed quote.
+            client.reject_pending_fee_bump(source, &review.original_hash, &outer_hash)?;
+            Err("fee-bump-fee-unavailable".to_owned())
+        }
+        _ => Err("fee-bump-status-unknown".to_owned()),
     }
 }
 
@@ -1344,17 +1500,7 @@ impl FresnicaBridge {
 
     /// Lists pending transactions recorded by `fresnica-client` on `network`.
     pub fn list_pending_transactions(&self, network: String) -> Result<String, String> {
-        let path = self.inner.home.join("pending-transactions.json");
-        if !path.is_file() {
-            return Ok("[]".to_owned());
-        }
-        let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        let items: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
-        let filtered: Vec<serde_json::Value> = items
-            .into_iter()
-            .filter(|v| v.get("network").and_then(|n| n.as_str()) == Some(network.as_str()))
-            .collect();
-        serde_json::to_string(&filtered).map_err(|e| e.to_string())
+        self.inner.build_client(&network)?.pending_activity_json()
     }
 
     /// Derives a verified 32-byte `system_auth` unlock key to deposit into `nsh-secure-storage` (AndroidKeyStore/Keychain).
@@ -2039,6 +2185,9 @@ impl FresnicaBridge {
                         .resolve_wallet(Some(wallet_name.trim()))
                         .map(|w| w.address)
                         .unwrap_or_default();
+                    if !acct_addr.is_empty() {
+                        let _ = client.refresh_pending_fee_bumps(&acct_addr);
+                    }
                     let ops: Vec<serde_json::Value> = hist
                         .operations
                         .iter()
@@ -3674,6 +3823,7 @@ impl FresnicaBridge {
     pub fn lock_session(&self) -> bool {
         let draft = self.inner.mnemonic_draft.lock();
         self.inner.lock_gate.lock();
+        if let Ok(mut reviews) = self.inner.fee_bump_reviews.lock() { reviews.clear(); }
         if let Ok(mut slot) = draft { *slot = None; }
         self.inner.lock_gate.is_locked()
     }
@@ -3756,40 +3906,107 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
-    /// Prepares a Fee-Bump transaction wrapping a previously signed inner TransactionV1 XDR.
+    /// Quotes a replacement for a locally journaled, signed Classic transaction.
+    /// No XDR, timeout, or fee is accepted from JS, and preparation does not submit.
     pub async fn prepare_fee_bump(
         this: Instance<FresnicaBridge>,
         network: String,
         wallet_name: String,
-        inner_tx_xdr_b64: String,
-        outer_fee_stroops: i64,
+        source: String,
+        original_hash: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
         blocking(move || {
+            inner.ensure_write_allowed(&network)?;
+            inner.lock_gate.ensure_unlocked()?;
             let client = inner.build_client(&network)?;
-            let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
-            let fb_xdr = ops::build_fee_bump_envelope(&inner_tx_xdr_b64, &wallet.address, outer_fee_stroops)?;
-            let prep_id = inner.store_prepared(
-                "feebump",
-                PreparedOp::CustomTx {
-                    network: network.clone(),
-                    wallet_name: wallet.name,
-                    unsigned_xdr: fb_xdr,
-                },
-            )?;
+            let wallet = client.resolve_wallet(Some(&wallet_name))?;
+            if wallet.watch_only() || wallet.address != source {
+                return Err("fee-bump-unavailable".to_owned());
+            }
+            let candidate = client.pending_fee_bump(&source, &original_hash)?;
+            let horizon = client.network_profile().horizon_url().to_owned();
+            let gw = HorizonGateway::new(&horizon);
+            let fee_state = fee_bump_account(&gw, &source, &original_hash, &candidate.signed_xdr)?;
+            let params = gw.get_ledger_parameters()?;
+            let per_op = inner.recommended_fee_stroops(&network, &horizon, params.base_fee_in_stroops)
+                .max(params.base_fee_in_stroops);
+            let fee = fee_bump_bid(candidate.inner_fee_stroops, candidate.operation_count, per_op)
+                .ok_or_else(|| "fee-bump-fee-unavailable".to_owned())?;
+            check_fee_bump_balance(&fee_state, params.base_reserve_in_stroops, fee)?;
+            let fb_xdr = ops::build_fee_bump_envelope(&candidate.signed_xdr, &source, fee)?;
+            let now = u64::try_from(policy::now_unix_secs()).map_err(|_| "fee-bump-unavailable".to_owned())?;
+            let expires_at = candidate.expires_at_unix_seconds.min(now.saturating_add(60));
+            if expires_at <= now { return Err("fee-bump-unavailable".to_owned()); }
+            let id = inner.next_prep_id("feebump-review");
+            let mut reviews = inner.fee_bump_reviews.lock().map_err(|_| "fee-bump-unavailable".to_owned())?;
+            inner.lock_gate.ensure_unlocked()?;
+            reviews.retain(|_, r| r.is_live());
+            if reviews.len() >= 32 { return Err("fee-bump-unavailable".to_owned()); }
+            reviews.insert(id.clone(), Arc::new(FeeBumpReview {
+                network: network.clone(),
+                wallet_name,
+                source: source.clone(),
+                original_hash: original_hash.clone(),
+                horizon,
+                fee_stroops: fee,
+                unsigned_xdr: fb_xdr,
+                expires_at,
+                deadline: std::time::Instant::now() + std::time::Duration::from_secs(expires_at - now),
+            }));
             Ok(json!({
-                "prepId": prep_id,
+                "prepId": id,
                 "review": {
-                    "operation": "FeeBumpTransaction",
-                    "summary": format!("Fee-Bump acceleration ({} XLM max)", format_stroops(outer_fee_stroops)),
-                    "feeXlm": format_stroops(outer_fee_stroops),
+                    "source": source,
                     "network": network,
+                    "originalHash": original_hash,
+                    "originalFeeXlm": format_stroops(i64::from(candidate.inner_fee_stroops)),
+                    "feeXlm": format_stroops(fee),
+                    "expiresAtUnixSeconds": expires_at,
                 },
-            })
-            .to_string())
+            }).to_string())
         })
         .await
         .map_err(|e| format!("task failed: {e}"))?
+    }
+
+    pub fn discard_fee_bump(&self, prep_id: String) -> Result<bool, String> {
+        let mut reviews = self.inner.fee_bump_reviews.lock().map_err(|_| "fee-bump-unavailable".to_owned())?;
+        Ok(reviews.remove(&prep_id).is_some())
+    }
+
+    pub async fn submit_fee_bump(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        source: String,
+        prep_id: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let passcode = Zeroizing::new(passcode);
+        blocking(move || {
+            submit_fee_bump_review(&inner, &network, &wallet_name, &source, &prep_id, |horizon| HorizonGateway::new(horizon), |record, bytes| {
+                sign_transaction_xdr_with_passcode(record, &network, bytes, passcode.as_str())
+            })
+        }).await.map_err(|e| format!("task failed: {e}"))?
+    }
+
+    pub async fn submit_fee_bump_with_system_auth_key(
+        this: Instance<FresnicaBridge>,
+        network: String,
+        wallet_name: String,
+        source: String,
+        prep_id: String,
+        unlock_key_b64: String,
+    ) -> Result<String, String> {
+        let inner = this.with(|b| Arc::clone(&b.inner));
+        let key = decode_unlock_key_b64(&unlock_key_b64)?;
+        blocking(move || {
+            submit_fee_bump_review(&inner, &network, &wallet_name, &source, &prep_id, |horizon| HorizonGateway::new(horizon), |record, bytes| {
+                sign_transaction_xdr_with_unlock_key(record, &network, bytes, key.to_vec())
+            })
+        }).await.map_err(|e| format!("task failed: {e}"))?
     }
 
     /// Evaluates whether a claimable balance predicate is available at ledger close time.
@@ -4149,6 +4366,131 @@ mod tests {
             &b.save_mnemonic_wallet_draft(id.to_owned(), network, "null".to_owned())?,
         ).map_err(|e| e.to_string())?;
         Ok(json!({"wallet": saved, "phrase": staged["phrase"]}).to_string())
+    }
+
+    #[test]
+    fn fee_bump_quotes_total_replacement_bid_with_caps() {
+        assert_eq!(fee_bump_bid(100, 1, 100), Some(2_000));
+        assert_eq!(fee_bump_bid(203, 2, 100), Some(3_045));
+        assert_eq!(fee_bump_bid(100, 1, 3_000), Some(6_000));
+        assert_eq!(fee_bump_bid(100, 0, 100), None);
+        assert_eq!(fee_bump_bid(u32::MAX, 1, 100), None);
+    }
+
+    struct MockFeeBumpLedger {
+        confirmed: bool,
+        calls: std::cell::Cell<usize>,
+        reply: Result<serde_json::Value, fresnica_client::SubmissionError>,
+    }
+
+    impl FeeBumpGateway for &MockFeeBumpLedger {
+        fn transaction_exists(&self, _: &str) -> Result<bool, String> { Ok(self.confirmed) }
+        fn fee_account(&self, source: &str) -> Result<serde_json::Value, String> {
+            Ok(json!({
+                "account_id": source, "sequence": "9", "subentry_count": 0,
+                "num_sponsoring": 0, "num_sponsored": 0,
+                "thresholds": { "low_threshold": 1, "med_threshold": 1, "high_threshold": 1 },
+                "signers": [{ "key": source, "weight": 1, "type": "ed25519_public_key" }],
+                "balances": [{ "asset_type": "native", "balance": "10", "selling_liabilities": "0" }],
+            }))
+        }
+        fn ledger_parameters(&self) -> Result<fresnica_client::horizon_gateway::LedgerParameters, String> {
+            Ok(fresnica_client::horizon_gateway::LedgerParameters {
+                base_fee_in_stroops: 100, base_reserve_in_stroops: 5_000_000,
+            })
+        }
+        fn submit_fee_bump(&self, _: &str) -> Result<serde_json::Value, fresnica_client::SubmissionError> {
+            self.calls.set(self.calls.get() + 1);
+            self.reply.clone()
+        }
+    }
+
+    #[test]
+    fn fee_bump_signed_journal_scope_review_cancel_and_uncertain_send() {
+        let bridge = FresnicaBridge { inner: Arc::new(BridgeInner::open(None).unwrap()) };
+        let passcode = "Synthetic-offline-2026";
+        let secret = stellar_strkey::ed25519::PrivateKey([37; 32]);
+        let wallet = import_secret_record("FeeFixture", "testnet", &stellar_strkey::Unredacted(&secret).to_string(), passcode).unwrap();
+        let source = &wallet.address;
+        WalletStorage::new(&bridge.inner.home).unwrap().save(&wallet, false).unwrap();
+        let client = bridge.inner.build_client("testnet").unwrap();
+        let network = client.network();
+        let horizon = client.network_profile().horizon_url();
+        let envelope = build_single_operation_envelope(
+            source,
+            stellar_xdr::OperationBody::BumpSequence(stellar_xdr::BumpSequenceOp {
+                bump_to: stellar_xdr::SequenceNumber(11),
+            }),
+            9, 100, None,
+        ).unwrap();
+        let unsigned = envelope.to_xdr(Limits::none()).unwrap();
+        let hash = client.fee_bump_transaction_hash(&envelope).unwrap();
+        client.remember_uncertain_custom_submission(source, &unsigned).unwrap();
+        assert!(client.pending_fee_bump(source, &hash).is_err(), "unsigned entries are ineligible");
+        assert!(client.pending_activity_json().unwrap().contains(r#""fee_bump_eligible":false"#));
+        let wrong_network = sign_transaction_xdr_with_passcode(&wallet, "mainnet", unsigned.clone(), passcode).unwrap();
+        client.remember_uncertain_custom_submission(source, &wrong_network).unwrap();
+        assert!(client.pending_fee_bump(source, &hash).is_err(), "signer signatures are network-bound");
+        let signed = sign_transaction_xdr_with_passcode(&wallet, network, unsigned, passcode).unwrap();
+        client.remember_uncertain_custom_submission(source, &signed).unwrap();
+        let candidate = client.pending_fee_bump(source, &hash).unwrap();
+        assert_eq!(candidate.signed_xdr, STANDARD.encode(&signed));
+        assert!(client.pending_fee_bump(WATCH_ADDR, &hash).is_err());
+        let mainnet = bridge.inner.build_client("mainnet").unwrap();
+        assert!(mainnet.pending_fee_bump(source, &hash).is_err());
+        let activity = client.pending_activity_json().unwrap();
+        assert!(activity.contains(r#""fee_bump_eligible":true"#));
+        assert!(!activity.contains("signed_xdr"));
+        assert!(!activity.contains(&candidate.signed_xdr));
+        let xdr = ops::build_fee_bump_envelope(&candidate.signed_xdr, source, 2_000).unwrap();
+        let review = Arc::new(FeeBumpReview {
+            network: network.to_owned(), wallet_name: wallet.name.clone(), source: source.clone(),
+            original_hash: hash.clone(), horizon: horizon.to_owned(), fee_stroops: 2000, unsigned_xdr: xdr,
+            expires_at: candidate.expires_at_unix_seconds,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(60),
+        });
+        let insert = || {
+            let id = bridge.inner.next_prep_id("feebump-review");
+            bridge.inner.fee_bump_reviews.lock().unwrap().insert(id.clone(), review.clone());
+            id
+        };
+        let uncertain = MockFeeBumpLedger {
+            confirmed: false, calls: std::cell::Cell::new(0),
+            reply: Err(fresnica_client::SubmissionError::Uncertain("offline dummy".into())),
+        };
+        let run = |ledger: &MockFeeBumpLedger, source: &str, id: &str| submit_fee_bump_review(
+            &bridge.inner, network, &wallet.name, source, id, |_| ledger,
+            |r, bytes| sign_transaction_xdr_with_passcode(r, network, bytes, passcode),
+        );
+
+        let cancelled = insert();
+        assert!(bridge.discard_fee_bump(cancelled.clone()).unwrap());
+        assert!(run(&uncertain, source, &cancelled).is_err());
+        let id = insert();
+        assert!(run(&uncertain, WATCH_ADDR, &id).is_err());
+        let already_confirmed = MockFeeBumpLedger {
+            confirmed: true, calls: std::cell::Cell::new(0), reply: Ok(json!({})),
+        };
+        assert!(run(&already_confirmed, source, &id).is_err());
+        assert_eq!(already_confirmed.calls.get(), 0);
+        assert_eq!(uncertain.calls.get(), 0);
+
+        let declined = MockFeeBumpLedger {
+            confirmed: false, calls: std::cell::Cell::new(0),
+            reply: Err(fresnica_client::SubmissionError::Rejected(
+                "Horizon rejected the transaction with HTTP 400: transaction=tx_insufficient_fee".into(),
+            )),
+        };
+        assert_eq!(run(&declined, source, &id).unwrap_err(), "fee-bump-fee-unavailable");
+        assert_eq!(declined.calls.get(), 1);
+        assert!(client.pending_fee_bump(source, &hash).is_ok());
+        let id = insert();
+        assert_eq!(run(&uncertain, source, &id).unwrap_err(), "fee-bump-status-unknown");
+        assert_eq!(uncertain.calls.get(), 1);
+        assert!(run(&uncertain, source, &id).is_err());
+        assert_eq!(uncertain.calls.get(), 1, "never retry a possibly dispatched envelope");
+        assert!(client.pending_fee_bump(source, &hash).is_err());
+        assert!(client.pending_activity_json().unwrap().contains(r#""fee_bump_in_flight":true"#));
     }
 
     #[test]

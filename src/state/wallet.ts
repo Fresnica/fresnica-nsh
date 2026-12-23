@@ -71,6 +71,7 @@ import type {
   ContactRecord,
   ContractInterfaceInfo,
   CustomTxReview,
+  FeeBumpReview,
   DappCatalogItem,
   DappGrant,
   HistoryOperation,
@@ -189,6 +190,10 @@ export const dappCatalog = signal<DappCatalogItem[]>([]);
 export const dappIconCache = signal<Record<string, string>>({});
 export const tokenIconCache = signal<Record<string, string>>({});
 const pendingRows = signal<PendingTx[]>([]);
+function readPendingActivity(net: NetworkId): PendingTx[] {
+  try { return JSON.parse(getBridge().listPendingTransactions(net)) as PendingTx[]; }
+  catch { return []; } // A missing/corrupt journal can never make a row accelerable.
+}
 const submissionRows = signal<ScopedSessionSubmission[]>([]);
 function currentActivityScope(): ActivityScope | null {
   const wallet = selectedWallet();
@@ -668,7 +673,7 @@ export function reloadWalletScopedState(): void {
     null;
   selectedWalletName.set(current ? current.name : null);
 
-  pendingRows.set(current ? JSON.parse(b.listPendingTransactions(net)) as PendingTx[] : []);
+  pendingRows.set(current ? readPendingActivity(net) : []);
   if (current) {
     dappGrants.set(JSON.parse(b.listDappGrants(net, current.name)) as DappGrant[]);
     try {
@@ -1831,7 +1836,7 @@ export async function refreshHorizon(opts?: { force?: boolean }): Promise<void> 
     }
     if (reqEpoch === scopeEpoch && network() === reqNet &&
         selectedWallet()?.name === reqName && selectedWallet()?.address === w.address) {
-      pendingRows.set(JSON.parse(b.listPendingTransactions(reqNet)) as PendingTx[]);
+      pendingRows.set(readPendingActivity(reqNet));
     }
   } finally {
     if (reqEpoch === scopeEpoch) balanceLoading.set(false);
@@ -2701,13 +2706,68 @@ export async function fetchRecommendedFee(): Promise<number> {
   return getBridge().fetchRecommendedFee(network());
 }
 
-export async function prepareFeeBump(
-  innerTxXdrBase64: string,
-  outerFeeStroops: number,
-): Promise<{ prepId: string; review: { operation: string; summary: string; feeXlm: string; network: string } }> {
-  const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  return JSON.parse(
-    await getBridge().prepareFeeBump(network(), w.name, innerTxXdrBase64, outerFeeStroops),
-  ) as { prepId: string; review: { operation: string; summary: string; feeXlm: string; network: string } };
+export function canAcceleratePendingTx(row: PendingTx): boolean {
+  const wallet = selectedWallet();
+  return Boolean(wallet?.protected && wallet.address === row.account && row.network === network() &&
+    !appLocked() && (row.network !== "mainnet" || mainnetWriteEnabled()) &&
+    row.fee_bump_eligible === true && row.fee_bump_in_flight !== true);
+}
+
+export interface PreparedFeeBump {
+  prepId: string;
+  walletName: string;
+  review: FeeBumpReview;
+}
+
+export function discardFeeBump(prepId: string): void {
+  try { getBridge().discardFeeBump(prepId); } catch { /* Rust enforces its own short deadline. */ }
+}
+
+export async function prepareFeeBump(row: PendingTx): Promise<PreparedFeeBump> {
+  const wallet = selectedWallet();
+  if (!wallet || !canAcceleratePendingTx(row)) throw new Error(FEE_BUMP_UNAVAILABLE);
+  const prepared = JSON.parse(
+    await getBridge().prepareFeeBump(row.network, wallet.name, row.account, row.tx_hash),
+  ) as Omit<PreparedFeeBump, "walletName">;
+  if (prepared.review.network !== row.network || prepared.review.source !== row.account ||
+      prepared.review.originalHash !== row.tx_hash) {
+    discardFeeBump(prepared.prepId);
+    throw new Error(FEE_BUMP_UNAVAILABLE);
+  }
+  return { ...prepared, walletName: wallet.name };
+}
+
+export type FeeBumpAuthorization = { passphrase: string } | { attempt: ReviewedBiometricAttempt };
+const FEE_BUMP_UNAVAILABLE = "fee-bump-unavailable";
+
+export async function submitFeeBump(
+  prep: PreparedFeeBump,
+  auth: FeeBumpAuthorization,
+): Promise<SubmitResult> {
+  const { network: net, source } = prep.review;
+  function ensureScope() {
+    if (appLocked() || lifecycle() === "background" || activeTab() !== "activity" ||
+        network() !== net || selectedWallet()?.name !== prep.walletName ||
+        selectedWallet()?.address !== source || (net === "mainnet" && !mainnetWriteEnabled())) {
+      throw new Error(FEE_BUMP_UNAVAILABLE);
+    }
+  }
+  ensureScope();
+  try {
+    if ("passphrase" in auth) {
+      return JSON.parse(await getBridge().submitFeeBump(
+        net, prep.walletName, source, prep.prepId, auth.passphrase,
+      )) as SubmitResult;
+    }
+    const { unlockKeyB64 } = await releaseBiometricUnlockKey(
+      t("activity.feeBumpTitle"), auth.attempt,
+    );
+    ensureScope();
+    if (!auth.attempt.isCurrent() || auth.attempt.signal.aborted) throw new Error(t("wallet.errBioCancelled"));
+    return JSON.parse(await getBridge().submitFeeBumpWithSystemAuthKey(
+      net, prep.walletName, source, prep.prepId, unlockKeyB64,
+    )) as SubmitResult;
+  } finally {
+    if (network() === net && selectedWallet()?.address === source) pendingRows.set(readPendingActivity(net));
+  }
 }
