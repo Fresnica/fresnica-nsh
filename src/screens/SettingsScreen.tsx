@@ -28,6 +28,7 @@ import {
   appLockEnabled,
   appTheme,
   autoLockTimeoutSec,
+  biometricAppUnlockEnabled,
   biometricTxSigningEnabled,
   biometricsAvailable,
   contacts,
@@ -57,6 +58,7 @@ import {
   setAccentTheme,
   setAppLockEnabled,
   setAutoLockTimeoutSec,
+  setBiometricAppUnlockEnabled,
   setBiometricTxSigningEnabled,
   setCustomEndpoints,
   setDeveloperMode,
@@ -1143,6 +1145,26 @@ export function SecuritySettingsPage() {
               checked={appLockEnabled()}
               last={true}
               onChange={(checked) => void setAppLockEnabled(checked)}
+            />
+          </View>
+        </View>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: 14,
+            borderBottomWidth: 1,
+            borderBottomColor: appTheme().colors.separatorSubtle,
+            backgroundColor: appTheme().colors.surface,
+          }}
+        >
+          <SettingsIconTile name="fingerprint" />
+          <View style={{ flex: 1 }}>
+            <AppSwitchRow
+              title={t("security.settings.biometric")}
+              checked={biometricAppUnlockEnabled()}
+              last={true}
+              onChange={(checked) => void setBiometricAppUnlockEnabled(checked)}
             />
           </View>
         </View>

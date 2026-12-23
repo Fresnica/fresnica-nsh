@@ -440,6 +440,8 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
   await app.press("Settings");
   await app.press("Security");
   await app.press("App Lock");
+  expect(app.texts().join("\n")).toContain("Biometric Transaction Signing");
+  await app.press("Use biometrics for App unlock");
   await app.press("Lock App now");
   expect(app.texts().join("\n")).toContain("Fresnica Locked");
 

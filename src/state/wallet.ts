@@ -139,6 +139,7 @@ export const discreetMode = signal<boolean>(false);
 export const developerMode = signal<boolean>(false);
 export const mainnetWriteEnabled = signal<boolean>(true);
 export const appLockEnabled = signal<boolean>(false);
+export const biometricAppUnlockEnabled = signal<boolean>(true);
 export const appLocked = signal<boolean>(false);
 export const biometricsAvailable = signal<boolean>(false);
 export const biometricEnrolledNames = signal<string[]>([]);
@@ -486,6 +487,7 @@ async function savePrefs(): Promise<void> {
         discreetMode: discreetMode(),
         developerMode: developerMode(),
         appLockEnabled: appLockEnabled(),
+        biometricAppUnlockEnabled: biometricAppUnlockEnabled(),
         selectedWalletName: selectedWalletName(),
         locale: locale(),
         fiatCurrency: fiatCurrency(),
@@ -715,6 +717,7 @@ export async function bootstrapWallet(): Promise<void> {
         discreetMode?: boolean;
         developerMode?: boolean;
         appLockEnabled?: boolean;
+        biometricAppUnlockEnabled?: boolean;
         selectedWalletName?: string | null;
         locale?: LocaleId;
         fiatCurrency?: FiatCurrency;
@@ -754,6 +757,9 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.discreetMode === "boolean") discreetMode.set(parsed.discreetMode);
       if (typeof parsed.developerMode === "boolean") developerMode.set(parsed.developerMode);
       if (typeof parsed.appLockEnabled === "boolean") appLockEnabled.set(parsed.appLockEnabled);
+      if (typeof parsed.biometricAppUnlockEnabled === "boolean") {
+        biometricAppUnlockEnabled.set(parsed.biometricAppUnlockEnabled);
+      }
       if (typeof parsed.selectedWalletName === "string") selectedWalletName.set(parsed.selectedWalletName);
       if (parsed.locale === "en" || parsed.locale === "zh" || parsed.locale === "zh-TW") locale.set(parsed.locale);
       if (parsed.fiatCurrency === "USD" || parsed.fiatCurrency === "EUR" || parsed.fiatCurrency === "CNY") {
@@ -910,7 +916,7 @@ export async function unlockAppWithBiometrics(
   isCurrent: () => boolean,
 ): Promise<"unlocked" | "unavailable" | "dismissed"> {
   if (!isCurrent()) return "dismissed";
-  if (!(await localAuth.canCheckBiometrics())) return "unavailable";
+  if (!biometricAppUnlockEnabled() || !(await localAuth.canCheckBiometrics())) return "unavailable";
   if (!isCurrent() || lifecycle() !== "active") return "dismissed";
   const ok = await localAuth.authenticate({
     localizedReason: t("wallet.bioUnlock"),
@@ -925,6 +931,11 @@ export async function unlockAppWithBiometrics(
   syncLockState(completeVerifiedSessionUnlock());
   logEvent("security", "Unlocked app via system biometrics");
   return "unlocked";
+}
+
+export async function setBiometricAppUnlockEnabled(next: boolean): Promise<void> {
+  biometricAppUnlockEnabled.set(next);
+  await savePrefs();
 }
 
 export async function setBiometricTxSigningEnabled(next: boolean): Promise<void> {
