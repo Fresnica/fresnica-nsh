@@ -1,6 +1,8 @@
+import { AppPassphraseFields, LegacyPassphraseFields, createAppPassphraseFields, createLegacyPassphraseFields } from "../ui/AppPassphraseFields";
 import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
 import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcRelayState, wcSessions } from "../state/walletConnect";
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
+import { cleanup, effect, lifecycle } from "nsh";
 import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
 import { Button } from "nsh/base";
 import { Share } from "nsh-extra";
@@ -16,6 +18,8 @@ import {
   externalTokenImagesEnabled,
   privacyShieldCaps,
   reprotectWalletPasscode,
+  migrateLegacyAppPassphrase,
+  protectionErrorText,
   screenCaptureProtectionEnabled,
   selectedWallet,
   setActivityFexShortcut,
@@ -1113,7 +1117,18 @@ export function SecuritySettingsPage() {
   const captureConfirmOpen = signal(false);
   const reprotectOpen = signal(false);
   const curPasscode = signal("");
-  const newPasscode = signal("");
+  const newProtection = createAppPassphraseFields();
+  const legacy = createLegacyPassphraseFields();
+  const legacyMode = signal(false);
+  const rotationBusy = signal(false);
+  const protectedWallets = () => wallets().filter(w => w.protected);
+  const clearRotation = () => { curPasscode.set(""); newProtection.reset(); legacy.reset(); legacyMode.set(false); };
+  cleanup(clearRotation);
+  effect(() => {
+    if (lifecycle() === "background") queueMicrotask(() => {
+      if (lifecycle() === "background") { clearRotation(); reprotectOpen.set(false); }
+    });
+  });
   const secErr = signal<string | null>(null);
   const timeoutLabel = (sec: number) => {
     if (sec === 0) return t("security.settings.timeout0");
@@ -1235,7 +1250,7 @@ export function SecuritySettingsPage() {
             </View>
           </View>
         </If>
-        <If when={selectedWallet()?.protected}>
+        <If when={protectedWallets().length > 0}>
           <ListRow
             appearance="settings"
             leading={<SettingsIconTile name="keyRound" />}
@@ -1281,26 +1296,42 @@ export function SecuritySettingsPage() {
         open={reprotectOpen()}
         title={t("settings.changePassphrase")}
         onClose={() => {
-          curPasscode.set("");
-          newPasscode.set("");
+          if (rotationBusy()) return;
+          clearRotation();
           reprotectOpen.set(false);
         }}
       >
-        <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
-        <FieldInput label={t("account.newPasscode")} placeholder="••••••" value={newPasscode()} masked={true} onChange={(v) => newPasscode.set(v)} />
+        <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.changeNote")}</Text>
+        <If when={!legacyMode()}>
+          <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
+        </If>
+        <If when={legacyMode()}>
+          <LegacyPassphraseFields fields={legacy} wallets={protectedWallets()} />
+        </If>
+        <AppPassphraseFields fields={newProtection} existing={false} />
+        <If when={protectedWallets().length > 1 && !rotationBusy()}>
+          <FresnicaButton label={t(legacyMode() ? "common.cancel" : "security.legacyPassphrases")} variant="secondary" onPress={() => {
+            curPasscode.set(""); legacy.reset(); legacyMode.set(!legacyMode());
+          }} />
+        </If>
         <If when={secErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
         <FresnicaButton
           label={t("common.save")}
-          onPress={() => {
+          disabled={rotationBusy() || !newProtection.ready(false) || (legacyMode()
+            ? !legacy.ready(protectedWallets().map(w => w.name)) : !curPasscode())}
+          onPress={async () => {
+            if (rotationBusy() || !newProtection.ready(false)) return;
             secErr.set(null);
+            rotationBusy.set(true);
             try {
-              reprotectWalletPasscode(curPasscode(), newPasscode());
-              curPasscode.set("");
-              newPasscode.set("");
-              reprotectOpen.set(false);
+              const next = newProtection.value(), confirm = newProtection.confirmation(), risk = newProtection.shortRiskAccepted();
+              const ok = legacyMode()
+                ? await migrateLegacyAppPassphrase(legacy.entries(protectedWallets().map(w => w.name)), next, confirm, risk)
+                : await reprotectWalletPasscode(curPasscode(), next, confirm, risk);
+              if (ok) { clearRotation(); reprotectOpen.set(false); }
             } catch (err) {
-              secErr.set(String(err));
-            }
+              secErr.set(protectionErrorText(err));
+            } finally { rotationBusy.set(false); }
           }}
         />
       </BottomSheet>

@@ -275,6 +275,9 @@ export interface DappGrant {
 
 export interface ParsedSep7Uri {
   kind: string;
+  asset?: string;
+  network?: NetworkId;
+  networkPassphrase?: string;
   destination: string;
   amount?: string | null;
   memo?: string | null;
@@ -355,6 +358,14 @@ export interface SwapQuotePath {
 }
 
 export interface SwapQuoteResult {
+  quoteId: string;
+  quotedAtUnixMs: number;
+  expiresAtUnixMs: number;
+  quotedAtMonotonicMs: number;
+  walletName: string;
+  sourceAddress: string;
+  network: NetworkId;
+  horizonUrl: string;
   sourceAsset: string;
   sourceAmount: string;
   destAsset: string;

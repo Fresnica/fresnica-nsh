@@ -8,7 +8,10 @@ import {
   appTheme,
   unlockAppWithBiometrics,
   unlockAppWithPasscode,
+  unlockAppWithLegacyPasscodes,
+  wallets,
 } from "../state/wallet";
+import { LegacyPassphraseFields, createLegacyPassphraseFields } from "./AppPassphraseFields";
 import { FRESNICA_ACTIONS_MARK_URI } from "./brandAssets";
 import { BottomSheet, FieldInput, FresnicaButton } from "./components";
 
@@ -16,6 +19,9 @@ export function createSessionUnlockInteraction(onUnlocked: () => void) {
   const passwordVisible = signal(false);
   const passphrase = signal("");
   const failed = signal(false);
+  const legacyMode = signal(false);
+  const legacy = createLegacyPassphraseFields();
+  const protectedWallets = () => wallets().filter(w => w.protected);
   const busy = signal(false);
   let automaticClaimed = false;
   let epoch = 0;
@@ -25,6 +31,8 @@ export function createSessionUnlockInteraction(onUnlocked: () => void) {
     passwordVisible.set(false);
     passphrase.set("");
     failed.set(false);
+    legacyMode.set(false);
+    legacy.reset();
   };
 
   async function requestUnlock() {
@@ -70,9 +78,13 @@ export function createSessionUnlockInteraction(onUnlocked: () => void) {
   function confirmPassphrase() {
     if (lifecycle() !== "active" || !appLocked() || !passwordVisible() || inFlight) return;
     const value = passphrase();
-    if (!value) return;
+    if (legacyMode() ? !legacy.ready(protectedWallets().map(w => w.name)) : !value) return;
     passphrase.set("");
-    if (unlockAppWithPasscode(value)) {
+    const ok = legacyMode()
+      ? unlockAppWithLegacyPasscodes(legacy.entries(protectedWallets().map(w => w.name)))
+      : unlockAppWithPasscode(value);
+    legacy.reset();
+    if (ok) {
       closePassphrase();
       onUnlocked();
     } else {
@@ -80,7 +92,7 @@ export function createSessionUnlockInteraction(onUnlocked: () => void) {
     }
   }
 
-  return { passwordVisible, passphrase, failed, busy, requestUnlock, confirmPassphrase, closePassphrase };
+  return { passwordVisible, passphrase, failed, busy, requestUnlock, confirmPassphrase, closePassphrase, legacyMode, legacy, protectedWallets };
 }
 
 export function SessionUnlockScreen(props: {
@@ -123,6 +135,7 @@ export function SessionUnlockScreen(props: {
         onClose={unlock.closePassphrase}
       >
         <View style={{ gap: 14 }}>
+          <If when={!unlock.legacyMode()}>
           <FieldInput
             label={t("app.unlockPasscodeLabel")}
             placeholder={t("app.unlockPasscodePlaceholder")}
@@ -130,14 +143,25 @@ export function SessionUnlockScreen(props: {
             masked={true}
             onChange={(value) => unlock.passphrase.set(value)}
           />
+          </If>
+          <If when={unlock.legacyMode()}>
+            <LegacyPassphraseFields fields={unlock.legacy} wallets={unlock.protectedWallets()} />
+          </If>
           <If when={unlock.failed()}>
             <Text style={{ ...appTheme().typography.caption, color: appTheme().colors.negative }}>
               {t("app.incorrectPasscode")}
             </Text>
           </If>
+          <If when={unlock.protectedWallets().length > 1}>
+            <FresnicaButton label={t(unlock.legacyMode() ? "common.cancel" : "security.unlockLegacyPassphrases")}
+              variant="secondary" onPress={() => {
+                unlock.passphrase.set(""); unlock.legacy.reset(); unlock.failed.set(false);
+                unlock.legacyMode.set(!unlock.legacyMode());
+              }} />
+          </If>
           <FresnicaButton
             label={t("app.unlock")}
-            disabled={!unlock.passphrase()}
+            disabled={unlock.legacyMode() ? !unlock.legacy.ready(unlock.protectedWallets().map(w => w.name)) : !unlock.passphrase()}
             onPress={unlock.confirmPassphrase}
           />
         </View>

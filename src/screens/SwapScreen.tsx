@@ -1,4 +1,4 @@
-import { Scroll, Text, View, computed, effect, signal } from "nsh";
+import { Scroll, Text, View, computed, effect, cleanup, lifecycle, signal } from "nsh";
 import { swapQuoteRate } from "../core/ref/swapDisplay";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
@@ -16,6 +16,8 @@ import {
   formatDisplayAmount,
   historyOps,
   network,
+  networkConfig,
+  walletSigningEpoch,
   pendingTxs,
   prepareSwapOp,
   quoteSwapOp,
@@ -52,8 +54,19 @@ export function SwapScreen() {
   const destAsset = signal("");
   const slippageBps = signal(100);
   const quote = signal<SwapQuoteResult | null>(null);
-  const swapPrep = signal<{ prepId: string; review: CustomTxReview; authorization: ReviewAuthorizationStamp; assetIdentity: string; sourceAmount: string } | null>(null);
+  const swapPrep = signal<{ prepId: string; review: CustomTxReview; authorization: ReviewAuthorizationStamp; assetIdentity: string; sourceAmount: string; quoteContextKey: string } | null>(null);
   const busy = signal(false);
+  const quoteBusy = signal(false);
+  const expired = signal(false);
+  let quoteOwner = 0;
+  let quoteTimer: ReturnType<typeof setTimeout> | undefined;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastQuoteKey = "";
+  let acceptedQuoteKey = "";
+  let removed = false;
+  function clearQuoteTimers() { clearTimeout(quoteTimer); clearTimeout(expiryTimer); }
+  cleanup(() => { removed = true; quoteOwner++; clearQuoteTimers(); });
+
   const errMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const pickerOpen = signal(false);
@@ -150,25 +163,77 @@ export function SwapScreen() {
     swapPrep.set(null);
   };
 
+  const quoteKey = (allowInactive = false) => {
+    const wallet = selectedWallet();
+    const balance = balanceSnapshot();
+    const src = sendAsset().trim(), dst = destAsset().trim(), amount = sendAmount().trim();
+    // Equality compares the current inputs and relevant data, not every object
+    // recreation on a background read. Quotes never survive account/network changes.
+    if (!signingReviewContext("swap") || (!allowInactive && lifecycle() !== "active") || !wallet?.protected ||
+        !src || !dst || src === dst || !/^(0|[1-9]\d*)(?:\.\d{1,7})?$/.test(amount) || Number(amount) <= 0) return "";
+    return JSON.stringify([network(), wallet.name, wallet.address, walletSigningEpoch(),
+      networkConfig()?.horizonUrl, src, dst, amount, slippageBps(),
+      balance?.sequence, balance?.xlmBalance, balance?.assets.find(a => a.identity === src),
+      balance?.assets.find(a => a.identity === dst)]);
+  };
+  const quoteFresh = (q: SwapQuoteResult) => !expired() && acceptedQuoteKey === quoteKey() &&
+    Date.now() - q.quotedAtUnixMs >= 0 && q.expiresAtUnixMs - Date.now() > 0 &&
+    30_000 - (performance.now() - q.quotedAtMonotonicMs) > 0;
   const handleQuote = async () => {
+    if (busy() || swapPrep() || txResult()) return;
+    const key = quoteKey();
+    if (!key) return;
+    const ticket = ++quoteOwner;
+    clearQuoteTimers();
     errMsg.set(null);
     quote.set(null);
-    swapPrep.set(null);
-    busy.set(true);
+    expired.set(false);
+    quoteBusy.set(true);
+    acceptedQuoteKey = "";
+    const valid = () => !removed && ticket === quoteOwner && quoteKey() === key;
     try {
-      quote.set(await quoteSwapOp(sendAsset(), sendAmount(), destAsset(), slippageBps()));
+      const q = await quoteSwapOp(sendAsset(), sendAmount(), destAsset(), slippageBps());
+      if (!valid()) return;
+      acceptedQuoteKey = key;
+      quote.set(q);
+      const remaining = Math.max(0, Math.min(q.expiresAtUnixMs - Date.now(), 30_000));
+      expiryTimer = setTimeout(() => {
+        if (valid() && quote() === q && !swapPrep()) expired.set(true);
+      }, remaining);
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      if (valid()) errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
-      busy.set(false);
+      if (ticket === quoteOwner) quoteBusy.set(false);
     }
   };
+  // Original SwapPreviewScreen waits 500ms after edits, then quotes only the
+  // still-owned active draft. Requoting does not depend on a stale request settling.
+  effect(() => {
+    const key = quoteKey();
+    if (key === lastQuoteKey) return;
+    lastQuoteKey = key;
+    const ticket = ++quoteOwner;
+    clearQuoteTimers();
+    queueMicrotask(() => {
+      if (removed || ticket !== quoteOwner) return;
+      quote.set(null);
+      expired.set(false);
+      quoteBusy.set(false);
+      acceptedQuoteKey = "";
+      if (key && !busy() && !swapPrep() && !txResult() && !swapSelectSourceMode()) {
+        quoteTimer = setTimeout(() => {
+          if (!removed && quoteKey() === key) void handleQuote();
+        }, 500);
+      }
+    });
+  });
 
   const handlePrepare = async () => {
     const scope = signingReviewContext("swap");
     if (!scope || busy()) return;
     const q = quote();
-    if (!q) return;
+    if (!q || !quoteFresh(q)) { errMsg.set(t("swap.error.expired")); return; }
+    const currentKey = quoteKey();
     errMsg.set(null);
     txResult.set(null);
     // Mainnet & Testnet submissions both allowed (aligned with official Fresnica Mobile)
@@ -178,10 +243,11 @@ export function SwapScreen() {
       if (!best) throw new Error(t("swap.noPathError"));
       const assetIdentity = sendAsset().trim() || "XLM";
       const sourceAmount = sendAmount().trim();
-      const prep = await prepareSwapOp(assetIdentity, sourceAmount, destAsset(), best.destMin, best.path);
+      const prep = await prepareSwapOp(assetIdentity, sourceAmount, destAsset(), best.destMin, best.path, q.quoteId);
+      if (quoteKey() !== currentKey || quote() !== q || !quoteFresh(q)) throw new Error(t("swap.error.expired"));
       const authorization = bindReviewAuthorization("swap", scope, prep.review);
       if (!authorization) throw new Error(t("passphrase.review.expired"));
-      swapPrep.set({ ...prep, authorization, assetIdentity, sourceAmount });
+      swapPrep.set({ ...prep, authorization, assetIdentity, sourceAmount, quoteContextKey: currentKey });
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -198,10 +264,14 @@ export function SwapScreen() {
   const authorization = createTransactionAuthorization({
     route: "swap",
     review: swapPrep,
+    isReviewCurrent: review => review.quoteContextKey === quoteKey(true),
     setBusy: (value) => busy.set(value),
     error: errMsg,
     setError: (value) => errMsg.set(value),
-    retire: () => swapPrep.set(null),
+    retire: (isExpired) => {
+      swapPrep.set(null);
+      if (isExpired) { quote.set(null); expired.set(true); }
+    },
     useBiometrics: async (prep, attempt) => {
       const summary = prep.review.summary;
       const res = await submitCustomTxWithBiometrics(prep.prepId, "swap", summary, attempt);
@@ -434,6 +504,9 @@ export function SwapScreen() {
             </View>
           </If>
 
+          <If when={!swapPrep() && quote() !== null && expired()}>
+            <Text style={{ color: appTheme().colors.negative, fontSize: 12 }}>{t("swap.error.expired")}</Text>
+          </If>
           <If when={!swapPrep() ? quote() : null}>
             {(q) => (
               <ReviewDetails
@@ -536,7 +609,7 @@ export function SwapScreen() {
         <StickyBottomBar>
           <If when={!swapPrep() && !quote()}>
             <FresnicaButton
-              label={busy() ? t("swap.quoting") : t("swap.getQuote")}
+              label={quoteBusy() ? t("swap.quoting") : t("swap.getQuote")}
               icon="arrowLeftRight"
               disabled={busy()}
               onPress={() => void handleQuote()}
@@ -546,7 +619,7 @@ export function SwapScreen() {
             <View style={{ flexDirection: "row", gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <FresnicaButton
-                  label={busy() ? t("swap.quoting") : t("swap.getQuote")}
+                  label={quoteBusy() ? t("swap.quoting") : t("swap.getQuote")}
                   variant="secondary"
                   disabled={busy()}
                   onPress={() => void handleQuote()}
@@ -555,7 +628,7 @@ export function SwapScreen() {
               <View style={{ flex: 1 }}>
                 <FresnicaButton
                   label={t("swap.prepareSwap")}
-                  disabled={busy() || !quote()?.quotes[0]}
+                  disabled={busy() || quoteBusy() || !quote()?.quotes[0] || !quoteFresh(quote()!)}
                   onPress={() => void handlePrepare()}
                 />
               </View>

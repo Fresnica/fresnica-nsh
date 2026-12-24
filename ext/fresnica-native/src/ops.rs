@@ -50,7 +50,7 @@ pub fn parse_stellar_asset(text: &str) -> Result<Asset, String> {
         .split_once(':')
         .ok_or_else(|| format!("expected XLM or CODE:ISSUER, got: {trimmed}"))?;
     let code = code.trim();
-    if code.is_empty() || !code.is_ascii() {
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(format!("invalid asset code: {code}"));
     }
     let issuer = parse_account_id(issuer_str)?;
@@ -140,8 +140,9 @@ pub fn quote_strict_send_swap(
 ) -> Result<Value, String> {
     let src_asset = parse_stellar_asset(source_asset_text)?;
     let dst_asset = parse_stellar_asset(dest_asset_text)?;
-    let _ = parse_positive_stroops(source_amount.trim())?;
-    let clamped_bps = slippage_bps.clamp(10, 2000);
+    let source_stroops = crate::policy::parse_stroops_i64(source_amount.trim())?;
+    let clamped_bps = crate::policy::validate_slippage_bps(slippage_bps)?;
+    if src_asset == dst_asset { return Err("invalid_request".to_owned()); }
 
     let base = horizon_url.trim_end_matches('/');
     let src_q = horizon_asset_query("source", &src_asset);
@@ -171,27 +172,50 @@ pub fn quote_strict_send_swap(
         .and_then(Value::as_array)
         .ok_or_else(|| "Horizon quote missing _embedded.records".to_owned())?;
 
-    let mut quotes = Vec::new();
-    for rec in records.iter().take(5) {
-        let Some(dst_amt_str) = rec.get("destination_amount").and_then(Value::as_str) else {
-            continue;
+    // Original loadPathPaymentQuotes validates every candidate and refuses a mixed
+    // request, mismatched fixed side, or pathological path; do not truncate or
+    // replace invalid candidates with an apparently valid quote.
+    let source_label = format_asset_label(&src_asset);
+    let dest_label = format_asset_label(&dst_asset);
+    let mut ranked = Vec::new();
+    for rec in records {
+        let source_amt = rec.get("source_amount").and_then(Value::as_str).ok_or("quote_unavailable")?;
+        let dst_amt_str = rec.get("destination_amount").and_then(Value::as_str).ok_or("quote_unavailable")?;
+        let dst_stroops = crate::policy::parse_stroops_i64(dst_amt_str)?;
+        let asset_of = |prefix: &str| -> Result<String, String> {
+            let kind = rec.get(format!("{prefix}_asset_type")).and_then(Value::as_str).ok_or("quote_unavailable")?;
+            if kind == "native" { return Ok("XLM".to_owned()); }
+            if kind != "credit_alphanum4" && kind != "credit_alphanum12" { return Err("quote_unavailable".to_owned()); }
+            let code = rec.get(format!("{prefix}_asset_code")).and_then(Value::as_str).ok_or("quote_unavailable")?;
+            let issuer = rec.get(format!("{prefix}_asset_issuer")).and_then(Value::as_str).ok_or("quote_unavailable")?;
+            Ok(format_asset_label(&parse_stellar_asset(&format!("{code}:{issuer}"))?))
         };
-        let Ok(dst_stroops) = parse_positive_stroops(dst_amt_str) else {
-            continue;
-        };
-        let min_stroops = ((dst_stroops as i128) * ((10_000 - clamped_bps) as i128) / 10_000)
-            .max(1) as i64;
-        let path: Vec<String> = rec
-            .get("path")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().map(format_path_hop_value).collect())
-            .unwrap_or_default();
-        quotes.push(json!({
+        if crate::policy::parse_stroops_i64(source_amt)? != source_stroops ||
+            asset_of("source")? != source_label || asset_of("destination")? != dest_label {
+            return Err("quote_unavailable".to_owned());
+        }
+        let hops = rec.get("path").and_then(Value::as_array).ok_or("quote_unavailable")?;
+        if hops.len() > 5 { return Err("quote_unavailable".to_owned()); }
+        let path: Vec<String> = hops.iter().map(|hop| {
+            let kind = hop.get("asset_type").and_then(Value::as_str).ok_or("quote_unavailable")?;
+            if !matches!(kind, "native" | "credit_alphanum4" | "credit_alphanum12") {
+                return Err("quote_unavailable".to_owned());
+            }
+            let asset = parse_stellar_asset(&format_path_hop_value(hop))?;
+            let label = format_asset_label(&asset);
+            if label == source_label || label == dest_label { return Err("quote_unavailable".to_owned()); }
+            Ok(label)
+        }).collect::<Result<Vec<_>, String>>()?;
+        let min_stroops = crate::policy::compute_dest_min_stroops(dst_stroops, clamped_bps)?;
+        ranked.push((dst_stroops, path.len(), path.join(","), json!({
             "destinationAmount": dst_amt_str,
             "destMin": fresnica_client::format_stroops(min_stroops),
             "path": path,
-        }));
+        })));
     }
+    // Exact stroops, shortest paths, then identity, matching quotePolicy.ts.
+    ranked.sort_by(|a,b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let quotes: Vec<_> = ranked.into_iter().map(|(_,_,_,v)|v).collect();
 
     Ok(json!({
         "sourceAsset": format_asset_label(&src_asset),

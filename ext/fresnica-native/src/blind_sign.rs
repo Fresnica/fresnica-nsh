@@ -45,6 +45,10 @@ impl BlindSignGate {
         }
     }
 
+    pub fn clear(&self) {
+        if let Ok(mut tickets) = self.tickets.lock() { tickets.clear(); }
+    }
+
     pub fn issue(
         &self,
         kind: ReviewKind,
@@ -250,7 +254,7 @@ pub fn simulate_soroban_tx(rpc_url: &str, tx_xdr_b64: &str) -> Value {
 
 /// Full blind-sign transaction review packet (XDR inspect + risk codes + optional Soroban sim + `reviewId`).
 pub fn build_tx_review_packet(
-    gate: &BlindSignGate,
+    issue: impl FnOnce(&str) -> Result<String, String>,
     network: &str,
     wallet_name: &str,
     xdr_b64: &str,
@@ -289,7 +293,7 @@ pub fn build_tx_review_packet(
 
     risk_codes.sort();
     risk_codes.dedup();
-    let review_id = gate.issue(ReviewKind::Transaction, network, wallet_name, xdr_b64, &hash_hex)?;
+    let review_id = issue(&hash_hex)?;
     Ok(json!({
         "reviewId": review_id,
         "origin": origin,

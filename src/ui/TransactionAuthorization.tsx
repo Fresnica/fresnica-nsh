@@ -8,7 +8,7 @@ import {
 } from "../core/reviewAuthorization";
 import { t } from "../i18n";
 import { activeTab, activityStack, homeStack, type HomeRoute } from "../state/navigation";
-import { appLocked, appTheme, canUseBiometricTxSigning, network, selectedWallet } from "../state/wallet";
+import { appLocked, appTheme, canUseBiometricTxSigning, network, selectedWallet, walletSigningEpoch } from "../state/wallet";
 import { BottomSheet, FieldInput, FresnicaButton } from "./components";
 
 type TransactionReviewRoute = HomeRoute | "activity" | "walletconnect";
@@ -20,7 +20,7 @@ export function signingReviewContext(route: TransactionReviewRoute): string | nu
     ? activeTab() === "activity" && activityStack.routes().at(-1) === route
     : route === "walletconnect" || (activeTab() === "home" && homeStack.routes().at(-1) === route);
   return wallet?.protected && !appLocked() && correctRoute
-    ? JSON.stringify([net, wallet.name, wallet.address])
+    ? JSON.stringify([net, wallet.name, wallet.address, walletSigningEpoch()])
     : null;
 }
 

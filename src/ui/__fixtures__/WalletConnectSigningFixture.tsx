@@ -69,7 +69,7 @@ function Fixture() {
   return (
     <View style={{ flex: 1 }}>
       <FresnicaButton label="Start mock relay" onPress={async () => {
-        if (!importSecretWallet("WC synthetic signer", TEST_SECRET, "fixture-pass-2026")) throw new Error("fixture import failed");
+        if (!importSecretWallet("WC synthetic signer", TEST_SECRET, "fixture-pass-2026", "fixture-pass-2026")) throw new Error("fixture import failed");
         b.wcSaveSession(topic, JSON.stringify({
           topic, symKeyHex: key, peerName: "Mock Stellar dApp", peerUrl: "https://walletconnect-fixture.example",
           walletName: "WC synthetic signer", walletAddress: ADDRESS, network: network(),
