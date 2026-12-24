@@ -487,6 +487,12 @@ impl FresnicaClient {
         prepared: &PreparedOffer,
         passcode: &str,
     ) -> Result<TransactionSubmission, String> {
+        self.submit_offer_guarded(prepared,passcode,&crate::transaction::allow_unscoped_claim)
+    }
+
+    pub fn submit_offer_guarded(
+        &self,prepared:&PreparedOffer,passcode:&str,admission:&crate::transaction::SubmissionAdmission<'_>,
+    )->Result<TransactionSubmission,String>{
         let mut envelope = prepared.envelope.clone();
         sign_and_submit(
             self.storage(),
@@ -496,6 +502,8 @@ impl FresnicaClient {
             &mut envelope,
             self.gateway(),
             passcode,
+            None,
+            admission,
         )
     }
 
@@ -506,6 +514,14 @@ impl FresnicaClient {
         system_auth_providers: &[SystemAuthUnlockProvider],
         external_providers: &[ExternalEd25519SigningProvider],
     ) -> Result<TransactionSubmission, String> {
+        self.submit_offer_with_providers_guarded(prepared,passcode,system_auth_providers,external_providers,&crate::transaction::allow_unscoped_claim)
+    }
+
+    pub fn submit_offer_with_providers_guarded(
+        &self,prepared:&PreparedOffer,passcode:Option<&str>,
+        system_auth_providers:&[SystemAuthUnlockProvider],external_providers:&[ExternalEd25519SigningProvider],
+        admission:&crate::transaction::SubmissionAdmission<'_>,
+    )->Result<TransactionSubmission,String>{
         let mut envelope = prepared.envelope.clone();
         sign_and_submit_with_providers(
             self.storage(),
@@ -517,6 +533,8 @@ impl FresnicaClient {
             passcode,
             system_auth_providers,
             external_providers,
+            None,
+            admission,
         )
     }
 
@@ -624,6 +642,7 @@ impl FresnicaClient {
             &account,
         )?;
 
+        self.pending_transaction_store().check_candidate(self.network(),&wallet.address,&envelope,None,self.gateway())?;
         Ok(PreparedOffer {
             review: OfferReview {
                 action: OfferAction::Create,
@@ -734,6 +753,7 @@ impl FresnicaClient {
             &account,
         )?;
 
+        self.pending_transaction_store().check_candidate(self.network(),&wallet.address,&envelope,None,self.gateway())?;
         Ok(PreparedOffer {
             review: OfferReview {
                 action: OfferAction::Update,
@@ -823,6 +843,7 @@ impl FresnicaClient {
             &account,
         )?;
 
+        self.pending_transaction_store().check_candidate(self.network(),&wallet.address,&envelope,None,self.gateway())?;
         Ok(PreparedOffer {
             review: OfferReview {
                 action: OfferAction::Cancel,

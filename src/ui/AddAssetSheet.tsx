@@ -133,6 +133,8 @@ export function AddAssetSheet() {
           <TransactionResult
             title={t("common.txSubmitted")}
             hash={res().hash}
+            status={res().status}
+            network={res().network}
             ledger={res().ledger ?? undefined}
             onDone={resetAndClose}
           />

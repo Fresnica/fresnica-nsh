@@ -264,6 +264,7 @@ export function MarketsScreen() {
                 title={tr().title}
                 summary={tr().summary}
                 hash={tr().res.hash}
+                status={tr().res.status}
                 ledger={tr().res.ledger}
                 network={tr().network}
                 onDone={() => txResult.set(null)}

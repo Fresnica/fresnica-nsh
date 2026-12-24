@@ -368,6 +368,7 @@ impl FresnicaClient {
             memo: memo.review(),
             ledger_authorization,
         };
+        self.pending_transaction_store().check_candidate(self.network(),&current.address,&envelope,None,self.gateway())?;
         Ok(PreparedPayment {
             review,
             wallet: current,
@@ -380,6 +381,12 @@ impl FresnicaClient {
         prepared: &PreparedPayment,
         passcode: &str,
     ) -> Result<TransactionSubmission, String> {
+        self.submit_payment_guarded(prepared,passcode,&crate::transaction::allow_unscoped_claim)
+    }
+
+    pub fn submit_payment_guarded(
+        &self,prepared:&PreparedPayment,passcode:&str,admission:&crate::transaction::SubmissionAdmission<'_>,
+    )->Result<TransactionSubmission,String>{
         let mut envelope = prepared.envelope.clone();
         sign_and_submit(
             self.storage(),
@@ -389,6 +396,8 @@ impl FresnicaClient {
             &mut envelope,
             self.gateway(),
             passcode,
+            None,
+            admission,
         )
     }
 
@@ -399,6 +408,14 @@ impl FresnicaClient {
         system_auth_providers: &[SystemAuthUnlockProvider],
         external_providers: &[ExternalEd25519SigningProvider],
     ) -> Result<TransactionSubmission, String> {
+        self.submit_payment_with_providers_guarded(prepared,passcode,system_auth_providers,external_providers,&crate::transaction::allow_unscoped_claim)
+    }
+
+    pub fn submit_payment_with_providers_guarded(
+        &self,prepared:&PreparedPayment,passcode:Option<&str>,
+        system_auth_providers:&[SystemAuthUnlockProvider],external_providers:&[ExternalEd25519SigningProvider],
+        admission:&crate::transaction::SubmissionAdmission<'_>,
+    )->Result<TransactionSubmission,String>{
         let mut envelope = prepared.envelope.clone();
         sign_and_submit_with_providers(
             self.storage(),
@@ -410,6 +427,8 @@ impl FresnicaClient {
             passcode,
             system_auth_providers,
             external_providers,
+            None,
+            admission,
         )
     }
 }

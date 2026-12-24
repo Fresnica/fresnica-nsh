@@ -166,7 +166,7 @@ export function HomeScreen() {
   const cancelOfferPrep = signal<{ prepId: string; review: OfferReview; authorization: ReviewAuthorizationStamp } | null>(null);
   const cancelOfferError = signal<string | null>(null);
   const actionPasscode = signal("");
-  const actionHash = signal<string | null>(null);
+  const actionHash = signal<SubmitResult | null>(null);
   const lpPoolId = signal<string | null>(null);
   const lpAmount = signal("1");
   const lpMinA = signal("0");
@@ -278,7 +278,7 @@ export function HomeScreen() {
   const showCancelledOffer = async (prep: NonNullable<ReturnType<typeof cancelOfferPrep>>, res: SubmitResult) => {
     if (cancelOfferPrep() !== prep || signingReviewContext("home") !== prep.authorization.scope) return;
     cancelOfferPrep.set(null);
-    actionHash.set(res.hash);
+    actionHash.set(res);
     await fetchOpenOffers().catch(() => {});
     if (signingReviewContext("home") === prep.authorization.scope) await refreshHorizon({ force: true });
   };
@@ -316,7 +316,7 @@ export function HomeScreen() {
       if (kind === "lp") await fetchLiquidityPools().catch(() => {});
       pendingAction.set(null);
       actionPasscode.set("");
-      actionHash.set(res.hash);
+      actionHash.set(res);
       await refreshHorizon({ force: true });
     } catch (err) {
       statusBanner.set(String(err));
@@ -1010,7 +1010,10 @@ export function HomeScreen() {
                   {(h) => (
                     <TransactionResult
                       title={t("common.txSubmitted")}
-                      hash={h()}
+                      hash={h().hash}
+                      status={h().status}
+                      network={h().network}
+                      ledger={h().ledger}
                       onDone={() => actionHash.set(null)}
                     />
                   )}

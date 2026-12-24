@@ -187,8 +187,8 @@ export function ClaimableScreen() {
     submitting.set(true);
     claimError.set(null);
     try {
-      await submitCustomTxOp(pid, passcode(), "claim-balance", `Claim ${row.amount} ${row.asset}`);
-      statusBanner.set(`Claimed ${row.amount} ${row.asset}`);
+      const res=await submitCustomTxOp(pid, passcode(), "claim-balance", `Claim ${row.amount} ${row.asset}`);
+      statusBanner.set(res.status==="uncertain"?t("swap.result.description.uncertain")+" "+res.hash:`Claimed ${row.amount} ${row.asset}`);
       selected.set(null);
       prepId.set(null);
       passcode.set("");
@@ -207,8 +207,8 @@ export function ClaimableScreen() {
     submitting.set(true);
     claimError.set(null);
     try {
-      await submitCustomTxWithBiometrics(pid, "claim-balance", `Claim ${row.amount} ${row.asset}`);
-      statusBanner.set(`Claimed ${row.amount} ${row.asset}`);
+      const res=await submitCustomTxWithBiometrics(pid, "claim-balance", `Claim ${row.amount} ${row.asset}`);
+      statusBanner.set(res.status==="uncertain"?t("swap.result.description.uncertain")+" "+res.hash:`Claimed ${row.amount} ${row.asset}`);
       selected.set(null);
       prepId.set(null);
       await loadList();

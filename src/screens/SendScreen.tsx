@@ -568,8 +568,10 @@ export function SendScreen() {
                 title={tr().title}
                 summary={tr().summary}
                 hash={tr().res.hash}
+                status={tr().res.status}
+                uncertainDescription={t("send.result.uncertain.description")}
                 ledger={tr().res.ledger}
-                network={network()}
+                network={tr().res.network??network()}
                 onDone={() => {
                   txResult.set(null);
                   homeStack.pop();

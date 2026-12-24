@@ -302,7 +302,7 @@ export function ActivityScreen() {
                           </View>
                         }
                         title={tx().kind}
-                        subtitle={tx().submitted_at}
+                        subtitle={tx().submitted_at+" · "+t("activity.detail.status.pending")}
                         value={shortAddress(tx().tx_hash)}
                         trailing={
                           <If when={canAcceleratePendingTx(tx())} else={
@@ -585,7 +585,12 @@ function useActivityFeeBump() {
     const current = () => !disposed && review() === prep && lifecycle() !== "background" &&
       signingReviewContext("activity") === prep.authorization.scope;
     try {
-      await submitFeeBump(prep, method);
+      const result=await submitFeeBump(prep, method);
+      if(result.status==="uncertain"){
+        if(current()){retire();notice.set(t("activity.feeBumpUncertain")+" "+result.hash);}
+        void refreshHorizon({force:true});
+        return;
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("fee-bump-")) {
