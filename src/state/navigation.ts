@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import { createNavStack } from "nsh/base";
-import type { HistoryOperation, TabId } from "../types";
+import type { HistoryOperation, TabId, ParsedSep7Uri, WalletSummary } from "../types";
 
 export type HomeRoute =
   | "home"
@@ -41,6 +41,10 @@ export const dappsStack = createNavStack<DappRoute>(["dapps"]);
 export const settingsStack = createNavStack<SettingsRoute>(["settings-home"]);
 
 export const sendPrefillUri = signal<string | null>(null);
+export const acceptedRequestSendPrefill = signal<Readonly<{
+  intent: ParsedSep7Uri; payer: Pick<WalletSummary,"name"|"address"|"network">;
+  deadline: Readonly<{wall:number;mono:number}>; epoch:number;
+}>|null>(null);
 export const sendPrefillAsset = signal<string | null>(null);
 export const swapPrefillAsset = signal<string | null>(null);
 export const selectedAssetIdentity = signal<string | null>(null);
@@ -80,13 +84,28 @@ export function resetAllStacks(): void {
   addAssetSheetOpen.set(false);
   swapSelectSourceMode.set(false);
   requestInitialScan.set(false);
+  acceptedRequestSendPrefill.set(null);
 }
 
 export function navigateToSend(prefill?: string): void {
+  acceptedRequestSendPrefill.set(null);
   sendPrefillUri.set(prefill?.trim() || null);
   actionsSheetOpen.set(false);
   activeTab.set("home");
   homeStack.setRoutes(["home", "send-form"]);
+}
+
+export function navigateToAcceptedRequest(intent:ParsedSep7Uri,payer:WalletSummary,
+  deadline:Readonly<{wall:number;mono:number}>,epoch:number):void {
+  sendPrefillAsset.set(null);
+  sendPrefillUri.set(null);
+  acceptedRequestSendPrefill.set(Object.freeze({
+    intent:Object.freeze({...intent}),payer:Object.freeze({name:payer.name,address:payer.address,network:payer.network}),
+    deadline:Object.freeze({...deadline}),epoch
+  }));
+  actionsSheetOpen.set(false);
+  activeTab.set("home");
+  homeStack.setRoutes(["home","send-form"]);
 }
 
 export function openDappInBrowser(origin: string): void {

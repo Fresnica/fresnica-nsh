@@ -411,74 +411,96 @@ pub fn build_lp_withdraw_operation(
 }
 
 /// Fetches the live `dapp.fchain.io/v1` directory and normalizes strict HTTPS entries.
-pub fn fetch_fchain_dapp_catalog(network: &str) -> Result<Vec<Value>, String> {
-    let mut resp = ureq::get("https://dapp.fchain.io/v1")
-        .config()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .call()
-        .map_err(|e| format!("dApp catalog fetch error: {e}"))?;
-    let body: Value = resp
-        .body_mut()
-        .read_json()
-        .map_err(|e| format!("invalid dApp catalog JSON: {e}"))?;
-    if body.get("schemaVersion").and_then(Value::as_u64) != Some(1) {
-        return Err("unsupported dApp catalog schemaVersion".to_owned());
+pub fn fetch_fchain_dapp_catalog(network:&str)->Result<Value,String>{
+    let config=ureq::Agent::config_builder().https_only(true).proxy(None).timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(0).max_redirects_will_error(false).http_status_as_error(false).build();
+    let agent=ureq::Agent::with_parts(config,ureq::unversioned::transport::DefaultConnector::default(),DappPublicResolver);
+    let mut resp=agent.get("https://dapp.fchain.io/v1").header("Accept","application/json").header("Cache-Control","no-cache").call()
+        .map_err(|_|"dapp-catalog-unavailable")?;
+    if resp.status().as_u16()!=200{return Err("dapp-catalog-http".into())}
+    if resp.headers().get("content-length").is_some_and(|v|v.to_str().ok().and_then(|s|s.parse::<usize>().ok()).is_none_or(|n|n>1_000_000)){
+        return Err("dapp-catalog-size".into())
     }
-    let all = body
-        .get("all")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "dApp catalog missing all[]".to_owned())?;
-    let net_key = if network == "mainnet" {
-        "mainnet"
-    } else {
-        "testnet"
+    let bytes=resp.body_mut().with_config().limit(1_000_000).read_to_vec().map_err(|_|"dapp-catalog-size")?;
+    let body:Value=serde_json::from_slice(&bytes).map_err(|_|"dapp-catalog-schema")?;
+    normalize_fchain_dapp_catalog(&body,network)
+}
+
+fn normalize_catalog_url(raw:&str)->Result<(String,String),String>{
+    let raw=raw.trim();
+    if raw.len()>2048||raw.contains('#')||raw.chars().any(|c|c.is_control()||c.is_whitespace()||c=='\\'||matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')){return Err("dapp-catalog-entry".into());}
+    let origin=normalize_https_origin(&extract_origin(raw))?;
+    let uri=origin.parse::<ureq::http::Uri>().map_err(|_|"dapp-catalog-entry")?;
+    let host=uri.host().ok_or("dapp-catalog-entry")?;
+    if host.parse::<std::net::IpAddr>().is_ok()||host.rsplit('.').next().is_some_and(|p|p.bytes().all(|b|b.is_ascii_digit()))||
+        host.split('.').any(|x|x.is_empty()||x.len()>63||x.starts_with('-')||x.ends_with('-')||x=="localhost"||!x.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'))||
+        matches!(host.rsplit('.').next(),Some("localhost"|"local"|"internal"|"invalid"|"test"|"onion")){
+        return Err("dapp-catalog-entry".into())
+    }
+    let prefix=extract_origin(raw);
+    let suffix=&raw[prefix.len()..];
+    let url=if suffix.is_empty(){format!("{origin}/")}else if suffix.starts_with('?'){format!("{origin}/{suffix}")}else{format!("{origin}{suffix}")};
+    Ok((origin,url))
+}
+
+pub fn normalize_fchain_dapp_catalog(body:&Value,network:&str)->Result<Value,String>{
+    let key=match network{"mainnet"=>"mainnet","testnet"=>"testnet",_=>return Err("dapp-catalog-network".into())};
+    if body["schemaVersion"]!=1{return Err("dapp-catalog-schema".into())}
+    let parse=|values:&Value|->Result<Vec<Value>,String>{
+        let all=values.as_array().ok_or("dapp-catalog-schema")?;
+        let mut seen=std::collections::HashSet::new();let mut out=Vec::new();
+        for raw in all{
+            let field=|k:&str,max:usize|->Result<&str,String>{raw[k].as_str().filter(|s|!s.trim().is_empty()&&s.encode_utf16().count()<=max).map(str::trim).ok_or("dapp-catalog-entry".into())};
+            if !matches!(field("stage",64)?,"production"|"beta"){continue}
+            let id=field("identifier",128)?;let name=field("name",128)?;let desc=field("shortDescription",280)?;let category=field("primaryCategory",64)?;
+            let urls=raw["launchUrls"].as_object().ok_or("dapp-catalog-entry")?;
+            let Some(u)=urls.get(key)else{continue};
+            if u.is_null()||u==""{continue}
+            let (origin,url)=normalize_catalog_url(u.as_str().ok_or("dapp-catalog-entry")?)?;
+            if !seen.insert(id.to_owned())||out.len()>=500{continue}
+            let icon=raw["iconUrl"].as_str().and_then(|url|normalize_dapp_icon_url(url).ok());
+            out.push(json!({"id":id,"name":name,"description":desc,"category":category,"origin":origin,"url":url,"iconUrl":icon}));
+        }
+        Ok(out)
     };
-    let mut out = Vec::new();
-    for raw in all {
-        let stage = raw.get("stage").and_then(Value::as_str).unwrap_or("");
-        if stage != "production" && stage != "beta" {
-            continue;
-        }
-        let Some(url) = raw
-            .get("launchUrls")
-            .and_then(|l| l.get(net_key))
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        let Ok(origin) = normalize_https_origin(&extract_origin(url)) else {
-            continue;
-        };
-        let Some(id) = raw.get("identifier").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(name) = raw.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let desc = raw
-            .get("shortDescription")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let category = raw
-            .get("primaryCategory")
-            .and_then(Value::as_str)
-            .unwrap_or("App");
-        let icon_url = raw.get("iconUrl").and_then(Value::as_str);
-        out.push(json!({
-            "id": id,
-            "name": name,
-            "description": desc,
-            "category": category,
-            "origin": origin,
-            "url": url,
-            "iconUrl": icon_url,
-        }));
-        if out.len() >= 60 {
-            break;
-        }
+    let mut result=json!({"entries":parse(&body["all"])?});
+    if let Some(featured)=body.get("featured"){result["featured"]=json!(parse(featured)?);}
+    Ok(result)
+}
+
+pub fn valid_dapp_detail_id(id:&str)->bool{
+    (1..=128).contains(&id.len())&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'))
+}
+pub fn normalize_fchain_dapp_detail(raw:&Value,network:&str,id:&str)->Result<Value,String>{
+    if !valid_dapp_detail_id(id)||!matches!(network,"mainnet"|"testnet")||raw["identifier"]!=id||!matches!(raw["stage"].as_str(),Some("production"|"beta")){
+        return Err("dapp-detail-invalid".into())
     }
-    Ok(out)
+    fn field<'a>(raw:&'a Value,key:&str,max:usize)->Result<&'a str,String>{
+        raw[key].as_str().filter(|s|!s.is_empty()&&s.trim()==*s&&s.encode_utf16().count()<=max&&!s.chars().any(char::is_control)).ok_or("dapp-detail-invalid".into())
+    }
+    let urls=raw["launchUrls"].as_object().ok_or("dapp-detail-invalid")?;
+    let (_,website)=normalize_catalog_url(urls.get(network).and_then(Value::as_str).ok_or("dapp-detail-invalid")?)?;
+    let dev=raw["developer"].as_object().ok_or("dapp-detail-invalid")?;
+    let supported=["mainnet","testnet"].into_iter().filter(|n|urls.get(*n).and_then(Value::as_str).is_some_and(|u|normalize_catalog_url(u).is_ok())).map(|n|format!("stellar-{n}")).collect::<Vec<_>>();
+    let mut result=json!({"id":id,"title":field(raw,"name",128)?,"description":field(raw,"shortDescription",280)?,"category":field(raw,"primaryCategory",64)?,
+        "websiteUrl":website,"longDescription":field(raw,"description",2000)?,"developerName":field(&raw["developer"],"name",160)?,"supportedNetworks":supported});
+    for (key,target) in [("websiteUrl","developerWebsite"),("termsUrl","termsUrl"),("privacyUrl","privacyUrl"),("supportUrl","supportUrl")]{
+        if let Some(url)=dev.get(key).and_then(Value::as_str).and_then(|u|normalize_dapp_icon_url(u).ok()){result[target]=json!(url)}
+    }
+    if let Some(url)=raw["iconUrl"].as_str().and_then(|u|normalize_dapp_icon_url(u).ok()){result["iconUrl"]=json!(url)}
+    if result.to_string().len()>8192{return Err("dapp-detail-invalid".into())}
+    Ok(result)
+}
+pub fn fetch_fchain_dapp_detail(network:&str,id:&str)->Result<Value,String>{
+    if !valid_dapp_detail_id(id)||!matches!(network,"mainnet"|"testnet"){return Err("dapp-detail-invalid".into())}
+    let config=ureq::Agent::config_builder().https_only(true).proxy(None).timeout_global(Some(Duration::from_secs(15)))
+        .max_redirects(0).max_redirects_will_error(false).http_status_as_error(false).build();
+    let agent=ureq::Agent::with_parts(config,ureq::unversioned::transport::DefaultConnector::default(),DappPublicResolver);
+    let mut resp=agent.get(format!("https://dapp.fchain.io/v1/dapps/{id}")).header("Accept","application/json").call().map_err(|_|"dapp-detail-unavailable")?;
+    if resp.status().as_u16()!=200{return Err("dapp-detail-unavailable".into())}
+    let bytes=resp.body_mut().with_config().limit(65536).read_to_vec().map_err(|_|"dapp-detail-invalid")?;
+    let raw:Value=serde_json::from_slice(&bytes).map_err(|_|"dapp-detail-invalid")?;
+    normalize_fchain_dapp_detail(&raw,network,id)
 }
 
 fn extract_origin(url: &str) -> String {
@@ -770,6 +792,60 @@ pub fn fetch_and_encode_dapp_icon(icon_url: &str) -> Result<String, String> {
     Err("too many redirects fetching dApp icon".to_owned())
 }
 
+// Dedicated directory icon transport, with the same DNS pinning as account
+// avatars. No proxy or redirect can bypass the all-answer public-IP check.
+#[derive(Debug)]
+struct DappPublicResolver;
+impl ureq::unversioned::resolver::Resolver for DappPublicResolver{
+    fn resolve(&self,uri:&ureq::http::Uri,_:&ureq::config::Config,_:ureq::unversioned::transport::NextTimeout)
+        ->Result<ureq::unversioned::resolver::ResolvedSocketAddrs,ureq::Error>{
+        use std::net::ToSocketAddrs;
+        let host=uri.host().ok_or_else(||ureq::Error::BadUri("asset-download-blocked".into()))?;
+        if uri.scheme_str()!=Some("https")||uri.port_u16().unwrap_or(443)!=443{
+            return Err(ureq::Error::BadUri("asset-download-blocked".into()))
+        }
+        let answers=crate::account_avatar::validate_answers((host,443).to_socket_addrs()?)?;
+        let mut result=self.empty();for address in answers{result.push(address);}Ok(result)
+    }
+}
+pub fn normalize_dapp_icon_url(raw:&str)->Result<String,String>{
+    if raw!=raw.trim(){return Err("asset-download-blocked".into())}
+    let (origin,url)=normalize_catalog_url(raw).map_err(|_|"asset-download-blocked")?;
+    let uri=origin.parse::<ureq::http::Uri>().map_err(|_|"asset-download-blocked")?;
+    if uri.port_u16().is_some()||uri.host().is_none_or(|h|h.rsplit('.').next().is_none_or(|t|t.bytes().all(|b|b.is_ascii_digit()))){
+        return Err("asset-download-blocked".into())
+    }
+    Ok(url)
+}
+pub fn fetch_public_dapp_icon(icon_url:&str)->Result<String,String>{
+    use std::io::Cursor;
+    let url=normalize_dapp_icon_url(icon_url)?;
+    let config=ureq::Agent::config_builder().https_only(true).proxy(None).max_redirects(0)
+        .max_redirects_will_error(false).http_status_as_error(false).timeout_global(Some(Duration::from_secs(15))).build();
+    let agent=ureq::Agent::with_parts(config,ureq::unversioned::transport::DefaultConnector::default(),DappPublicResolver);
+    let mut resp=agent.get(&url).call().map_err(|e|if matches!(e,ureq::Error::BadUri(_)){"asset-download-blocked"}else{"asset-download-transient"})?;
+    let status=resp.status().as_u16();
+    if status!=200{return Err(if status==429||status>=500{"asset-download-transient"}else{"asset-download-blocked"}.into())}
+    let mime=resp.headers().get("content-type").and_then(|v|v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let bytes=resp.body_mut().with_config().limit(262_144).read_to_vec().map_err(|_|"asset-download-invalid")?;
+    if mime=="image/svg+xml"{
+        // Raw bounded source is passed ONLY to the exact original TS validator;
+        // it must never be painted or persisted as a native image verbatim.
+        if bytes.is_empty()||bytes.len()>65_536||std::str::from_utf8(&bytes).is_err(){return Err("asset-download-invalid".into())}
+        return Ok(format!("data:image/svg+xml;base64,{}",STANDARD.encode(bytes)))
+    }
+    let (format,expected)= match image::guess_format(&bytes){Ok(image::ImageFormat::Png)=>(image::ImageFormat::Png,"image/png"),Ok(image::ImageFormat::Jpeg)=>(image::ImageFormat::Jpeg,"image/jpeg"),_=>return Err("asset-download-invalid".into())};
+    if mime!=expected{return Err("asset-download-invalid".into())}
+    let mut reader=image::ImageReader::with_format(Cursor::new(&bytes),format);
+    let mut limits=image::Limits::default();limits.max_image_width=Some(512);limits.max_image_height=Some(512);limits.max_alloc=Some(8*1024*1024);reader.limits(limits);
+    let image=reader.decode().map_err(|_|"asset-download-invalid")?;
+    if image.width()==0||image.height()==0{return Err("asset-download-invalid".into())}
+    // Re-encode to strip metadata and bound the serialized bytes.
+    let resized=if image.width()>96||image.height()>96{image.resize(96,96,image::imageops::FilterType::Triangle)}else{image};
+    let mut png=Vec::new();resized.write_to(&mut Cursor::new(&mut png),image::ImageFormat::Png).map_err(|_|"asset-download-invalid")?;
+    Ok(format!("data:image/png;base64,{}",STANDARD.encode(png)))
+}
+
 /// Strips quotes from a single TOML key/value string assignment.
 fn parse_toml_quoted_value(line: &str, key: &str) -> Option<String> {
     let trimmed = line.trim();
@@ -1032,6 +1108,22 @@ issuer = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY"
         let lp_op = build_lp_withdraw_operation(&lp_hex, "5.25", "0", "0").unwrap();
         assert!(matches!(lp_op, OperationBody::LiquidityPoolWithdraw(_)));
         assert!(build_lp_withdraw_operation(&lp_hex, "5.25", "-1", "0").is_err());
+    }
+
+    #[test]
+    fn catalog_validates_all_rows_and_featured_no_truncation_at_sixty(){
+        let row=json!({"stage":"production","identifier":"a","name":"Wallet","shortDescription":"Description","primaryCategory":"App",
+            "launchUrls":{"mainnet":"https://app.example.com","testnet":"https://testnet.example.com/"},"iconUrl":"https://cdn.example.com/icon.png"});
+        let mut rows=(0..501).map(|i|{let mut v=row.clone();v["identifier"]=json!(format!("app{i}"));v}).collect::<Vec<_>>();
+        let mut raw=json!({"schemaVersion":1,"all":rows,"featured":[row]});
+        let v=normalize_fchain_dapp_catalog(&raw,"testnet").unwrap();
+        assert_eq!(v["entries"].as_array().unwrap().len(),500);assert_eq!(v["featured"][0]["url"],"https://testnet.example.com/");
+        raw["all"].as_array_mut().unwrap().push(json!({"stage":"production"}));
+        assert!(normalize_fchain_dapp_catalog(&raw,"testnet").is_err());
+        rows=vec![json!({"stage":"inactive"}),json!({"stage":"beta","identifier":"b","name":"App","shortDescription":"Text","primaryCategory":"App","launchUrls":{"mainnet":"https://127.0.0.1/"}})];
+        assert!(normalize_fchain_dapp_catalog(&json!({"schemaVersion":1,"all":rows}),"mainnet").is_err());
+        assert!(normalize_dapp_icon_url("https://example.com:8443/icon.png").is_err());
+        assert!(normalize_dapp_icon_url("https://10.0.0.1/icon.png").is_err());
     }
 
     #[test]

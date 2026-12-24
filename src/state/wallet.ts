@@ -1,3 +1,9 @@
+import {exactDappGrant} from "../core/dappGrantIdentity";
+import { createDappRecentHistory } from "../core/ref/dappRecentHistory";
+import { DAPP_DETAIL_RETRY_MS,DAPP_ICON_FAILURE_TTL_MS,DAPP_ICON_WINNER_TTL_MS } from "../core/ref/dappDetails";
+import { createScopedCatalogOwner,emptyCatalogView,emptyDappFavorites,emptyDappRecents,normalizeFavorites,normalizeRecents,
+  migrateLegacyFavorites,migrateLegacyOrigins,toggleSavedDapp,validDisplayIconUrl,validatedDappDataUri,
+  type DappFavorites,type DappRecents,type SavedDapp,type CatalogView } from "../core/scopedDappDirectory";
 import {createHistoryWindowOwner,enrichHistorySnapshot,projectHistoryDetail,type RawPage,type TimelineState,type HistoryDetailResult} from "../core/history/historyWindow";
 import type {HistoryOperationEffects} from "../core/history/HistoryGateway";
 import {createQuoteLifecycle} from "../core/quoteLifecycle";
@@ -224,7 +230,8 @@ export const claimableBalances = signal<ClaimableBalanceRecord[]>([]);
 export const contractTokens = signal<ContractTokenRecord[]>([]);
 export const liquidityPools = signal<LiquidityPoolRecord[]>([]);
 export const assetCatalog = signal<AssetCatalogEntry[]>([]);
-export const dappCatalog = signal<DappCatalogItem[]>([]);
+export const dappCatalogState=signal<CatalogView>(emptyCatalogView("",network()));
+export const dappCatalog=computed(()=>dappCatalogState().network===network()?dappCatalogState().entries:[]);
 export const dappIconCache = signal<Record<string, string>>({});
 export const tokenIconCache = signal<Record<string, string>>({});
 const durableSubmissionRows=signal<readonly SubmissionJournalRow[]>([]);
@@ -287,7 +294,9 @@ export const externalAccountAvatarsEnabled = signal<boolean>(false);
 export const avatarConsentAccepted = signal<boolean>(false);
 export const hideHomeBalances = signal<boolean>(false);
 export const themeModePref = signal<"system" | "light" | "dark">("light");
-export const favoriteDappUrls = signal<string[]>([]);
+const favoriteDappsByNetwork=signal<DappFavorites>(emptyDappFavorites());
+export const favoriteDappEntries=computed(()=>favoriteDappsByNetwork()[network()]);
+export const favoriteDappUrls=computed(()=>favoriteDappEntries().map(row=>row.launchUrl));
 export const activityFexShortcut = signal<boolean | undefined>(undefined);
 export const screenCaptureProtectionEnabled = signal<boolean>(true);
 export const privacyShieldCaps = signal(getPrivacyShieldCapabilities());
@@ -377,7 +386,9 @@ export const dustFiltered = signal<boolean>(true);
 export const showTechnicalActivity = signal<boolean>(false);
 export const favoriteAssetKeys = signal<string[]>([]);
 export const homeAssetFilters = signal<HomeAssetFilters>(defaultHomeAssetFilters);
-export const recentDappUrls = signal<string[]>([]);
+const recentDappsByNetwork=signal<DappRecents>(emptyDappRecents());
+export const recentDappUrls=computed(()=>recentDappsByNetwork()[network()]);
+export const recentDappUnavailable=signal(false);
 export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
@@ -390,7 +401,7 @@ export const ledgerReadRevision = signal(0);
 export const accountSyncMode = signal<AccountSyncMode>("paused");
 export const ledgerReadScopeKey = computed(() => ledgerScopeKey(currentLedgerScope()));
 const requestedResources = new Set<string>();
-export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions"> & Partial<Pick<FresnicaBridge,"fetchHistoryPage"|"fetchHistoryOperation"|"fetchHistoryOperationEffects"|"getCachedClaimableBalances"|"getCachedOpenOffers"|"fetchClaimableBalanceById"|"fetchOpenOffersSnapshot"|"fetchClaimableBalancesSnapshot"|"getClaimableEverSeen">>;
+export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions"> & Partial<Pick<FresnicaBridge,"fetchHistoryPage"|"fetchHistoryOperation"|"fetchHistoryOperationEffects"|"getCachedClaimableBalances"|"getCachedOpenOffers"|"fetchClaimableBalanceById"|"fetchOpenOffersSnapshot"|"fetchClaimableBalancesSnapshot"|"getClaimableEverSeen"|"checkRequestPayer">>;
 let headlessLedgerTransport:(LedgerReadTransport & Partial<Pick<FresnicaBridge,"submitPreparedPayment"|"preparePayment">>)|null=null;
 let ledgerReady=false, ledgerBootstrapGeneration=0;
 function ledgerTransport():LedgerReadTransport{return headlessLedgerTransport??getBridge();}
@@ -499,7 +510,7 @@ function syncLockState(next: SessionLockState): void {
   lockState = next;
   const locked = next.status === "locked";
   if (appLocked() !== locked) {
-    if (locked) { scopeEpoch++;retireLedgerReads(); discardBackupScreen(); }
+    if (locked) { scopeEpoch++;retireLedgerReads();discardBackupScreen();dappGrants.set([]); }
     appLocked.set(locked);
     if (_bridge) {
       try {
@@ -513,6 +524,7 @@ function syncLockState(next: SessionLockState): void {
         // Ignore if bridge not yet opened during early boot
       }
     }
+    if(!locked)reloadDappGrants();
     queueMicrotask(syncLedgerReadLifecycle);
   }
 }
@@ -685,7 +697,7 @@ function writePrefs(): void {
         avatarConsentAccepted: avatarConsentAccepted(),
         hideHomeBalances: hideHomeBalances(),
         themeModePref: themeModePref(),
-        favoriteDappUrls: favoriteDappUrls(),
+        favoriteDappsByNetwork: favoriteDappsByNetwork(),
         activityFexShortcut: activityFexShortcut(),
         screenCaptureProtectionEnabled: screenCaptureProtectionEnabled(),
         hapticsEnabled: hapticsEnabled(),
@@ -696,7 +708,7 @@ function writePrefs(): void {
         favoriteAssetKeys: favoriteAssetKeys(),
         homeAssetFilters: homeAssetFilters(),
         autoLockTimeoutSec: autoLockTimeoutSec(),
-        recentDappUrls: recentDappUrls(),
+        recentDappsByNetwork: recentDappsByNetwork(),
         deferredBackups: deferredBackupWalletNames(),
       });
     getBridge().setAppPrefs(payload);
@@ -753,10 +765,8 @@ export function activeHorizonUrl(): string {
   return NETWORKS[netId].horizonUrl;
 }
 
-export function isDappOriginGranted(origin: string): boolean {
-  const clean = origin.trim().replace(/\/+$/, "").toLowerCase();
-  if (!clean) return false;
-  return dappGrants().some((g) => g.origin.trim().replace(/\/+$/, "").toLowerCase() === clean);
+export function isDappOriginGranted(origin:string):boolean {
+ return exactDappGrant(dappGrants(),selectedWallet(),network(),origin);
 }
 
 export async function addHorizonNode(
@@ -854,6 +864,14 @@ export function removeHorizonNode(net: NetworkId, endpoint: string): NetworkNode
   return updated;
 }
 
+function reloadDappGrants(){
+ const current=selectedWallet();
+ if(!current||current.hidden||appLocked()){dappGrants.set([]);return;}
+ try{
+   const rows=JSON.parse(getBridge().listDappGrants(network(),current.name)) as DappGrant[];
+   dappGrants.set(Array.isArray(rows)?rows.filter(grant=>grant.network===network()&&grant.walletName===current.name&&grant.walletAddress===current.address):[]);
+ }catch{dappGrants.set([]);}
+}
 export function reloadWalletScopedState(): void {
   const b = getBridge();
   const net = network();
@@ -873,7 +891,7 @@ export function reloadWalletScopedState(): void {
 
   reloadSubmissionJournal(net);
   if (current) {
-    dappGrants.set(JSON.parse(b.listDappGrants(net, current.name)) as DappGrant[]);
+    reloadDappGrants();
     try {
       contractTokens.set(JSON.parse(b.listContractTokens(net, current.name)) as ContractTokenRecord[]);
     } catch {
@@ -937,6 +955,7 @@ export async function bootstrapWallet(): Promise<void> {
         hideHomeBalances?: boolean;
         themeModePref?: "system" | "light" | "dark";
         favoriteDappUrls?: string[];
+        favoriteDappsByNetwork?: unknown;
         activityFexShortcut?: boolean;
         screenCaptureProtectionEnabled?: boolean;
         hapticsEnabled?: boolean;
@@ -948,6 +967,7 @@ export async function bootstrapWallet(): Promise<void> {
         homeAssetFilters?: Partial<HomeAssetFilters>;
         autoLockTimeoutSec?: number;
         recentDappUrls?: string[];
+        recentDappsByNetwork?: unknown;
         deferredBackups?: string[];
       };
       if (parsed.network === "testnet" || parsed.network === "mainnet") {
@@ -1001,8 +1021,10 @@ export async function bootstrapWallet(): Promise<void> {
       if (parsed.themeModePref === "system" || parsed.themeModePref === "light" || parsed.themeModePref === "dark") {
         themeModePref.set(parsed.themeModePref);
       }
-      if (Array.isArray(parsed.favoriteDappUrls)) {
-        favoriteDappUrls.set(parsed.favoriteDappUrls.filter((x): x is string => typeof x === "string"));
+      if(parsed.favoriteDappsByNetwork!==undefined) favoriteDappsByNetwork.set(normalizeFavorites(parsed.favoriteDappsByNetwork));
+      else if(Array.isArray(parsed.favoriteDappUrls)){
+        const migrationNet=parsed.network==="testnet"?"testnet":"mainnet";
+        favoriteDappsByNetwork.set({...emptyDappFavorites(),[migrationNet]:migrateLegacyFavorites(parsed.favoriteDappUrls)});
       }
       if (typeof parsed.hapticsEnabled === "boolean") {
         hapticsEnabled.set(parsed.hapticsEnabled);
@@ -1033,8 +1055,10 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.autoLockTimeoutSec === "number" && Number.isFinite(parsed.autoLockTimeoutSec) && parsed.autoLockTimeoutSec >= 0) {
         autoLockTimeoutSec.set(parsed.autoLockTimeoutSec);
       }
-      if (Array.isArray(parsed.recentDappUrls)) {
-        recentDappUrls.set(parsed.recentDappUrls.filter((x): x is string => typeof x === "string").slice(0, 15));
+      if(parsed.recentDappsByNetwork!==undefined)recentDappsByNetwork.set(normalizeRecents(parsed.recentDappsByNetwork));
+      else if(Array.isArray(parsed.recentDappUrls)){
+        const migrationNet=parsed.network==="testnet"?"testnet":"mainnet";
+        recentDappsByNetwork.set({...emptyDappRecents(),[migrationNet]:migrateLegacyOrigins(parsed.recentDappUrls)});
       }
       if (Array.isArray(parsed.deferredBackups)) {
         deferredBackupWalletNames.set(
@@ -1423,6 +1447,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   discardBackupScreen();
   scopeEpoch += 1;
   network.set(next);
+  dappDirectoryOwner.retire();resetDappIconDisplay();recentDappUnavailable.set(false);
   dappsStack.popToRoot();
   activeDappUrl.set(null);
   balanceSnapshot.set(null);
@@ -1473,6 +1498,7 @@ export async function setDeveloperMode(next: boolean): Promise<void> {
 
 export async function setRemoteDappIconsEnabled(next: boolean): Promise<void> {
   remoteDappIconsEnabled.set(next);
+  if(!next)resetDappIconDisplay();
   logEvent("privacy", `Remote dApp icons -> ${next}`);
   await savePrefs();
 }
@@ -1521,12 +1547,26 @@ export async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
   await savePrefs();
 }
 
-export async function recordRecentDapp(origin: string): Promise<void> {
-  const clean = origin.trim();
-  if (!clean) return;
-  const next = [clean, ...recentDappUrls().filter((u) => u !== clean)].slice(0, 15);
-  recentDappUrls.set(next);
-  await savePrefs();
+// The original recent-history state machine owns validation, MRU ordering,
+// cap, and failure behavior. The prefs adapter rolls back a failed write.
+function mutateRecentDapp(net:NetworkId,change:(owner:ReturnType<typeof createDappRecentHistory>)=>void){
+  if(net!==network())return;
+  const owner=createDappRecentHistory({
+    read:()=>recentDappsByNetwork()[net],
+    replace:(_network,origins)=>{
+      if(net!==network())throw new Error(t("dapps.website.recentUnavailable"));
+      const old=recentDappsByNetwork();
+      recentDappsByNetwork.set({...old,[net]:origins});
+      try{writePrefs();}catch(error){recentDappsByNetwork.set(old);throw error;}
+    }
+  },net);
+  try{change(owner);recentDappUnavailable.set(owner.getSnapshot().unavailable);}finally{owner.close();}
+}
+export async function recordRecentDapp(url:string,net:NetworkId=network()):Promise<void>{
+  mutateRecentDapp(net,owner=>owner.record(url));
+}
+export async function removeRecentDapp(origin:string,net:NetworkId=network()):Promise<void>{
+  mutateRecentDapp(net,owner=>owner.remove(origin));
 }
 
 export function renameWallet(name: string, label: string, target?: WalletTarget): WalletSummary {
@@ -1635,6 +1675,7 @@ export function syncDisplayMediaLifecycle(){
  const inSettings=activeTab()==="settings"&&settingsStack.routes().at(-1)==="general-settings";
  const onHome=activeTab()==="home"&&network()==="mainnet"&&!!selectedWallet()&&(route==="home"||route==="asset-details"||route==="send-form"||route==="request"&&requestFiatQuoteActive());
  quoteOwner.update({currency:fiatCurrency(),foreground:fg,active:inSettings||onHome,available:(storagePersistent()||hasCustomXlmQuoteFetcher()||headlessQuoteRequested)&&(conn.online||conn.kind==="unknown"),clearOnError:inSettings});
+ hydrateDappCatalog();
  syncAccountAvatars({network:network(),enabled:externalAccountAvatarsEnabled()&&avatarConsentAccepted(),readable:fg&&(conn.online||conn.kind==="unknown"),foreground:fg,available:storagePersistent(),bridge:getBridge});
 }
 export async function refreshXlmQuote(force=false){if(!storagePersistent()&&activeTab()==="settings"&&settingsStack.routes().at(-1)==="general-settings")headlessQuoteRequested=true;syncDisplayMediaLifecycle();return quoteOwner.refresh(force);}
@@ -1995,6 +2036,31 @@ export function hydrateCachedWalletState(net?:NetworkId,walletName?:string):bool
     return hit;
   }catch{return false;}
 }
+
+/** Request payer suitability reads the exact alternate account through the
+ * current network/node lease. It never selects the candidate or paints its
+ * balance. The original sequential resolver rechecks before selection. */
+export async function checkRequestPayer(wallet:WalletSummary,intent:ParsedSep7Uri,isCurrent:()=>boolean=()=>true):Promise<"eligible"|"ineligible"|"lookup-failed"> {
+  const exact=()=>isCurrent()&&!appLocked()&&lifecycle()==="active"&&wallet.network===network()&&
+    intent.kind==="pay"&&intent.network===network()&&intent.networkPassphrase===NETWORKS[network()==="mainnet"?"stellar-mainnet":"stellar-testnet"].networkPassphrase&&
+    wallets().some(row=>row.network===wallet.network&&row.name===wallet.name&&row.address===wallet.address&&!row.hidden&&row.protected);
+  if(!exact()||!intent.asset)return "ineligible";
+  const scope=currentLedgerScope();
+  if(!scope)return "lookup-failed";
+  const key=ledgerScopeKey(scope),resource="request-payer:"+JSON.stringify([wallet.name,wallet.address]);
+  try{
+    syncLedgerSelection();
+    const ticket=ledgerCoordinator.begin(resource,scope);
+    try{
+      const b=ledgerTransport();
+      if(!b.checkRequestPayer)return "lookup-failed";
+      const status=await ledgerCoordinator.load(ticket,()=>b.checkRequestPayer!(wallet.network,wallet.name,wallet.address,intent.asset!,intent.amount??""));
+      if(!exact()||!isOwnedCurrent(ticket)||key!==ledgerScopeKey(currentLedgerScope()))return "lookup-failed";
+      return status==="eligible"||status==="ineligible"?status:"lookup-failed";
+    }finally{ledgerCoordinator.finish(ticket);}
+  }catch{return "lookup-failed";}
+}
+
 
 export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
   const scope=currentLedgerScope();const observation=await readHorizonSnapshot(opts);if(scope&&(opts?.force||observation))await refreshOtherLedgerModels(scope);
@@ -2618,71 +2684,79 @@ export async function fetchAssetCatalog(refresh:boolean):Promise<AssetCatalogEnt
     rows=>assetCatalog.set(rows));
 }
 
-const dappIconInFlight = new Set<string>();
-const dappIconFailed = new Set<string>();
-
-/** Synchronously hydrates persisted dApp icons from `redb` into memory (zero network I/O). */
-export function hydrateCachedDappIcons(urls: string[]): void {
-  const missing = urls
-    .map((u) => u.trim())
-    .filter((u) => u.length > 0 && !dappIconCache()[u]);
-  if (missing.length === 0) return;
-  try {
-    const raw = getBridge().getCachedDappIcons(JSON.stringify(missing));
-    const hits = JSON.parse(raw) as Record<string, string>;
-    const entries = Object.entries(hits);
-    if (entries.length > 0) {
-      dappIconCache.set({ ...dappIconCache(), ...hits });
-    }
-  } catch {
-    // Ignore when bridge cache is unavailable
-  }
+// Directory responses are network/account/node-generation scoped. Old
+// asynchronous results cannot populate the directory after A→B→A.
+function dappDisplayScope(){return JSON.stringify([network(),selectedWallet()?.name,selectedWallet()?.address,activeHorizonUrl(),scopeEpoch,lifecycle(),appLocked(),systemNetwork().online,systemNetwork().kind]);}
+const dappDirectoryOwner=createScopedCatalogOwner({
+  scope:dappDisplayScope,network,now:Date.now,
+  readCached:net=>JSON.parse(getBridge().getCachedDappCatalog(net)),
+  load:async net=>JSON.parse(await getBridge().fetchDappCatalogSnapshot(net)),
+  publish:view=>dappCatalogState.set(view),
+});
+export function hydrateDappCatalog(){dappDirectoryOwner.sync();syncDappIconScope();}
+export async function fetchDappCatalog(force=false):Promise<readonly DappCatalogItem[]>{
+  hydrateDappCatalog();
+  const connection=systemNetwork();
+  if(appLocked()||lifecycle()!=="active"||(!connection.online&&connection.kind!=="unknown"))return dappCatalog();
+  return dappDirectoryOwner.load(force);
 }
-
-/** Returns a locally persisted dApp icon, or fetches and permanently saves it once in `redb`. */
-export async function ensureDappIcon(iconUrl: string): Promise<string | undefined> {
-  const url = iconUrl.trim();
-  if (!url) return undefined;
-  const mem = dappIconCache()[url];
-  if (mem) return mem;
-  if (dappIconFailed.has(url) || dappIconInFlight.has(url)) return undefined;
-
-  try {
-    const cached = getBridge().getCachedDappIcon(url);
-    if (cached) {
-      dappIconCache.set({ ...dappIconCache(), [url]: cached });
-      return cached;
-    }
-  } catch {
-    // Fall through to async fetch
-  }
-
-  dappIconInFlight.add(url);
-  try {
-    const uri = await getBridge().fetchDappIcon(url);
-    if (uri && uri.startsWith("data:image/")) {
-      dappIconCache.set({ ...dappIconCache(), [url]: uri });
-      return uri;
-    }
-    dappIconFailed.add(url);
-    return undefined;
-  } catch {
-    dappIconFailed.add(url);
-    return undefined;
-  } finally {
-    dappIconInFlight.delete(url);
-  }
+// Native validates public media before returning a URI; JS additionally
+// enforces consent, exact scope ownership, bounded memory and retry timing.
+let iconEpoch=0;
+const dappIconInFlight=new Map<string,Promise<string|undefined>>();
+const dappIconFailures=new Map<string,number>();
+const dappIconTimes=new Map<string,number>();
+function resetDappIconDisplay(){
+  iconEpoch++;dappIconInFlight.clear();dappIconFailures.clear();dappIconTimes.clear();dappIconCache.set({});
 }
-
-export async function fetchDappCatalog(): Promise<DappCatalogItem[]> {
-  const raw = await getBridge().fetchDappCatalog(network());
-  const rows = JSON.parse(raw) as DappCatalogItem[];
-  dappCatalog.set(rows);
-  const iconUrls = rows
-    .map((r) => r.iconUrl)
-    .filter((u): u is string => typeof u === "string" && u.trim().length > 0);
-  hydrateCachedDappIcons(iconUrls);
-  return rows;
+let iconScope="";
+function syncDappIconScope(){
+  const scope=dappDisplayScope();
+  if(scope!==iconScope){iconScope=scope;resetDappIconDisplay();}
+  return scope;
+}
+function rememberDappIcon(url:string,uri:string){
+  const next={...dappIconCache()};delete next[url];dappIconTimes.delete(url);
+  next[url]=uri;dappIconTimes.set(url,Date.now());
+  while(dappIconTimes.size>24){const oldest=dappIconTimes.keys().next().value!;dappIconTimes.delete(oldest);delete next[oldest];}
+  dappIconCache.set(next);
+}
+/** Legacy batch entry is display-only; no network prefetch. */
+export function hydrateCachedDappIcons(urls:string[]):void {
+  syncDappIconScope();
+  if(!remoteDappIconsEnabled()||appLocked())return;
+  const requested=[...new Set(urls.map(validDisplayIconUrl).filter((v):v is string=>!!v))].slice(0,24);
+  if(!requested.length)return;
+  try{const hits=JSON.parse(getBridge().getCachedDappIcons(JSON.stringify(requested))) as Record<string,unknown>;
+    for(const url of requested){const uri=validatedDappDataUri(hits[url]);if(uri)rememberDappIcon(url,uri);}
+  }catch{}
+}
+export async function ensureDappIcon(candidate:string):Promise<string|undefined>{
+  const url=validDisplayIconUrl(candidate),scope=syncDappIconScope();
+  if(!url||!remoteDappIconsEnabled()||appLocked())return;
+  const memory=dappIconCache()[url],timestamp=dappIconTimes.get(url);
+  if(memory&&timestamp!==undefined&&Date.now()>=timestamp&&Date.now()-timestamp<DAPP_ICON_WINNER_TTL_MS)return memory;
+  const pending=dappIconInFlight.get(url);
+  if(pending)return pending;
+  if((dappIconFailures.get(url)??0)>Date.now())return memory;
+  const epoch=iconEpoch;
+  const current=()=>epoch===iconEpoch&&scope===dappDisplayScope()&&remoteDappIconsEnabled()&&!appLocked();
+  const request=(async()=>{
+    try{
+      const local=validatedDappDataUri(getBridge().getCachedDappIcon(url));
+      if(local&&current()){rememberDappIcon(url,local);return local;}
+    }catch{}
+    const connection=systemNetwork();
+    if(!current()||lifecycle()!=="active"||(!connection.online&&connection.kind!=="unknown"))return memory;
+    try{
+      const uri=validatedDappDataUri(await getBridge().fetchDappIcon(url));
+      if(!current())return;
+      if(!uri){dappIconFailures.set(url,Date.now()+DAPP_ICON_FAILURE_TTL_MS);return memory;}
+      rememberDappIcon(url,uri);dappIconFailures.delete(url);return uri;
+    }catch{if(current())dappIconFailures.set(url,Date.now()+DAPP_DETAIL_RETRY_MS);return memory;}
+  })();
+  dappIconInFlight.set(url,request);
+  try{return await request;}finally{if(dappIconInFlight.get(url)===request)dappIconInFlight.delete(url);}
 }
 
 export async function discoverAnchor(assetText: string): Promise<AnchorDiscoveryInfo> {
@@ -3013,18 +3087,16 @@ export async function setThemeModePref(next: "system" | "light" | "dark"): Promi
   await savePrefs();
 }
 
-export async function toggleFavoriteDappUrl(url: string): Promise<void> {
-  const clean = url.trim();
-  if (!clean) return;
-  const cur = favoriteDappUrls();
-  const exists = cur.includes(clean);
-  favoriteDappUrls.set(exists ? cur.filter((u) => u !== clean) : [clean, ...cur]);
-  await savePrefs();
+export async function toggleFavoriteDapp(item:SavedDapp,net:NetworkId=network()):Promise<void>{
+  if(net!==network())return;
+  const previous=favoriteDappsByNetwork();
+  const next=toggleSavedDapp(previous[net],item);
+  if(next===previous[net])return;
+  favoriteDappsByNetwork.set({...previous,[net]:next});
+  try{writePrefs();}catch{favoriteDappsByNetwork.set(previous);errorBanner.set(t("dapps.website.recentUnavailable"));}
 }
-
-export async function clearRecentDappUrls(): Promise<void> {
-  recentDappUrls.set([]);
-  await savePrefs();
+export async function clearRecentDappUrls(net:NetworkId=network()):Promise<void>{
+  mutateRecentDapp(net,owner=>owner.clear());
 }
 
 export async function setScreenCaptureProtection(enabled: boolean): Promise<void> {

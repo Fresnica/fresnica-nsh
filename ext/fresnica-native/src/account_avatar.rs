@@ -54,7 +54,7 @@ fn public_ip(ip: IpAddr) -> bool {
         },
     }
 }
-fn validate_answers(addresses: impl IntoIterator<Item=SocketAddr>) -> Result<Vec<SocketAddr>, Error> {
+pub(crate) fn validate_answers(addresses: impl IntoIterator<Item=SocketAddr>) -> Result<Vec<SocketAddr>, Error> {
     let mut result = Vec::new();
     // Validate every DNS answer, not just the chosen address. Only a bounded
     // set is handed to ureq's connector, which connects those exact IPs.

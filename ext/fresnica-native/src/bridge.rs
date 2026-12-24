@@ -580,6 +580,76 @@ fn assert_swap_preflight(
     Ok(())
 }
 
+fn cached_dapp_detail(inner:&BridgeInner,network:&str,id:&str)->Result<Option<serde_json::Value>,String>{
+    if !matches!(network,"mainnet"|"testnet")||!ops::valid_dapp_detail_id(id){return Err("dapp-detail-invalid".into())}
+    Ok(inner.dapp_store.get_cache(&format!("cache:{network}:dapp_detail_v1:{id}"))?.and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|v|v["network"]==network&&v["detail"]["id"]==id&&v["fetchedAtMs"].as_u64().is_some_and(|t|t>0))
+        .map(|mut v|{v["fromCache"]=json!(true);v["stale"]=json!(true);v}))
+}
+
+fn dapp_icon_v2_key(url:&str)->String{format!("{}:raster-v2",ops::dapp_icon_cache_key(url))}
+fn cached_dapp_icon(inner:&BridgeInner,url:&str)->Result<Option<(String,u64)>,String>{
+    Ok(inner.dapp_store.get_cache(&dapp_icon_v2_key(url))?.and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v|{
+        let uri=v["uri"].as_str()?;let time=v["savedAt"].as_u64()?;
+        (v["url"]==url&&uri.starts_with("data:image/png;base64,")&&time>0&&uri.len()<=262_144).then(||(uri.to_owned(),time))
+    }))
+}
+
+fn cached_dapp_catalog(inner:&BridgeInner,network:&str)->Result<Option<serde_json::Value>,String>{
+    let key=format!("cache:{network}:dapp_catalog_v2");
+    Ok(inner.dapp_store.get_cache(&key)?.and_then(|v|serde_json::from_str::<serde_json::Value>(&v).ok())
+        .filter(|v|v["network"]==network&&v["schemaVersion"]==1&&v["fetchedAtMs"].as_u64().is_some_and(|t|t>0)&&v["entries"].as_array().is_some_and(|rows|rows.len()<=500))
+        .map(|mut v|{v["fromCache"]=json!(true);v["stale"]=json!(true);v}))
+}
+
+fn fetch_dapp_catalog_snapshot_inner(inner:&BridgeInner,lease:&crate::ledger_read::Lease)->Result<serde_json::Value,String>{
+    let result=ops::fetch_fchain_dapp_catalog(&lease.network);
+    let reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+    inner.validate_ledger_lease(&reads,lease)?;
+    match result{
+        Ok(mut v)=>{
+            v["schemaVersion"]=json!(1);v["network"]=json!(lease.network);
+            v["fetchedAtMs"]=json!(crate::store::now_unix_ms());v["fromCache"]=json!(false);v["stale"]=json!(false);
+            inner.dapp_store.set_cache(&format!("cache:{}:dapp_catalog_v2",lease.network),&v.to_string())?;
+            Ok(v)
+        }
+        Err(_)=>cached_dapp_catalog(inner,&lease.network)?.ok_or("dapp-catalog-unavailable".into()),
+    }
+}
+
+// Original assertPaymentSourceCanSendAsset (dd4227b7) with Horizon-native
+// values. Malformed authority is lookup-failed, not an ineligible/zero account.
+fn request_payer_eligible(account:&serde_json::Value,source:&str,asset:&str,requested:i64,reserve:i64,fee:u32)->Result<bool,String>{
+    if account["account_id"]!=source || reserve<=0 || fee==0 || requested<=0 {return Err("node-read-protocol".into());}
+    let available=|line:&serde_json::Value|->Result<i128,String>{
+        let amount=|key:&str|->Result<i128,String>{
+            let value=line[key].as_str().ok_or("node-read-protocol")?;
+            let parsed=fresnica_client::parse_stroops(value,false).map_err(|_|"node-read-protocol")?;
+            if parsed<0{return Err("node-read-protocol".into());}
+            Ok(parsed as i128)
+        };
+        Ok(amount("balance")?-amount("selling_liabilities")?)
+    };
+    let lines=account["balances"].as_array().ok_or("node-read-protocol")?;
+    let count=|field:&str|->Result<i128,String>{
+        account[field].as_u64().or_else(||account[field].as_str()?.parse().ok())
+            .filter(|v|*v<=u32::MAX as u64).map(i128::from).ok_or("node-read-protocol".into())
+    };
+    let mut native=lines.iter().filter(|row|row["asset_type"]=="native");
+    let Some(line)=native.next() else{return Ok(false)};
+    if native.next().is_some(){return Err("node-read-protocol".into());}
+    let units=(2+count("subentry_count")?+count("num_sponsoring")?-count("num_sponsored")?).max(0);
+    let free=available(line)?-units*reserve as i128-fee as i128;
+    if asset=="XLM"{return Ok(free>=requested as i128)}
+    let (code,issuer)=asset.split_once(':').ok_or("invalid-request-asset")?;
+    if issuer==source || free<0{return Ok(false)}
+    let mut matching=lines.iter().filter(|row|matches!(row["asset_type"].as_str(),Some("credit_alphanum4"|"credit_alphanum12"))
+        &&row["asset_code"]==code&&row["asset_issuer"]==issuer);
+    let Some(line)=matching.next() else{return Ok(false)};
+    if matching.next().is_some(){return Err("node-read-protocol".into());}
+    Ok(line["is_authorized"]==true&&available(line)? >= requested as i128)
+}
+
 fn check_fee_bump_balance(account: &serde_json::Value, base_reserve: i64, fee: i64) -> Result<(), String> {
     let native = account.get("balances").and_then(|v| v.as_array())
         .and_then(|rows| rows.iter().find(|row| row["asset_type"] == "native"))
@@ -2360,10 +2430,11 @@ impl FresnicaBridge {
 
     /// Lists granted strict-HTTPS dApp origins for `(network, wallet_name)` from `redb`.
     pub fn list_dapp_grants(&self, network: String, wallet_name: String) -> Result<String, String> {
-        let rows = self
-            .inner
-            .dapp_store
-            .list_dapp_grants(&network, wallet_name.trim())?;
+        let _reads=self.inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        let Ok(wallet)=WalletStorage::new(&self.inner.home)?.load(wallet_name.trim())else{return Ok("[]".into())};
+        let rows=self.inner.dapp_store.list_dapp_grants(&network,wallet_name.trim())?
+            .into_iter().filter(|r|r.network==network&&r.wallet_name==wallet_name.trim()&&r.wallet_address.as_deref()==Some(wallet.address.as_str())).collect::<Vec<_>>();
         serde_json::to_string(&rows).map_err(|e| e.to_string())
     }
 
@@ -2377,12 +2448,11 @@ impl FresnicaBridge {
     ) -> Result<String, String> {
         let scopes: Vec<String> =
             serde_json::from_str(&scopes_json).map_err(|e| format!("invalid scopes json: {e}"))?;
-        let saved = self.inner.dapp_store.grant_dapp_origin(
-            &network,
-            wallet_name.trim(),
-            &origin,
-            scopes,
-        )?;
+        let _reads=self.inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        let wallet=WalletStorage::new(&self.inner.home)?.load(wallet_name.trim())?;
+        if wallet.metadata.get("hidden").and_then(|v|v.as_bool())==Some(true) {return Err("dapp-account-ineligible".into())}
+        let saved=self.inner.dapp_store.grant_dapp_origin_bound(&network,wallet_name.trim(),Some(&wallet.address),&origin,scopes)?;
         serde_json::to_string(&saved).map_err(|e| e.to_string())
     }
 
@@ -2470,6 +2540,35 @@ impl FresnicaBridge {
             passcode.as_str(),
         )?;
         Ok(json!({ "signedXdr": STANDARD.encode(signed) }).to_string())
+    }
+
+    /// Read-only exact payer eligibility; no selected-account paint, signing or preparation.
+    pub async fn check_request_payer(this:Instance<FresnicaBridge>,network:String,wallet_name:String,expected_address:String,asset:String,amount:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let wallet=match WalletStorage::new(&inner.home).and_then(|s|s.load(&wallet_name)){Ok(w)=>w,Err(_)=>return Ok("ineligible".into())};
+        if wallet.address!=expected_address||wallet.watch_only()||wallet.secret.is_none()||
+            wallet.metadata.get("hidden").and_then(|v|v.as_bool())==Some(true)||
+            !stellar_strkey::ed25519::PublicKey::from_string(&expected_address).is_ok_and(|v|v.to_string().as_str()==expected_address.as_str()){
+            return Ok("ineligible".into())
+        }
+        if asset!="XLM"&&!asset.split_once(':').is_some_and(|(code,issuer)|(1..=12).contains(&code.len())&&code.bytes().all(|v|v.is_ascii_alphanumeric())
+            &&stellar_strkey::ed25519::PublicKey::from_string(issuer).is_ok_and(|v|v.to_string()==issuer)&&issuer!=expected_address){
+            return Ok("ineligible".into())
+        }
+        let requested=if amount.is_empty(){1}else{match fresnica_client::parse_positive_stroops(&amount){Ok(v)=>v,Err(_)=>return Ok("ineligible".into())}};
+        let lease=match inner.begin_ledger_read(&network,&wallet_name,"request-payer"){Ok(v)=>v,Err(_)=>return Ok("lookup-failed".into())};
+        if lease.address!=expected_address{return Ok("ineligible".into())}
+        blocking(move||{
+            let outcome=(||->Result<bool,String>{
+                let raw=crate::ledger_read::read_json(&lease.endpoint,&format!("/accounts/{}",lease.address),std::time::Duration::from_secs(10))
+                    .map_err(|e|e.bridge_error())?;
+                let Some(account)=raw else{return Ok(false)};
+                let ledger=HorizonGateway::new(&lease.endpoint).get_ledger_parameters()?;
+                request_payer_eligible(&account,&lease.address,&asset,requested,ledger.base_reserve_in_stroops,ledger.base_fee_in_stroops)
+            })();
+            if inner.finish_ledger_read(&lease,None).is_err(){return Ok("lookup-failed".into())}
+            Ok(match outcome{Ok(true)=>"eligible",Ok(false)=>"ineligible",Err(_)=>"lookup-failed"}.to_owned())
+        }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
     /// Fetches live account state & balances via `FresnicaClient::account` + `balances` off the UI thread (with `redb` offline cache).
@@ -4145,101 +4244,109 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
-    /// Fetches `dapp.fchain.io/v1` directory with `redb` cache fallback.
-    pub async fn fetch_dapp_catalog(
-        this: Instance<FresnicaBridge>,
-        network: String,
-    ) -> Result<String, String> {
-        let inner = this.with(|b| Arc::clone(&b.inner));
-        blocking(move || {
-            let cache_key = format!("cache:{network}:dapp_catalog");
-            match ops::fetch_fchain_dapp_catalog(&network) {
-                Ok(rows) => {
-                    let encoded = serde_json::to_string(&rows).map_err(|e| e.to_string())?;
-                    let _ = inner.dapp_store.set_cache(&cache_key, &encoded);
-                    Ok(encoded)
-                }
-                Err(err) => {
-                    if let Ok(Some(cached)) = inner.dapp_store.get_cache(&cache_key) {
-                        Ok(cached)
-                    } else {
-                        Err(err)
-                    }
-                }
-            }
-        })
-        .await
-        .map_err(|e| format!("task failed: {e}"))?
+    /// Cached directory is display-only and never live authorization.
+    pub fn get_cached_dapp_catalog(&self,network:String)->Result<String,String>{
+        if !matches!(network.as_str(),"mainnet"|"testnet"){return Err("dapp-catalog-unavailable".into())}
+        Ok(cached_dapp_catalog(&self.inner,&network)?.unwrap_or(serde_json::Value::Null).to_string())
     }
 
-    /// Reads a previously saved dApp icon `data:` URI from `redb` without any network request.
-    pub fn get_cached_dapp_icon(&self, icon_url: String) -> Result<String, String> {
-        let key = ops::dapp_icon_cache_key(&icon_url);
-        if let Some(raw) = self.inner.dapp_store.get_cache(&key)? {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
-                    if uri.starts_with("data:image/") {
-                        return Ok(uri.to_owned());
-                    }
-                }
-            }
-        }
-        Ok(String::new())
+    /// Compatibility array, backed by the same validated snapshot.
+    pub async fn fetch_dapp_catalog(this:Instance<FresnicaBridge>,network:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,"","dapp-catalog")?;
+        blocking(move||Ok(fetch_dapp_catalog_snapshot_inner(&inner,&lease)?["entries"].to_string()))
+            .await.map_err(|e|format!("task failed: {e}"))?
     }
 
-    /// Batch-reads persisted dApp icons from `redb` for a JSON array of URLs (zero network I/O).
-    pub fn get_cached_dapp_icons(&self, urls_json: String) -> Result<String, String> {
-        let urls: Vec<String> =
-            serde_json::from_str(&urls_json).map_err(|e| format!("invalid urls json: {e}"))?;
-        let mut map = serde_json::Map::new();
-        for url in urls {
-            let trimmed = url.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let key = ops::dapp_icon_cache_key(trimmed);
-            if let Ok(Some(raw)) = self.inner.dapp_store.get_cache(&key) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
-                        if uri.starts_with("data:image/") {
-                            map.insert(trimmed.to_owned(), serde_json::Value::String(uri.to_owned()));
-                        }
-                    }
+    pub async fn fetch_dapp_catalog_snapshot(this:Instance<FresnicaBridge>,network:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,"","dapp-catalog")?;
+        blocking(move||Ok(fetch_dapp_catalog_snapshot_inner(&inner,&lease)?.to_string()))
+            .await.map_err(|e|format!("task failed: {e}"))?
+    }
+
+    pub fn get_cached_dapp_public_detail(&self,network:String,id:String)->Result<String,String>{
+        Ok(cached_dapp_detail(&self.inner,&network,&id)?.unwrap_or(serde_json::Value::Null).to_string())
+    }
+    pub async fn fetch_dapp_public_detail(this:Instance<FresnicaBridge>,network:String,id:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        if !ops::valid_dapp_detail_id(&id){return Err("dapp-detail-invalid".into())}
+        let lease=inner.begin_ledger_read(&network,"",&format!("dapp-detail:{id}"))?;
+        blocking(move||{
+            let now=crate::store::now_unix_ms();
+            let cache=cached_dapp_detail(&inner,&network,&id)?;
+            if let Some(v)=&cache{
+                if now.checked_sub(v["fetchedAtMs"].as_u64().unwrap_or(0)).is_some_and(|age|age<24*60*60*1000){
+                    inner.finish_ledger_read(&lease,None)?;
+                    let mut v=v.clone();v["stale"]=json!(false);return Ok(v.to_string())
                 }
             }
-        }
+            let key=format!("cache:{network}:dapp_detail_v1:{id}");
+            let failure=format!("{key}:retry");
+            if inner.dapp_store.get_cache(&failure)?.and_then(|v|v.parse::<u64>().ok()).is_some_and(|until|until>now){
+                inner.finish_ledger_read(&lease,None)?;
+                return cache.map(|v|v.to_string()).ok_or("dapp-detail-unavailable".into())
+            }
+            let detail=ops::fetch_fchain_dapp_detail(&network,&id);
+            let reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+            inner.validate_ledger_lease(&reads,&lease)?;
+            match detail{
+                Ok(value)=>{
+                    let v=json!({"detail":value,"network":network,"fetchedAtMs":crate::store::now_unix_ms(),"fromCache":false,"stale":false});
+                    inner.dapp_store.set_bounded_public_media_cache(&key,&v.to_string(),&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
+                    inner.dapp_store.set_bounded_public_media_cache(&failure,"0",&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
+                    Ok(v.to_string())
+                }
+                Err(_)=>{
+                    inner.dapp_store.set_bounded_public_media_cache(&failure,&crate::store::now_unix_ms().saturating_add(30_000).to_string(),&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
+                    cache.map(|v|v.to_string()).ok_or("dapp-detail-unavailable".into())
+                }
+            }
+        }).await.map_err(|e|format!("task failed: {e}"))?
+    }
+
+    /// Read validated raster cache only (legacy SVG rows are intentionally ignored).
+    pub fn get_cached_dapp_icon(&self,icon_url:String)->Result<String,String>{
+        let url=ops::normalize_dapp_icon_url(&icon_url)?;
+        Ok(cached_dapp_icon(&self.inner,&url)?.map(|(uri,_)|uri).unwrap_or_default())
+    }
+    pub fn get_cached_dapp_icons(&self,urls_json:String)->Result<String,String>{
+        let urls:Vec<String>=serde_json::from_str(&urls_json).map_err(|_|"invalid urls json")?;
+        if urls.len()>500{return Err("invalid urls json".into())}
+        let mut map=serde_json::Map::new();
+        for raw in urls{if let Ok(url)=ops::normalize_dapp_icon_url(&raw){
+            if let Ok(Some((uri,_)))=cached_dapp_icon(&self.inner,&url){map.insert(raw,json!(uri));}
+        }}
         Ok(serde_json::Value::Object(map).to_string())
     }
-
-    /// Returns a persisted dApp icon from `redb`, or fetches and permanently saves it on first load.
-    pub async fn fetch_dapp_icon(
-        this: Instance<FresnicaBridge>,
-        icon_url: String,
-    ) -> Result<String, String> {
-        let inner = this.with(|b| Arc::clone(&b.inner));
-        blocking(move || {
-            let url = ops::validate_public_https_icon_url(&icon_url)?;
-            let key = ops::dapp_icon_cache_key(&url);
-            if let Ok(Some(raw)) = inner.dapp_store.get_cache(&key) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if let Some(uri) = val.get("uri").and_then(serde_json::Value::as_str) {
-                        if uri.starts_with("data:image/") {
-                            return Ok(uri.to_owned());
-                        }
+    pub async fn fetch_dapp_icon(this:Instance<FresnicaBridge>,icon_url:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let url=ops::normalize_dapp_icon_url(&icon_url)?;
+        blocking(move||{
+            const TTL:u64=30*24*60*60*1000;
+            let now=crate::store::now_unix_ms();
+            let cached=cached_dapp_icon(&inner,&url)?;
+            if let Some((uri,at))=&cached{if now.checked_sub(*at).is_some_and(|age|age<TTL){return Ok(uri.clone())}}
+            let key=dapp_icon_v2_key(&url);
+            let failure_key=format!("{key}:failure");
+            if inner.dapp_store.get_cache(&failure_key)?.and_then(|v|v.parse::<u64>().ok()).is_some_and(|until|until>now){
+                return cached.map(|(uri,_)|uri).ok_or("asset-download-transient".into())
+            }
+            match ops::fetch_public_dapp_icon(&url){
+                Ok(uri)=>{
+                    if uri.starts_with("data:image/png;base64,"){
+                        inner.dapp_store.set_bounded_public_media_cache(&key,&json!({"uri":uri,"url":url,"savedAt":crate::store::now_unix_ms()}).to_string(),"cache:dapp_icon:",":raster-v2",1000,20*1024*1024)?;
                     }
+                    inner.dapp_store.set_bounded_public_media_cache(&failure_key,"0","cache:dapp_icon:",":raster-v2",1000,20*1024*1024)?;
+                    Ok(uri)
+                }
+                Err(err)=>{
+                    let ttl=if err=="asset-download-transient"{30*1000}else{24*60*60*1000};
+                    inner.dapp_store.set_bounded_public_media_cache(&failure_key,&crate::store::now_unix_ms().saturating_add(ttl).to_string(),"cache:dapp_icon:",":raster-v2",1000,20*1024*1024)?;
+                    cached.map(|(uri,_)|uri).ok_or(err)
                 }
             }
-            let uri = ops::fetch_and_encode_dapp_icon(&url)?;
-            let saved_at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
-            let record = json!({ "uri": uri, "url": url, "savedAt": saved_at }).to_string();
-            let _ = inner.dapp_store.set_cache(&key, &record);
-            Ok(uri)
-        })
-        .await
-        .map_err(|e| format!("task failed: {e}"))?
+        }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
     /// Reads persisted app preferences JSON from the `redb` `app_prefs` table (R7).
@@ -6116,13 +6223,42 @@ mod tests {
     }
 
     #[test]
+    fn request_payer_requires_fee_capacity_exact_asset_and_authoritative_account(){
+        let mut a=json!({"account_id":WATCH_ADDR,"subentry_count":1,"num_sponsoring":0,"num_sponsored":0,
+            "balances":[{"asset_type":"native","balance":"2","selling_liabilities":"0"},
+                {"asset_type":"credit_alphanum4","asset_code":"USD","asset_issuer":CONTACT_ADDR,"balance":"10","selling_liabilities":"2","is_authorized":true}]});
+        let usd=format!("USD:{CONTACT_ADDR}");
+        assert!(request_payer_eligible(&a,WATCH_ADDR,&usd,80_000_000,5_000_000,100).unwrap());
+        assert!(!request_payer_eligible(&a,WATCH_ADDR,&usd,80_000_001,5_000_000,100).unwrap());
+        assert!(!request_payer_eligible(&a,WATCH_ADDR,"XLM",5_000_000,5_000_000,100).unwrap());
+        a["balances"][1]["is_authorized"]=json!(false);
+        assert!(!request_payer_eligible(&a,WATCH_ADDR,&usd,1,5_000_000,100).unwrap());
+        assert!(request_payer_eligible(&a,CONTACT_ADDR,"XLM",1,5_000_000,100).is_err());
+        a["balances"][0]["selling_liabilities"]=json!("not-a-balance");
+        assert!(request_payer_eligible(&a,WATCH_ADDR,"XLM",1,5_000_000,100).is_err());
+    }
+
+    #[test]
+    fn dapp_grants_never_transfer_to_recreated_wallet_or_legacy(){
+        let inner=Arc::new(BridgeInner::open(None).unwrap());let b=FresnicaBridge{inner};
+        b.add_watch_wallet("testnet".into(),"GrantWallet".into(),WATCH_ADDR.into()).unwrap();
+        b.inner.dapp_store.grant_dapp_origin("testnet","GrantWallet","https://legacy.example.org",vec!["getPublicKey".into()]).unwrap();
+        b.inner.dapp_store.grant_dapp_origin_bound("testnet","GrantWallet",Some(CONTACT_ADDR),"https://old.example.org",vec!["getPublicKey".into()]).unwrap();
+        assert_eq!(b.list_dapp_grants("testnet".into(),"GrantWallet".into()).unwrap(),"[]");
+        b.grant_dapp_origin("testnet".into(),"GrantWallet".into(),"https://current.example.org".into(),"[\"getPublicKey\"]".into()).unwrap();
+        let v:serde_json::Value=serde_json::from_str(&b.list_dapp_grants("testnet".into(),"GrantWallet".into()).unwrap()).unwrap();
+        assert_eq!(v.as_array().unwrap().len(),1);assert_eq!(v[0]["walletAddress"],WATCH_ADDR);
+        assert!(b.revoke_dapp_origin("testnet".into(),"GrantWallet".into(),"https://old.example.org".into()).unwrap());
+    }
+
+    #[test]
     fn persists_and_reads_dapp_icons_from_redb_without_network() {
         let inner = Arc::new(BridgeInner::open(None).unwrap());
         let b = FresnicaBridge { inner };
         let url = "https://cdn.example.org/blend.png";
         assert_eq!(b.get_cached_dapp_icon(url.to_owned()).unwrap(), "");
 
-        let key = ops::dapp_icon_cache_key(url);
+        let key = dapp_icon_v2_key(url);
         let sample_uri = "data:image/png;base64,iVBORw0KGgo=";
         b.inner
             .dapp_store
@@ -6575,7 +6711,7 @@ mod tests {
     }
 
     #[test]
-    fn sep7_tx_uri_parsing_and_fee_bump_envelope() {
+    fn sep7_tx_uri_unsupported_and_fee_bump_envelope() {
         use stellar_xdr::{
             Memo, MuxedAccount, Operation, OperationBody, PaymentOp, Preconditions,
             SequenceNumber, Transaction, TransactionEnvelope, TransactionExt,
@@ -6607,11 +6743,11 @@ mod tests {
         let raw = env.to_xdr(Limits::none()).unwrap();
         let b64 = STANDARD.encode(&raw);
         let uri = format!("web+stellar:tx?xdr={}", b64.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D"));
-        let parsed: serde_json::Value = serde_json::from_str(&parse_sep7_uri(&uri).unwrap().to_string()).unwrap();
-        assert_eq!(parsed["kind"], "tx");
-        assert_eq!(parsed["xdr"], b64);
-        // Reject callback in tx URI
-        assert!(parse_sep7_uri(&format!("{uri}&callback=https://evil.example")).is_err());
+        assert_eq!(parse_sep7_uri(&uri).unwrap_err(), "request-unsupported-sep7-tx");
+        assert_eq!(parse_sep7_uri("web+stellar:tx").unwrap_err(), "request-unsupported-sep7-tx");
+        assert_eq!(parse_sep7_uri(&format!("{uri}&callback=https://evil.example")).unwrap_err(), "request-unsupported-sep7-tx");
+        assert_eq!(parse_sep7_uri(&format!("{uri}&xdr=duplicate")).unwrap_err(), "request-unsupported-sep7-tx");
+        assert_eq!(parse_sep7_uri(&format!("{uri}#fragment")).unwrap_err(), "request-malformed-uri");
 
         // Fee-bump wrapper & sequence bump
         let fb_raw = ops::build_fee_bump_envelope(&b64, WATCH_ADDR, 5000).unwrap();

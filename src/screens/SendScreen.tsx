@@ -10,7 +10,7 @@ import {
 } from "../ui/TransactionAuthorization";
 import { resolveRequestSendPrefill } from "../core/requestSendPrefill";
 import { computeMaxSpendableAmount, parseStroopsExact } from "../core/nativeBalanceBreakdown";
-import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
+import { acceptedRequestSendPrefill, homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
   activeHorizonUrl,
@@ -36,6 +36,7 @@ import {
   submitPaymentWithBiometrics,
   visibleWallets,
   walletDisplayName,
+  walletSigningEpoch,
   showNetworkBadge,
   networkBadgeLabel,
 } from "../state/wallet";
@@ -238,10 +239,28 @@ export function SendScreen() {
   };
 
   effect(() => {
+    const accepted=acceptedRequestSendPrefill();
     const preAsset = sendPrefillAsset();
     const pre = sendPrefillUri();
-    if (!preAsset && !pre) return;
+    if (!accepted && !preAsset && !pre) return;
     queueMicrotask(() => {
+      if(accepted) {
+        if(acceptedRequestSendPrefill()!==accepted)return;
+        acceptedRequestSendPrefill.set(null);
+        const payer=selectedWallet(),intent=accepted.intent;
+        if(lifecycle()!=="active"||accepted.epoch!==walletSigningEpoch()||!payer?.protected||payer.hidden||
+          payer.name!==accepted.payer.name||payer.address!==accepted.payer.address||network()!==accepted.payer.network||
+          intent.kind!=="pay"||intent.network!==network()||!intent.asset||
+          Date.now()>=accepted.deadline.wall||performance.now()>=accepted.deadline.mono)return;
+        // A native-rechecked explicit payer can prefill while the selected
+        // account's ledger reloads. Continue/Max still require live balances.
+        paymentPrep.set(null);txResult.set(null);closeParty();reviewError.set(null);
+        const kind:PaymentMemoType=intent.memo?(intent.memoType==="id"||intent.memoType==="hash"||intent.memoType==="return"?intent.memoType:"text"):"none";
+        applyRecipient(intent.destination,intent.memo??"",kind);
+        amount.set(intent.amount??"");paymentAsset.set(intent.asset);
+        requestMessage.set(intent.message??"");paymentRequestNetwork=intent.network;step.set("details");
+        return;
+      }
       if (preAsset) {
         sendPrefillAsset.set(null);
         paymentAsset.set(preAsset);
