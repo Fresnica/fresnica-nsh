@@ -13,7 +13,7 @@ import { receiveAssetChoices, requestAssetKey, buildRequestDraftUri } from "../c
 import { PUBLIC_NETWORK_PASSPHRASE } from "../core/ref/requestUri";
 import type { StellarPaymentAsset, StellarPaymentMemo } from "../core/ref/stellarTypes";
 import {
-  AccountAvatar, AmountHeroBox, FieldInput, FresnicaButton, FresnicaCard,
+  AccountIdentityCard, AmountHeroBox, FieldInput, FresnicaButton, FresnicaCard,
   SegmentedControl, SubpageHeader, BottomSheet, GroupedCard, ListRow, TokenAvatar, StickyBottomBar,
 } from "../ui/components";
 
@@ -148,15 +148,8 @@ export function ReceiveScreen() {
       <SubpageHeader title={t("home.receive")} onBack={()=>homeStack.pop()}/>
       <Scroll style={{flex:1}}>
         <View style={{padding:16,paddingBottom:28,gap:14}}>
-          <If when={selectedWallet()}>{w=><FresnicaCard padding={12}>
-            <View style={{flexDirection:"row",alignItems:"center",gap:12}}>
-              <AccountAvatar address={w().address} size={40}/>
-              <View style={{flex:1,gap:2}}>
-                <Text style={{fontSize:15,fontWeight:"700",color:appTheme().colors.textPrimary}}>{walletDisplayName(w())}</Text>
-                <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{shortAddress(w().address)} · {network()==="mainnet"?t("network.mainnetFull"):t("network.testnetFull")}</Text>
-              </View>
-            </View>
-          </FresnicaCard>}</If>
+          <If when={selectedWallet()}>{w=><AccountIdentityCard presentation="field" address={w().address}
+            name={walletDisplayName(w())} supportingText={network()==="mainnet"?t("network.mainnetFull"):t("network.testnetFull")}/>}</If>
           <GroupedCard>
             <ListRow title={t("request.asset")} value={assetLabel(chosenAsset())}
               subtitle={chosenAsset().kind==="credit"?shortAddress((chosenAsset() as {issuer:string}).issuer):undefined}

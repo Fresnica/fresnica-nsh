@@ -15,6 +15,7 @@ const other="GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
 const phrase="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 function Fixture() {
   const showing=signal(false),checks=signal(0);
+  let heldAvailability=false;const availabilityResolvers:Array<()=>void>=[];
   let rejectRecheck=false;const candidateChecks=new Map<string,number>();
   const ok=(data:object)=>JSON.stringify({ok:true,...data});
   const transport:LedgerReadTransport={
@@ -23,6 +24,11 @@ function Fixture() {
     async confirmMissingAccount(){return ok({missing:false});},
     startAccountEffects(){return "fixture";}, drainAccountEffects(){return JSON.stringify({events:[{kind:"open"}],active:true});},
     stopAccountEffects(){return true;},retireLedgerReads(){return true;},
+    async fetchSendAvailability(net,wallet,source,asset){
+      if(heldAvailability)await new Promise<void>(resolve=>availabilityResolvers.push(resolve));
+      return JSON.stringify({network:net,walletName:wallet,source,asset,maxAmount:wallet==="Alternate synthetic"?"78.99999":"48.99999",
+        canPayFee:true,feeStroops:100,baseReserveStroops:5_000_000,fetchedAtMs:Date.now()});
+    },
     async checkRequestPayer(_net,wallet){
       checks.set(checks()+1);
       const count=(candidateChecks.get(wallet)??0)+1;candidateChecks.set(wallet,count);
@@ -55,6 +61,10 @@ function Fixture() {
         <FresnicaButton label="Fixture switch node" compact={true} onPress={()=>{networkConfig.set({...networkConfig()!,horizonUrl:"https://fixture-new.example"});syncDeepLinkLifecycle();}}/>
       </View>
       <FresnicaButton label="Fixture reject recheck" compact={true} onPress={()=>{candidateChecks.clear();rejectRecheck=true;}}/>
+      <View style={{flexDirection:"row"}}>
+        <FresnicaButton label="Hold availability" compact={true} onPress={()=>{heldAvailability=true;}}/>
+        <FresnicaButton label="Release availability" compact={true} onPress={()=>{heldAvailability=false;for(const resolve of availabilityResolvers.splice(0))resolve();}}/>
+      </View>
       <Text>{`Fixture selected ${selectedWallet()?.name??"none"}`}</Text>
       <Text>{`Fixture balance ${balanceSnapshot()?.xlmBalance??"none"}`}</Text>
       <Text>{`Fixture checks ${checks()}`}</Text>

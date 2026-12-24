@@ -48,3 +48,22 @@ test("Funded Send validates typed memo and clears previous automatic memo across
   expect(app.value("Amount")).toBe("12.5");
   expect(app.value("Memo (TEXT)")).toBe("dinner");
 });
+
+test("Send Max and Continue wait for exact native availability without overwriting typing",async()=>{
+  const app=await open("./__fixtures__/FundedSendFixture.tsx",{clock:{},height:2400,width:390});
+  await app.press("Open funded Send");await app.clock!.fastForward(1000);
+  expect(app.texts()).toContain("Available: 48.99999");
+  await app.type("Amount","1");
+  await app.press("Hold availability");await app.press("Max");
+  expect(app.texts()).toContain("Checking balance…");
+  await app.clear("Amount");
+  await app.type("Amount","2");
+  await app.press("Continue").catch(()=>undefined);
+  expect(app.texts()).not.toContain("Choose recipient");
+  await app.press("Release availability");await app.clock!.fastForward(500);
+  expect(app.value("Amount")).toBe("2");
+  await app.press("Max");await app.clock!.fastForward(500);
+  expect(app.value("Amount")).toBe("48.99999");
+  await app.press("Continue");
+  expect(app.texts()).toContain("Choose recipient");
+});

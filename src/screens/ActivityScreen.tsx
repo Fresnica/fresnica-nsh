@@ -2,6 +2,7 @@
 // StyleSheet/FlatList/Modal replaced with inline theme styles, Scroll, BottomSheet, signal/computed.
 // Business filtering & explorer URLs reuse verbatim src/core/ref/{activityQuantityFilter,activityAssetVisibility,transactionExplorer}.ts.
 import { Clipboard, Scroll, Text, View, cleanup, computed, effect, lifecycle, signal } from "nsh";
+import {submissionKindLabel,submissionStatusLabel} from "../core/activitySubmissionPresentation";
 import { t,locale } from "../i18n";
 import { activityStack, selectedOperation,activeTab } from "../state/navigation";
 import { isDustHistory, refIsNormallyHiddenHistory, toHistoryEntry } from "../core/historyDisplayVisibility";
@@ -345,7 +346,7 @@ export function ActivityScreen() {
                             <AppIcon name="clock" size={18} color={appTheme().colors.textSecondary} />
                           </View>
                         }
-                        title={tx().kind}
+                        title={submissionKindLabel(tx().kind,t)}
                         subtitle={tx().submitted_at+" · "+t("activity.detail.status.pending")}
                         value={shortAddress(tx().tx_hash)}
                         trailing={
@@ -389,8 +390,8 @@ export function ActivityScreen() {
                             <AppIcon name="send" size={18} color={appTheme().colors.actionPrimary} />
                           </View>
                         }
-                        title={sub().summary}
-                        subtitle={sub().status}
+                        title={submissionKindLabel(sub().kind,t)}
+                        subtitle={submissionStatusLabel(sub().status,t)}
                         value={sub().hash ? shortAddress(sub().hash!) : undefined}
                       />
                     )}

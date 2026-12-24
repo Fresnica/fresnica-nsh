@@ -34,26 +34,51 @@ impl FresnicaQr {
 
     /// Decodes a base64 JPEG/PNG image and extracts a QR payload (parsing SEP-0007/Stellar address if matched).
     pub fn decode_image_base64(image_b64: String) -> Result<String, String> {
-        let raw_b64 = image_b64
-            .trim()
-            .split_once(',')
-            .map(|(_, body)| body)
-            .unwrap_or(image_b64.trim());
-        let bytes = STANDARD
-            .decode(raw_b64)
-            .map_err(|e| format!("invalid base64 image: {e}"))?;
-        let img = image::load_from_memory(&bytes)
-            .map_err(|e| format!("failed to decode image: {e}"))?
-            .to_luma8();
-        let mut prepared = rqrr::PreparedImage::prepare(img);
-        let grids = prepared.detect_grids();
-        let grid = grids
-            .into_iter()
-            .next()
-            .ok_or_else(|| "no QR code detected in image".to_owned())?;
-        let (_, content) = grid
-            .decode()
-            .map_err(|e| format!("failed to decode QR grid: {e}"))?;
+        // A single selected image, bounded before base64 allocation/decoder.
+        // No payload, path, or parser diagnostics may enter an error/log.
+        const MAX_BYTES: usize = 12 * 1024 * 1024;
+        const MAX_EDGE: u32 = 4096;
+        const MAX_PIXELS: u64 = 16_777_216;
+        const MAX_BASE64: usize = MAX_BYTES.div_ceil(3) * 4;
+        if image_b64.len() > MAX_BASE64 + 64 { return Err("qr-image-too-large".into()); }
+        let image_b64=zeroize::Zeroizing::new(image_b64);
+        let raw_b64 = image_b64.trim();
+        let (raw_b64,declared)=if let Some((header,body))=raw_b64.split_once(','){
+            let mime=match header{
+                "data:image/png;base64"=>image::ImageFormat::Png,
+                "data:image/jpeg;base64"=>image::ImageFormat::Jpeg,
+                _=>return Err("qr-image-invalid".into()),
+            };
+            (body,Some(mime))
+        } else {(raw_b64,None)};
+        if raw_b64.is_empty()||raw_b64.len()>MAX_BASE64{return Err("qr-image-too-large".into());}
+        let bytes=zeroize::Zeroizing::new(STANDARD.decode(raw_b64).map_err(|_|"qr-image-invalid")?);
+        if bytes.is_empty()||bytes.len()>MAX_BYTES{return Err("qr-image-too-large".into());}
+        let format=match image::guess_format(&bytes).map_err(|_|"qr-image-invalid")?{
+            v @ (image::ImageFormat::Jpeg|image::ImageFormat::Png)=>v,
+            _=>return Err("qr-image-invalid".into()),
+        };
+        if declared.is_some_and(|d|d!=format){return Err("qr-image-invalid".into())}
+        let reader=image::ImageReader::with_format(std::io::Cursor::new(&*bytes),format);
+        let (width,height)=reader.into_dimensions().map_err(|_|"qr-image-invalid")?;
+        if width==0||height==0||width>MAX_EDGE||height>MAX_EDGE||u64::from(width)*u64::from(height)>MAX_PIXELS{
+            return Err("qr-image-too-large".into())
+        }
+        let mut reader=image::ImageReader::with_format(std::io::Cursor::new(&*bytes),format);
+        let mut limits=image::Limits::default();limits.max_image_width=Some(MAX_EDGE);limits.max_image_height=Some(MAX_EDGE);limits.max_alloc=Some(96*1024*1024);reader.limits(limits);
+        let img=reader.decode().map_err(|_|"qr-image-invalid")?.to_luma8();
+        let mut prepared=rqrr::PreparedImage::prepare(img);
+        let grids=prepared.detect_grids();
+        if grids.is_empty(){return Err("qr-image-empty".into())}
+        if grids.len()>16{return Err("qr-image-ambiguous".into())}
+        let mut content:Option<String>=None;
+        for grid in grids{
+            let (_,next)=grid.decode().map_err(|_|"qr-image-invalid")?;
+            if next.trim().is_empty()||next.len()>4096{return Err("qr-image-invalid".into())}
+            if content.as_ref().is_some_and(|v|v!=&next){return Err("qr-image-ambiguous".into())}
+            content=Some(next);
+        }
+        let content=content.ok_or("qr-image-empty")?;
         let parsed = parse_sep7_uri(&content).ok();
         Ok(json!({
             "raw": content,
@@ -68,6 +93,33 @@ mod tests {
     use super::*;
     use image::{ImageFormat, Luma, ImageBuffer};
     use std::io::Cursor;
+
+    fn two_codes(left:&str,right:&str)->String{
+        let scale=6u32;
+        let mut output:ImageBuffer<Luma<u8>,Vec<u8>>=ImageBuffer::from_pixel(480,240,Luma([255]));
+        for (side,text) in [left,right].into_iter().enumerate(){
+            let code=QrCode::new(text.as_bytes()).unwrap();let width=code.width();
+            for y in 0..width{for x in 0..width{
+                if code[(x,y)]==qrcode::Color::Dark{
+                    for dy in 0..scale{for dx in 0..scale{
+                        output.put_pixel(side as u32*240+24+x as u32*scale+dx,24+y as u32*scale+dy,Luma([0]));
+                    }}
+                }
+            }}
+        }
+        let mut png=Vec::new();output.write_to(&mut Cursor::new(&mut png),ImageFormat::Png).unwrap();STANDARD.encode(png)
+    }
+
+    #[test]
+    fn multiple_distinct_qr_are_rejected_and_identical_duplicates_are_allowed(){
+        assert_eq!(FresnicaQr::decode_image_base64(two_codes("one","two")).unwrap_err(),"qr-image-ambiguous");
+        let identical:serde_json::Value=serde_json::from_str(&FresnicaQr::decode_image_base64(two_codes("same","same")).unwrap()).unwrap();
+        assert_eq!(identical["raw"],"same");
+        let mut png=Vec::new();ImageBuffer::<Luma<u8>,Vec<u8>>::from_pixel(200,200,Luma([255]))
+            .write_to(&mut Cursor::new(&mut png),ImageFormat::Png).unwrap();
+        assert_eq!(FresnicaQr::decode_image_base64(STANDARD.encode(png)).unwrap_err(),"qr-image-empty");
+        assert_eq!(FresnicaQr::decode_image_base64("data:text/html;base64,AAAA".into()).unwrap_err(),"qr-image-invalid");
+    }
 
     #[test]
     fn generates_svg_and_roundtrips_png_qr_decode() {

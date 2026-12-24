@@ -1,3 +1,4 @@
+import {authorizationErrorText} from "../core/transactionErrorPresentation";
 // RN original dd4227b7: ClaimableScreen uses 30-second live predicate clock,
 // strict claimant + current by-id review, scoped snapshot, risk groups, and
 // review -> separate authorization -> exact submission outcome.
@@ -128,7 +129,7 @@ export function ClaimableScreen(props:{now?:()=>number}={}){
       const authorization=bindReviewAuthorization("claimables",scope,native);
       if(!authorization)throw new Error(t("passphrase.review.expired"));
       review.set({...prepared,authorization,baseline:live});
-    }catch(err){if(current())operationError.set(err instanceof Error?err.message:String(err));}
+    }catch(err){if(current())operationError.set(authorizationErrorText(err,t,"claimable"));}
     finally{if(current())preparing.set(false);}
   }
   function currentReview(prep:NonNullable<ReturnType<typeof review>>){
@@ -141,7 +142,7 @@ export function ClaimableScreen(props:{now?:()=>number}={}){
     closeDetails();result.set(res);
     void loadList();
   }
-  const authorization=createTransactionAuthorization({
+  const authorization=createTransactionAuthorization({formatError:error=>authorizationErrorText(error,t,"claimable"),
     route:"claimables",retireOnBackground:true,review,isReviewCurrent:currentReview,
     setBusy:authorizing.set,error:operationError,setError:operationError.set,
     retire:()=>review.set(null),

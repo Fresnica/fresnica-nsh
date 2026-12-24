@@ -3,7 +3,7 @@
 import { lifecycle, signal, UrlScheme } from "nsh";
 import { WALLET_CONNECT_ENABLED, isWalletConnectUri } from "../core/walletConnectPolicy";
 import { t } from "../i18n";
-import { activeTab, dappsStack, homeStack, settingsStack, navigateToAcceptedRequest } from "./navigation";
+import { activatePrimaryTab, dappsStack, homeStack, settingsStack, navigateToAcceptedRequest } from "./navigation";
 import {
   activeHorizonUrl, checkRequestPayer, errorBanner, getBridge, network, selectedWallet,
   selectWallet, sessionLocked, statusBanner, visibleWallets, walletSigningEpoch,
@@ -112,7 +112,7 @@ function makeCapture(raw:string,carrier:"link"|"scan"):Capture|null {
 
 export function showWalletConnectApprovalRoute():void{
   dappsStack.popToRoot();
-  activeTab.set("dapps");
+  activatePrimaryTab("dapps",true);
 }
 async function resolvePayers(request:Presented){
   const myAttempt=++attempt;
@@ -186,12 +186,12 @@ function present(capture:Capture):boolean{
     const path=capture.route;
     if(path==="send"||path==="receive"||path==="swap"){
       if(selectedWallet()){
-        activeTab.set("home");
+        activatePrimaryTab("home");
         homeStack.setRoutes(["home",path==="send"?"send-form":path==="receive"?"request":"swap"]);
       }
     }else if(path==="settings"){
-      activeTab.set("settings");settingsStack.popToRoot();
-    }else activeTab.set(path==="home"?"home":path==="activity"?"activity":"dapps");
+      activatePrimaryTab("settings",true);settingsStack.popToRoot();
+    }else activatePrimaryTab(path==="home"?"home":path==="activity"?"activity":"dapps",true);
     return true;
   }
   const request={capture,epoch:walletSigningEpoch(),id:++serial};

@@ -8,6 +8,26 @@ import {
 import { appTheme, newWalletDraft, saveGeneratedWallet } from "../state/wallet";
 import { FieldInput, FresnicaButton } from "../ui/components";
 
+/** Exact phrase words only; compact two columns, no fixed-height blank panel. */
+export function MnemonicWordGrid(props:{phrase:string}) {
+  const words=()=>props.phrase.trim().split(/\s+/u).filter(Boolean);
+  return <If when={words().length>0}>
+    <View style={{flexDirection:"row",gap:10,padding:10,borderRadius:14,borderWidth:1,borderColor:appTheme().colors.border}}>
+      <Each of={[0,1]} key={col=>col}>{col=>
+        <View style={{flex:1,minWidth:0,gap:4}}>
+          <Each of={words().slice(col()*Math.ceil(words().length/2),(col()+1)*Math.ceil(words().length/2))
+            .map((word,i)=>({word,index:col()*Math.ceil(words().length/2)+i+1}))} key={row=>row.index}>{row=>
+            <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+              <Text style={{width:24,fontSize:11,color:appTheme().colors.textTertiary,textAlign:"right"}}>{row().index}.</Text>
+              <Text style={{fontSize:14,fontWeight:"600",color:appTheme().colors.textPrimary,flexShrink:1}}>{row().word}</Text>
+            </View>
+          }</Each>
+        </View>
+      }</Each>
+    </View>
+  </If>;
+}
+
 export function GeneratedWalletBackup(props: { draftId: string; onSaved: () => void }) {
   const verification = signal<MnemonicBackupVerificationState>({ kind: "phrase" });
   const answers = signal<readonly string[]>([]);
@@ -17,7 +37,6 @@ export function GeneratedWalletBackup(props: { draftId: string; onSaved: () => v
     const current = newWalletDraft();
     return current?.draftId === props.draftId ? current : null;
   };
-  const words = () => draft()?.phrase.trim().split(/\s+/u) ?? [];
   const positions = () => {
     const state = verification();
     return state.kind === "challenge" ? state.positions : [];
@@ -78,30 +97,12 @@ export function GeneratedWalletBackup(props: { draftId: string; onSaved: () => v
         </View>
       }>
         <Text style={{ color: appTheme().colors.textSecondary }}>{t("accounts.add.backup.body")}</Text>
-        <View style={{ flexDirection: "row", gap: 8, padding: 12, borderRadius: 14, backgroundColor: appTheme().colors.surfaceMuted }}>
-          <Each of={[0, 1]} key={(col) => col}>
-            {(col) => (
-              <View style={{ flex: 1, gap: 6 }}>
-                <Each
-                  of={words().slice(col() * words().length / 2, (col() + 1) * words().length / 2).map(
-                    (word, i) => ({ word, index: col() * words().length / 2 + i + 1 }),
-                  )}
-                  key={(row) => row.index}
-                >
-                  {(row) => (
-                    <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                      <Text style={{ width: 22, fontSize: 11, color: appTheme().colors.textTertiary }}>{row().index}.</Text>
-                      <Text style={{ fontSize: 13, fontWeight: "700", color: appTheme().colors.textPrimary }}>{row().word}</Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            )}
-          </Each>
-        </View>
+        <MnemonicWordGrid phrase={draft()?.phrase??""}/>
         <Text style={{ color: appTheme().colors.textSecondary }}>{t("accounts.backup.useWarning")}</Text>
-        <FresnicaButton label={t("home.backupNow")} onPress={beginVerification} />
-        <FresnicaButton label={t("accounts.backup.later")} variant="secondary" onPress={() => save(true)} />
+        <View style={{flexDirection:"row",gap:10}}>
+          <View style={{flex:1}}><FresnicaButton label={t("accounts.backup.later")} variant="secondary" onPress={()=>save(true)}/></View>
+          <View style={{flex:1}}><FresnicaButton label={t("home.backupNow")} onPress={beginVerification}/></View>
+        </View>
       </If>
       <If when={saveError()}>
         <Text style={{ color: appTheme().colors.negative }}>{t("onboarding.generatedWalletSaveFailed")}</Text>

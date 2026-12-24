@@ -1,5 +1,5 @@
 import {test,expect} from "nsh/test";
-import {createScopedCatalogOwner,decodeCatalogSnapshot,decodeDappDetail,migrateLegacyFavorites,migrateLegacyOrigins,savedCatalogDapp,savedDappListing,uniqueDappByOrigin,toggleSavedDapp,validatedDappDataUri,validDisplayIconUrl,filterDappRows,type CatalogView} from "./scopedDappDirectory";
+import {createScopedCatalogOwner,liveFeaturedDapps,decodeCatalogSnapshot,decodeDappDetail,migrateLegacyFavorites,migrateLegacyOrigins,savedCatalogDapp,savedDappListing,uniqueDappByOrigin,toggleSavedDapp,validatedDappDataUri,validDisplayIconUrl,filterDappRows,type CatalogView} from "./scopedDappDirectory";
 import type {DappCatalogItem,NetworkId} from "../types";
 const one:DappCatalogItem={id:"one",name:"Blend",description:"Lending",category:"DeFi",origin:"https://wallet.example.com",url:"https://wallet.example.com/one"};
 const two:DappCatalogItem={...one,id:"two",name:"Other",url:"https://wallet.example.com/two"};
@@ -45,4 +45,12 @@ test("retired directory A→B→A response cannot overwrite newest; cache fallba
  replies[0]!(snapshot("mainnet",[one]));replies[1]!(snapshot("testnet",[one]));await old;await second;
  expect(views.at(-1)?.entries).toEqual([two]);
  expect(views.at(-1)?.scope).toBe("third");
+});
+
+test("featured preview accepts only exact live listed apps, preserves ranked order, excludes stale/offline and mismatched destination",()=>{
+ const view:CatalogView={scope:"account",network:"mainnet",status:"fresh",entries:[one,two],featured:[two,{...one,url:"https://wallet.example.com/evil"},one],fetchedAtMs:100};
+ expect(liveFeaturedDapps(view,true)).toEqual([two,one]);
+ expect(liveFeaturedDapps({...view,status:"cached"},true)).toEqual([]);
+ expect(liveFeaturedDapps(view,false)).toEqual([]);
+ expect(liveFeaturedDapps({...view,featured:[{...one,url:two.url}]},true)).toEqual([]);
 });

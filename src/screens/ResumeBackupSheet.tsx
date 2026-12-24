@@ -1,10 +1,11 @@
-import { Text, View, effect, signal } from "nsh";
+import { Text, View, cleanup, effect, lifecycle, signal } from "nsh";
 import { beginMnemonicBackupVerification, evaluateMnemonicBackupVerification } from "../core/ref/mnemonicBackupVerificationState";
 import type { MnemonicBackupVerificationState } from "../core/ref/mnemonicBackupVerificationState";
 import { t } from "../i18n";
-import { appLocked, appTheme, backupScreenEpoch, finishVerifiedBackup, getBridge, network, wallets } from "../state/wallet";
+import { appLocked, appTheme, backupScreenEpoch, finishVerifiedBackup, getBridge, network, wallets, walletDisplayName } from "../state/wallet";
+import { MnemonicWordGrid } from "./GeneratedWalletBackup";
 import type { RevealedBackup } from "../types";
-import { BottomSheet, FieldInput, FresnicaButton } from "../ui/components";
+import { AccountIdentityCard, BottomSheet, FieldInput, FresnicaButton } from "../ui/components";
 
 /** Ephemeral, reauthenticated recovery for a saved account. Never selects an account or puts secret material in navigation. */
 export function ResumeBackupSheet(props: { name: string; address: string; onClose: () => void }) {
@@ -14,14 +15,13 @@ export function ResumeBackupSheet(props: { name: string; address: string; onClos
   const challenge = signal<MnemonicBackupVerificationState | null>(null);
   const answers = signal<string[]>([]);
   const error = signal<string | null>(null);
-  const valid = () => !appLocked() && target.epoch === backupScreenEpoch() && network() === target.network &&
+  const valid = () => lifecycle()==="active" && !appLocked() && target.epoch === backupScreenEpoch() && network() === target.network &&
     wallets().some(w => w.name === target.name && w.address === target.address);
 
-  const close = () => {
-    passcode.set(""); phrase.set(""); challenge.set(null); answers.set([]); error.set(null);
-    props.onClose();
-  };
-  effect(() => { if (!valid()) close(); });
+  const clear = () => {passcode.set("");phrase.set("");challenge.set(null);answers.set([]);error.set(null);};
+  const close = () => { clear();props.onClose(); };
+  cleanup(clear);
+  effect(() => { if (!valid()) queueMicrotask(()=>{if(!valid())close();}); });
   const unlock = () => {
     if (!valid()) { close(); return; }
     error.set(null);
@@ -58,8 +58,10 @@ export function ResumeBackupSheet(props: { name: string; address: string; onClos
         </If>
         <If when={!!phrase() && !challenge()}>
           <View style={{ gap: 12 }}>
+            <AccountIdentityCard presentation="field" address={target.address}
+              name={walletDisplayName(wallets().find(w=>w.name===target.name&&w.address===target.address))}/>
             <Text style={{ color: appTheme().colors.textSecondary }}>{t("backup.verify.presentationHint")}</Text>
-            <Text style={{ color: appTheme().colors.textPrimary }}>{phrase()}</Text>
+            <MnemonicWordGrid phrase={phrase()}/>
             <FresnicaButton label={t("backup.verify.start")} onPress={start} />
           </View>
         </If>

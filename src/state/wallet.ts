@@ -401,8 +401,13 @@ export const ledgerReadRevision = signal(0);
 export const accountSyncMode = signal<AccountSyncMode>("paused");
 export const ledgerReadScopeKey = computed(() => ledgerScopeKey(currentLedgerScope()));
 const requestedResources = new Set<string>();
-export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions"> & Partial<Pick<FresnicaBridge,"fetchHistoryPage"|"fetchHistoryOperation"|"fetchHistoryOperationEffects"|"getCachedClaimableBalances"|"getCachedOpenOffers"|"fetchClaimableBalanceById"|"fetchOpenOffersSnapshot"|"fetchClaimableBalancesSnapshot"|"getClaimableEverSeen"|"checkRequestPayer">>;
+export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions"> & Partial<Pick<FresnicaBridge,"fetchHistoryPage"|"fetchHistoryOperation"|"fetchHistoryOperationEffects"|"getCachedClaimableBalances"|"getCachedOpenOffers"|"fetchClaimableBalanceById"|"fetchOpenOffersSnapshot"|"fetchClaimableBalancesSnapshot"|"getClaimableEverSeen"|"checkRequestPayer"|"fetchSendAvailability"|"quoteSwap"|"prepareSwap">>;
 let headlessLedgerTransport:(LedgerReadTransport & Partial<Pick<FresnicaBridge,"submitPreparedPayment"|"preparePayment">>)|null=null;
+let headlessNodeProbe:((net:NetworkId,endpoint:string)=>Promise<string>)|null=null;
+export function installHeadlessNetworkProbe(probe:(net:NetworkId,endpoint:string)=>Promise<string>){
+  if(getBridge().persistent)throw new Error(t("wallet.errNoWallet"));
+  headlessNodeProbe=probe;
+}
 let ledgerReady=false, ledgerBootstrapGeneration=0;
 function ledgerTransport():LedgerReadTransport{return headlessLedgerTransport??getBridge();}
 function ledgerPersistent():boolean{return ledgerReady && (storagePersistent() || !!headlessLedgerTransport);}
@@ -424,6 +429,7 @@ function currentLedgerScope(): LedgerScope | null {
   return w && !w.hidden ? {network:network(),wallet:w.name,address:w.address,endpoint:activeHorizonUrl().replace(/\/$/, "")}:null;
 }
 function clearScopedLedgerData() {
+  retirePreparedAuthority();
   scopeEpoch += 1;
   balanceSnapshot.set(null);
   historyOwner.reset();resetMarketReads();
@@ -483,7 +489,7 @@ export function syncLedgerReadLifecycle() {
   syncLedgerSelection();syncDisplayMediaLifecycle();
 }
 export function retireLedgerReads() { ledgerCoordinator.retire(); }
-export function stopLedgerReadLifecycle() { ++ledgerBootstrapGeneration; ledgerReady=false; ledgerCoordinator.close(); headlessLedgerTransport=null;quoteOwner.close();headlessQuoteRequested=false;stopAccountAvatars(); }
+export function stopLedgerReadLifecycle() { ++ledgerBootstrapGeneration; ledgerReady=false; ledgerCoordinator.close(); headlessLedgerTransport=null;headlessNodeProbe=null;quoteOwner.close();headlessQuoteRequested=false;stopAccountAvatars(); }
 export function isSupersededLedgerRead(error:unknown) { return error instanceof NodeReadError && (error.kind==="superseded" || error.kind==="paused"); }
 function readScope(): LedgerScope {
   const scope=currentLedgerScope();
@@ -510,7 +516,7 @@ function syncLockState(next: SessionLockState): void {
   lockState = next;
   const locked = next.status === "locked";
   if (appLocked() !== locked) {
-    if (locked) { scopeEpoch++;retireLedgerReads();discardBackupScreen();dappGrants.set([]); }
+    if (locked) { retirePreparedAuthority();scopeEpoch++;retireLedgerReads();discardBackupScreen();dappGrants.set([]); }
     appLocked.set(locked);
     if (_bridge) {
       try {
@@ -577,6 +583,7 @@ function currentLockPolicy() {
 }
 
 export function recordAppBackground(atMs: number = Date.now()): void {
+  retirePreparedAuthority();
   retireLedgerReads();
   discardBackupScreen();
   clearSensitiveClipboardNow();
@@ -743,7 +750,7 @@ export async function probeHorizonNode(
   net: NetworkId,
   endpoint: string,
 ): Promise<NodeProbeResult> {
-  const raw = await getBridge().probeHorizonNode(net, endpoint.trim());
+  const raw = await (headlessNodeProbe?headlessNodeProbe(net,endpoint.trim()):getBridge().probeHorizonNode(net,endpoint.trim()));
   const res = JSON.parse(raw) as NodeProbeResult;
   nodeProbeResults.set({
     ...nodeProbeResults(),
@@ -819,6 +826,7 @@ export async function selectHorizonNode(net: NetworkId, endpoint: string): Promi
   networkNodes.set(updated);
   const switchingNetwork = network() !== net;
   if (switchingNetwork) discardBackupScreen();
+  retirePreparedAuthority();
   scopeEpoch += 1;
   network.set(net);
   if (switchingNetwork) {
@@ -1307,10 +1315,12 @@ export async function submitPaymentWithBiometrics(
 export async function submitTrustlineWithBiometrics(
   prepId: string,
   summary: string,
+  reviewAttempt?: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthTrustline"));
+  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthTrustline"),reviewAttempt);
+  if(reviewAttempt&&(reviewAttempt.signal.aborted||!reviewAttempt.isCurrent()))throw new Error(t("wallet.errBioCancelled"));
   const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedTrustlineWithSystemAuthKey(
     network(),
     prepId,
@@ -1422,6 +1432,7 @@ export function selectWallet(name: string): void {
   const before=ledgerScopeKey(currentLedgerScope());
   retireLedgerReads();
   if (name !== selectedWalletName()) discardBackupScreen();
+  retirePreparedAuthority();
   scopeEpoch += 1;
   setWalletDefault(target);
   clearHomeSubModes();
@@ -1445,6 +1456,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   if (network() === next) return;
   retireLedgerReads();
   discardBackupScreen();
+  retirePreparedAuthority();
   scopeEpoch += 1;
   network.set(next);
   dappDirectoryOwner.retire();resetDappIconDisplay();recentDappUnavailable.set(false);
@@ -1645,6 +1657,7 @@ export function setCustomEndpoints(horizonUrl: string, rpcUrl: string): NetworkC
   const cfg = JSON.parse(
     getBridge().setCustomEndpoints(network(), horizonUrl.trim(), rpcUrl.trim()),
   ) as NetworkConfigInfo;
+  retirePreparedAuthority();scopeEpoch++;
   networkConfig.set(cfg);
   logEvent("network", `Custom endpoints updated for ${network()}`);
   retireLedgerReads();
@@ -1654,7 +1667,9 @@ export function setCustomEndpoints(horizonUrl: string, rpcUrl: string): NetworkC
 }
 
 export function setMainnetWriteAllowed(enabled: boolean): boolean {
+  const previous=mainnetWriteEnabled();
   const ok = getBridge().setMainnetWriteEnabled(enabled);
+  if(previous!==ok){retirePreparedAuthority();scopeEpoch++;}
   mainnetWriteEnabled.set(ok);
   refreshNetworkConfig();
   logEvent("security", `Mainnet write gate -> ${ok}`, ok ? "warn" : "info");
@@ -1944,6 +1959,7 @@ async function changeProtection(
       ? bridge.reprotectWalletPasscode(net, selectedWallet()?.name ?? "", current, next, confirmation, shortRiskAccepted)
       : bridge.migrateLegacyAppPassphrase(JSON.stringify(current), next, confirmation, shortRiskAccepted);
     if (!ok) return false;
+    retirePreparedAuthority();
     scopeEpoch += 1;
     const oldDraft = newWalletDraft()?.draftId;
     if (oldDraft) discardNewWalletDraft(oldDraft);
@@ -2061,6 +2077,25 @@ export async function checkRequestPayer(wallet:WalletSummary,intent:ParsedSep7Ur
   }catch{return "lookup-failed";}
 }
 
+
+export type SendAvailability=Readonly<{maxAmount:string;canPayFee:boolean;feeStroops:number;baseReserveStroops:number;fetchedAtMs:number;network:NetworkId;source:string;asset:string}>;
+/** Fresh exact payer/asset/node availability. Never advertise cached/estimated
+ * fees or a balance returned after account, node or form selection changed. */
+export async function fetchSendAvailability(asset:string,isCurrent:()=>boolean=()=>true):Promise<SendAvailability>{
+  const requested=asset.trim();
+  return scopedLedgerRead("send-availability",async scope=>{
+    const b=ledgerTransport();
+    if(!isCurrent()||!b.fetchSendAvailability)throw new NodeReadError("superseded");
+    const raw=await b.fetchSendAvailability(scope.network as NetworkId,scope.wallet,scope.address,requested);
+    const v=JSON.parse(raw) as SendAvailability;
+    if(!isCurrent())throw new NodeReadError("superseded");
+    if(v.network!==scope.network||v.source!==scope.address||v.asset!==requested||
+       !/^(?:0|[1-9]\d*)(?:\.\d{1,7})?$/.test(v.maxAmount)||typeof v.canPayFee!=="boolean"||
+       !Number.isSafeInteger(v.feeStroops)||v.feeStroops<=0||!Number.isSafeInteger(v.baseReserveStroops)||v.baseReserveStroops<=0||
+       !Number.isSafeInteger(v.fetchedAtMs)||v.fetchedAtMs<=0)throw new NodeReadError("superseded");
+    return Object.freeze(v);
+  });
+}
 
 export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
   const scope=currentLedgerScope();const observation=await readHorizonSnapshot(opts);if(scope&&(opts?.force||observation))await refreshOtherLedgerModels(scope);
@@ -2335,6 +2370,12 @@ export async function fundSelectedTestnetAccount(): Promise<void> {
 // source; the UI must not accidentally authorize an old account's ID.
 type PreparationOwner=Readonly<{scope:LedgerScope;key:string;epoch:number}>;
 const preparationOwners=new Map<string,PreparationOwner>();
+/** A real background/lock/scope/protection transition is distinct from
+ * an inactive OS authentication window. Retire both UI and native authority. */
+function retirePreparedAuthority(){
+  preparationOwners.clear();
+  try{_bridge?.retirePreparedAuthority();}catch{/* no bridge in pre-bootstrap/headless */}
+}
 function capturePreparationOwner():PreparationOwner {
   const scope=currentLedgerScope();
   if(!scope||appLocked()||lifecycle()==="background")throw new Error(t("passphrase.review.expired"));
@@ -2468,7 +2509,8 @@ export async function quoteSwapOp(
   const endpoint = networkConfig()?.horizonUrl;
   const epoch = scopeEpoch;
   if (!w?.protected || appLocked()) throw new Error(t("wallet.errNoWallet"));
-  const raw = await getBridge().quoteSwap(
+  const b=ledgerTransport();if(!b.quoteSwap)throw new Error(t("swap.error.general"));
+  const raw = await b.quoteSwap(
     net,
     w.name,
     sourceAsset.trim(),
@@ -2517,7 +2559,8 @@ export async function prepareSwapOp(
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const owner=capturePreparationOwner();
-  const raw = await getBridge().prepareSwap(
+  const b=ledgerTransport();if(!b.prepareSwap)throw new Error(t("swap.error.general"));
+  const raw = await b.prepareSwap(
     owner.scope.network as NetworkId,
     w.name,
     sendAsset.trim(),

@@ -114,7 +114,7 @@ export function OperationDetailsScreen() {
       <If when={failed()&&scoped()}><FresnicaButton label={t("common.refresh")} onPress={()=>void refresh()}/></If>
     </View>}>
       {e=><View style={{flex:1}}>
-        <Scroll style={{flex:1}}>
+        <Scroll style={{flex:1}} refreshing={loading()} onRefresh={()=>void refresh()}>
           <View style={{padding:16,paddingBottom:24,gap:14}}>
             <View style={{alignItems:"center",gap:8,paddingVertical:14}}>
               <AppIcon name={status()==="failed"?"circleAlert":"arrowLeftRight"} size={34} color={appTheme().colors.actionPrimary}/>

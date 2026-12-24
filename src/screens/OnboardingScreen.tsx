@@ -121,7 +121,7 @@ export function OnboardingScreen(props: {
 
   effect(() => {
     if (lifecycle() === "background") queueMicrotask(() => {
-      if (lifecycle() === "background") protection.reset();
+      if (lifecycle() === "background") {protection.reset();phraseInput.set("");secretInput.set("");importScan.set(null);}
     });
   });
   cleanup(protection.reset);
@@ -156,6 +156,7 @@ export function OnboardingScreen(props: {
     <View style={{ gap: 18 }}>
       <QrScannerSheet
         sensitive
+        allowSensitiveGallery={true}
         open={importScan() !== null && importScan() === method()}
         onClose={() => importScan.set(null)}
         onDecoded={acceptImportScan}

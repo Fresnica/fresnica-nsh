@@ -1,3 +1,5 @@
+import {hasStructuredOfferReview,offerReviewRows,offerReviewSummary} from "../core/offerReviewPresentation";
+import {authorizationErrorText} from "../core/transactionErrorPresentation";
 import { t } from "../i18n";
 import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
 import {
@@ -136,6 +138,7 @@ export function MarketsScreen() {
   function currentOfferReview(prep:NonNullable<ReturnType<typeof offerPrep>>) {
     // An automatic account refresh may invalidate the displayed cancellation
     // facts. Never authorize a stale order or an order that disappeared.
+    if(!hasStructuredOfferReview(prep.review))return false;
     const expected=prep.expectedOrder;
     return !expected || (freshOrders() && sameOpenOrder(openOffers().find(row=>row.offerId===expected.offerId),expected));
   }
@@ -150,9 +153,9 @@ export function MarketsScreen() {
       if(revision!==offerDraftRevision||toolTab()!=="sdex"||scope!==signingReviewContext("markets"))return;
       if(!freshOrders()||!sameOpenOrder(openOffers().find(item=>item.offerId===id),row)||!sameOpenOrder(prep.review.openOffer,row))throw new Error(t("market.error.offer_state_changed"));
       const authorization=bindReviewAuthorization("markets",scope,prep.review);
-      if(!authorization)throw new Error(t("passphrase.review.expired"));
+      if(!authorization||!hasStructuredOfferReview(prep.review))throw new Error(t("passphrase.review.expired"));
       offerPrep.set({...prep,authorization,normalizedPrice:offerDisplayPrice({n:row.price_n!,d:row.price_d!},row.selling,row.buying),reviewedNetwork,expectedOrder:row});
-    }catch(error){if(revision===offerDraftRevision&&scope===signingReviewContext("markets"))errMsg.set(error instanceof Error?error.message:String(error));}
+    }catch(error){if(revision===offerDraftRevision&&scope===signingReviewContext("markets"))errMsg.set(authorizationErrorText(error,t,"market"));}
     finally{if(!disposed)busy.set(false);}
   }
 
@@ -166,7 +169,7 @@ export function MarketsScreen() {
       const value=await loadOrderBook(baseAsset(),counterAsset());
       if(!disposed && ticket===bookTicket && marketKey()===key) orderBook.set(value);
     }catch(err){
-      if(!silent && !disposed && ticket===bookTicket && marketKey()===key && !isSupersededLedgerRead(err)) errMsg.set(err instanceof Error?err.message:String(err));
+      if(!silent && !disposed && ticket===bookTicket && marketKey()===key && !isSupersededLedgerRead(err)) errMsg.set(authorizationErrorText(err,t,"market"));
     }finally{if(!silent && bookManual===ticket && !disposed){bookManual=0;busy.set(false);}}
   };
   const handleLoadTrades=async(silent=false)=>{
@@ -177,7 +180,7 @@ export function MarketsScreen() {
       const value=await fetchPairTrades(baseAsset(),counterAsset());
       if(!disposed && ticket===tradesTicket && marketKey()===key) pairTrades.set(value);
     }catch(err){
-      if(!silent && !disposed && ticket===tradesTicket && marketKey()===key && !isSupersededLedgerRead(err))errMsg.set(err instanceof Error?err.message:String(err));
+      if(!silent && !disposed && ticket===tradesTicket && marketKey()===key && !isSupersededLedgerRead(err))errMsg.set(authorizationErrorText(err,t,"market"));
     }finally{if(!silent && tradesManual===ticket && !disposed){tradesManual=0;busy.set(false);}}
   };
   let previousMarketKey="", previousRevision=-1, refreshPending=false;
@@ -221,7 +224,7 @@ export function MarketsScreen() {
       const prep = await prepareOfferOp(side, base, counter, amount, price);
       if (revision !== offerDraftRevision || toolTab() !== "sdex") return;
       const authorization = bindReviewAuthorization("markets", scope, prep.review);
-      if (!authorization) throw new Error(t("passphrase.review.expired"));
+      if (!authorization||!hasStructuredOfferReview(prep.review)) throw new Error(t("passphrase.review.expired"));
       let normalizedPrice: string | null = null;
       try {
         normalizedPrice = offerDisplayPrice(rationalPrice(price), base.split(":")[0] ?? "BASE", counter.split(":")[0] ?? "QUOTE");
@@ -229,7 +232,7 @@ export function MarketsScreen() {
       offerPrep.set({ ...prep, authorization, normalizedPrice, reviewedNetwork });
     } catch (err) {
       if (revision === offerDraftRevision && signingReviewContext("markets") === scope) {
-        errMsg.set(err instanceof Error ? err.message : String(err));
+        errMsg.set(authorizationErrorText(err,t,"market"));
       }
     } finally {
       busy.set(false);
@@ -240,9 +243,9 @@ export function MarketsScreen() {
     if (offerPrep() !== prep || signingReviewContext("markets") !== prep.authorization.scope) return;
     offerPrep.set(null);
     void loadOrders();
-    txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res, network: prep.reviewedNetwork });
+    txResult.set({ title: t("markets.offerSubmitted"), summary: offerReviewSummary(prep.review,t), res, network: prep.reviewedNetwork });
   };
-  const offerAuthorization = createTransactionAuthorization({
+  const offerAuthorization = createTransactionAuthorization({formatError:error=>authorizationErrorText(error,t,"market"),
     route: "markets",
     retireOnBackground: true,
     review: offerPrep,
@@ -252,10 +255,10 @@ export function MarketsScreen() {
     setError: (value) => errMsg.set(value),
     retire: () => offerPrep.set(null),
     useBiometrics: async (prep, attempt) => {
-      showOfferSubmission(prep, await submitOfferWithBiometrics(prep.prepId, prep.review.summary, attempt));
+      showOfferSubmission(prep, await submitOfferWithBiometrics(prep.prepId, offerReviewSummary(prep.review,t), attempt));
     },
     usePassphrase: async (prep, passphrase) => {
-      showOfferSubmission(prep, await submitOfferOp(prep.prepId, passphrase, prep.review.summary));
+      showOfferSubmission(prep, await submitOfferOp(prep.prepId, passphrase, offerReviewSummary(prep.review,t)));
     },
   });
 
@@ -265,7 +268,7 @@ export function MarketsScreen() {
     try {
       contractInfo.set(await inspectContractAbi(contractId()));
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      errMsg.set(authorizationErrorText(err,t,"market"));
     } finally {
       busy.set(false);
     }
@@ -281,7 +284,7 @@ export function MarketsScreen() {
       outputMsg.set(`SEP-53 signature: ${sig.signature}`);
     } catch (err) {
       passcode.set("");
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      errMsg.set(authorizationErrorText(err,t,"market"));
     }
   };
 
@@ -293,7 +296,7 @@ export function MarketsScreen() {
       sep53Result.set(sig);
       outputMsg.set(`SEP-53 signature: ${sig.signature}`);
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      errMsg.set(authorizationErrorText(err,t,"market"));
     }
   };
 
@@ -519,11 +522,11 @@ export function MarketsScreen() {
                     <ReviewDetails
                       title={t("markets.offerReview")}
                       rows={[
-                        { label: t("common.summary"), value: prep().review.summary },
+                        ...offerReviewRows(prep().review,t),
                         ...(prep().normalizedPrice ? [{ label: t("markets.normalizedPrice"), value: prep().normalizedPrice! }] : []),
                         { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
                         { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
-                        { label: t("account.network"), value: prep().review.network },
+                        { label: t("account.network"), value: t(prep().review.network==="mainnet"?"network.mainnetFull":"network.testnetFull") },
                       ]}
                     />
                     <If when={!currentOfferReview(prep())}>

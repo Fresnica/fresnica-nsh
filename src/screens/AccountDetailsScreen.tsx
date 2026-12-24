@@ -1,9 +1,15 @@
 import { exactWallet, type WalletTarget } from "../core/accountManagement";
-import { Scroll, Text, View, computed, cleanup, effect, lifecycle, signal } from "nsh";
+import { Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
 import { t } from "../i18n";
-import { activeTab, homeStack, inspectedWalletName } from "../state/navigation";
+import { FresnicaQr } from "fresnica/native";
+import { MnemonicWordGrid } from "./GeneratedWalletBackup";
+import { activeTab, activatePrimaryTab, homeStack, inspectedWalletName, settingsStack } from "../state/navigation";
 import {
   appTheme,
+  appLocked,
+  backupScreenEpoch,
+  clearSensitiveClipboardNow,
+  discreetMode,
   attachWalletMnemonic,
   requiresExistingAppPassphrase,
   protectionErrorText,
@@ -28,6 +34,8 @@ import { AppPassphraseFields, createAppPassphraseFields } from "../ui/AppPassphr
 import { ResumeBackupSheet } from "./ResumeBackupSheet";
 import type { RevealedBackup } from "../types";
 import {
+  AccountIdentity,
+  AccountIdentityCard,
   AccountAvatar,
   BottomSheet,
   CopyAddressButton,
@@ -70,6 +78,46 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const revealOpen = signal(false);
   const revealPasscode = signal("");
   const revealed = signal<RevealedBackup | null>(null);
+  const recoveryQr = signal<string | null>(null);
+  const recoveryCopyStatus = signal(false);
+  const revealDeadline = signal(0);
+  const revealMonotonicDeadline = signal(0);
+  const reviewTab = activeTab();
+  let revealEpoch = -1;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let secretCopied = false;
+  const recoveryContextCurrent = () =>
+    lifecycle() === "active" && !appLocked() && !!targetWallet()?.protected &&
+    activeTab() === reviewTab && (reviewTab === "home" ? homeStack.routes() : settingsStack.routes()).at(-1) === "account-details" &&
+    revealEpoch === backupScreenEpoch();
+  const disclosureCurrent = () => {
+    if (!revealOpen() || !recoveryContextCurrent()) return null;
+    if (Date.now() >= revealDeadline() || performance.now() >= revealMonotonicDeadline()) return null;
+    return revealed();
+  };
+
+  const clearRecovery = () => {
+    if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+    revealDeadline.set(0);
+    revealMonotonicDeadline.set(0);
+    revealPasscode.set("");
+    revealed.set(null);
+    recoveryQr.set(null);
+    recoveryCopyStatus.set(false);
+    if (secretCopied) clearSensitiveClipboardNow();
+    secretCopied = false;
+  };
+  const closeRecovery = () => {
+    clearRecovery();
+    revealOpen.set(false);
+  };
+  cleanup(clearRecovery);
+  effect(() => {
+    if (revealOpen() && !recoveryContextCurrent()) queueMicrotask(() => {
+      if (revealOpen() && !recoveryContextCurrent()) closeRecovery();
+    });
+  });
 
   const attachOpen = signal(false);
   const attachKind = signal<"secret" | "mnemonic">("secret");
@@ -112,13 +160,51 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
   const handleReveal = () => {
     const w = targetWallet();
-    if (!w) return;
+    if (!w || !revealOpen() || !recoveryContextCurrent() || !revealPasscode()) return;
     sheetMsg.set(null);
     try {
-      revealed.set(revealWalletBackup(revealPasscode(), w));
+      const material = revealWalletBackup(revealPasscode(), w);
+      if (!recoveryContextCurrent() || !revealOpen() ||
+          !(material.kind === "mnemonic" ? material.mnemonic?.trim() : material.kind === "secret" && material.secret?.trim())) {
+        clearRecovery();
+        sheetMsg.set(t("recovery.error"));
+        return;
+      }
+      clearRecovery();
+      revealDeadline.set(Date.now() + 60_000);
+      revealMonotonicDeadline.set(performance.now() + 60_000);
+      revealed.set(material);
+      expiryTimer = setTimeout(() => clearRecovery(), 60_000);
+    } catch {
       revealPasscode.set("");
-    } catch (err) {
-      sheetMsg.set(String(err));
+      sheetMsg.set(t("passphrase.prompt.incorrect"));
+    }
+  };
+  const copyRecoveryMaterial = async () => {
+    const material = disclosureCurrent();
+    if (!material) return;
+    const secret = material.kind === "mnemonic" ? material.mnemonic : material.secret;
+    if (!secret) return;
+    try {
+      secretCopied = true;
+      await copySecretWithAutoClear(secret);
+      if (disclosureCurrent() === material) recoveryCopyStatus.set(true);
+      else clearSensitiveClipboardNow();
+    } catch {
+      if (disclosureCurrent() === material) sheetMsg.set(t("recovery.error"));
+    }
+  };
+  const toggleRecoveryQr = () => {
+    if (recoveryQr()) { recoveryQr.set(null); return; }
+    const material = disclosureCurrent();
+    if (material?.kind !== "mnemonic" || !material.mnemonic) return;
+    try {
+      // Native local encoder only: QR contains exactly the phrase, not the account,
+      // derivation details, or a remote URL. Never store or log the reversible URI.
+      const uri = FresnicaQr.generateSvgDataUri(material.mnemonic, 220);
+      if (disclosureCurrent() === material) recoveryQr.set(uri);
+    } catch {
+      sheetMsg.set(t("recovery.error"));
     }
   };
 
@@ -178,34 +264,26 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
           <If when={targetWallet()}>
             {(w) => (
               <View style={{ gap: 18 }}>
-                {/* Centered avatar + name + ghost Rename (1:1 with ref-mobile AccountDetailsScreen) */}
-                <View style={{ alignItems: "center", gap: 8, paddingVertical: 8 }}>
-                  <AccountAvatar address={w().address} size={49} />
-                  <Text
-                    style={{
-                      fontSize: 20,
-                      lineHeight: 26,
-                      fontWeight: "700",
-                      color: appTheme().colors.textPrimary,
-                    }}
-                  >
-                    {walletDisplayName(w())}
-                  </Text>
-                  <FresnicaButton
-                    label={t("account.rename")}
-                    variant="secondary"
-                    compact={true}
-                    onPress={() => {
-                      sheetMsg.set(null);
-                      labelInput.set(w().label ?? "");
-                      renameOpen.set(true);
-                    }}
-                  />
-                </View>
+                {/* Match the reference's shared, vertically centred account identity. */}
+                <GroupedCard>
+                  <View style={{ paddingHorizontal: 16, paddingVertical: 20, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
+                    <View style={{ minWidth: 190, flex: 1 }}>
+                      <AccountIdentity address={w().address} name={walletDisplayName(w())}
+                        avatar={<AccountAvatar address={w().address} size={49} active={selectedWallet()?.name === w().name && !w().hidden} />}
+                        addressContent={<View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          <Text style={{ flex: 1, fontSize: 11, lineHeight: 17, color: appTheme().colors.textPrimary }}>{w().address}</Text>
+                          <CopyAddressButton address={w().address} />
+                        </View>}
+                      />
+                    </View>
+                    <FresnicaButton label={t("account.rename")} variant="ghost" compact={true}
+                      onPress={() => { sheetMsg.set(null); labelInput.set(w().label ?? ""); renameOpen.set(true); }} />
+                  </View>
+                </GroupedCard>
 
                 {/* Info Card: Identity / Access / Network / Visibility + Copy address */}
                 <GroupedCard>
-                  <InfoRow label={t("account.identity")} value={t("account.classic")} />
+                  <InfoRow label={t("account.identity")} value={w().address.startsWith("C") ? t("accounts.select.kind.contract") : t("account.classic")} />
                   <If when={!w().protected}>
                     <InfoRow label={t("account.access")} value={t("common.readOnly")} />
                   </If>
@@ -216,28 +294,8 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <InfoRow
                     label={t("account.visibility")}
                     value={w().hidden ? t("account.hidden") : t("account.visible")}
+                    last={true}
                   />
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                      paddingHorizontal: 14,
-                      paddingVertical: 10,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        flex: 1,
-                        fontSize: 12,
-                        lineHeight: 17,
-                        color: appTheme().colors.textSecondary,
-                      }}
-                    >
-                      {w().address}
-                    </Text>
-                    <CopyAddressButton address={w().address} />
-                  </View>
                 </GroupedCard>
 
                 {/* Wallet actions (visible accounts only): Send & Manage assets side-by-side */}
@@ -250,9 +308,10 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                       <View style={{ flex: 1 }}>
                         <FresnicaButton
                           label={t("home.send")}
+                          disabled={!w().protected}
                           onPress={() => {
                             if (!ensureSelectedTarget()) return;
-                            activeTab.set("home");
+                            activatePrimaryTab("home");
                             homeStack.setRoutes(["home", "send-form"]);
                           }}
                         />
@@ -263,7 +322,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                           variant="secondary"
                           onPress={() => {
                             if (!ensureSelectedTarget()) return;
-                            activeTab.set("home");
+                            activatePrimaryTab("home");
                             homeStack.setRoutes(["home", "manage-assets"]);
                           }}
                         />
@@ -307,7 +366,8 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         variant="secondary"
                         onPress={() => {
                           sheetMsg.set(null);
-                          revealed.set(null);
+                          clearRecovery();
+                          revealEpoch = backupScreenEpoch();
                           revealOpen.set(true);
                         }}
                       />
@@ -346,8 +406,10 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <FresnicaButton
                     label={t("account.removeFromDevice")}
                     variant="danger"
+                    disabled={isWalletBackupDeferred(w().name)}
                     onPress={() => { sheetMsg.set(null); deleteTarget.set({ name: w().name, address: w().address, network: w().network }); }}
                   />
+                  <If when={isWalletBackupDeferred(w().name)}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.backup.beforeDelete")}</Text></If>
                 </View>
               </View>
             )}
@@ -362,56 +424,66 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
         <FresnicaButton label={t("common.save")} onPress={handleRename} />
       </BottomSheet>
 
-      {/* Reveal Recovery Phrase / Secret Key Sheet */}
+      {/* Revelation lives in the same independently protected Android window.
+          iOS cannot prevent screenshots; never claim that it can. */}
       <BottomSheet
         sensitive={true}
         open={revealOpen()}
-        title={t("account.revealSecretKey")}
-        onClose={() => {
-          revealPasscode.set("");
-          revealed.set(null);
-          revealOpen.set(false);
-        }}
+        title={t("recovery.title")}
+        onClose={closeRecovery}
       >
-        <If
-          when={revealed()}
-          else={
-            <View style={{ gap: 12 }}>
-              <FieldInput
-                label={t("common.passcode")}
-                placeholder="••••••"
-                value={revealPasscode()}
-                masked={true}
-                onChange={(v) => revealPasscode.set(v)}
-              />
-              <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-              <FresnicaButton label={t("common.confirm")} onPress={handleReveal} />
-            </View>
-          }
-        >
-          {(r) => (
-            <View style={{ gap: 12 }}>
-              <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                {r().mnemonic || r().secret || ""}
-              </Text>
-              <FresnicaButton
-                label={t("common.copy")}
-                variant="secondary"
-                onPress={() => {
-                  const val = r().mnemonic || r().secret || "";
-                  if (val) copySecretWithAutoClear(val);
-                  statusBanner.set(t("common.copied"));
-                }}
-              />
-              <FresnicaButton
-                label={t("common.done")}
-                onPress={() => {
-                  revealed.set(null);
-                  revealOpen.set(false);
-                }}
-              />
-            </View>
-          )}
+        <If when={revealOpen() && recoveryContextCurrent()}>
+          <View style={{ gap: 12 }}>
+            <If when={targetWallet()}>{w => (
+              <AccountIdentityCard presentation="field" address={w().address}
+                name={discreetMode() && walletDisplayName(w()).includes(w().address) ? t("accounts.defaultLabel") : walletDisplayName(w())}
+                showAddress={!discreetMode()} />
+            )}</If>
+            <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.warning")}</Text>
+            <If when={platform.os === "ios"}><Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.capture.iosScreenshot")}</Text></If>
+            <If when={disclosureCurrent()} else={
+              <View style={{ gap: 12 }}>
+                <FieldInput label={t("common.passcode")} placeholder="••••••" value={revealPasscode()} masked={true}
+                  onChange={v => revealPasscode.set(v)} />
+                <FresnicaButton label={t("common.confirm")} disabled={!revealPasscode()} onPress={handleReveal} />
+              </View>
+            }>
+              {r => (
+                <View style={{ gap: 12 }}>
+                  <If when={r().kind === "mnemonic"} else={
+                    <View style={{ borderWidth: 1, borderColor: appTheme().colors.border, borderRadius: 14, padding: 12 }}>
+                      <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>{r().secret ?? ""}</Text>
+                    </View>
+                  }>
+                    <MnemonicWordGrid phrase={r().mnemonic ?? ""} />
+                  </If>
+                  <FresnicaButton label={t(r().kind === "mnemonic" ? "recovery.copyPhrase" : "recovery.copy")} variant="secondary"
+                    onPress={() => void copyRecoveryMaterial()} />
+                  <If when={r().kind === "mnemonic"}>
+                    <FresnicaButton label={t(recoveryQr() ? "recovery.qr.hide" : "recovery.qr.show")} variant="secondary" onPress={toggleRecoveryQr} />
+                    <If when={recoveryQr()}>{qr => (
+                      <View style={{ alignItems: "center", gap: 8 }}>
+                        <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.qr.warning")}</Text>
+                        <View style={{ padding: 14, backgroundColor: "#FFFFFF", borderRadius: 12 }}>
+                          <Image accessibilityLabel={t("recovery.qr.label")} src={qr()} style={{ width: 220, height: 220 }} />
+                        </View>
+                      </View>
+                    )}</If>
+                    <If when={r().index !== undefined || Boolean(r().language)}>
+                      <View style={{ gap: 4 }}>
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>{t("recovery.details")}</Text>
+                        <If when={r().index !== undefined}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("accounts.add.import.mnemonicIndex")}: {r().index}</Text></If>
+                        <If when={r().language}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.details.language")}: {r().language}</Text></If>
+                      </View>
+                    </If>
+                  </If>
+                  <If when={recoveryCopyStatus()}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.copied")}</Text></If>
+                  <FresnicaButton label={t("common.done")} onPress={closeRecovery} />
+                </View>
+              )}
+            </If>
+            <If when={sheetMsg()}>{m => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
+          </View>
         </If>
       </BottomSheet>
 

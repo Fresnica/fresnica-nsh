@@ -1,5 +1,6 @@
+import {paymentOperationLabel,paymentResultSummary} from "../core/swapReviewPresentation";
 import { Share } from "nsh-extra";
-import { Scroll, Text, View, effect, lifecycle, signal } from "nsh";
+import { Scroll, Text, View, cleanup, effect, lifecycle, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t, tFmt } from "../i18n";
 import { reviewAuthorizationRemaining, type ReviewAuthorizationStamp } from "../core/reviewAuthorization";
@@ -9,13 +10,14 @@ import {
   TransactionAuthorizationSheet,
 } from "../ui/TransactionAuthorization";
 import { resolveRequestSendPrefill } from "../core/requestSendPrefill";
-import { computeMaxSpendableAmount, parseStroopsExact } from "../core/nativeBalanceBreakdown";
+import { parseStroopsExact } from "../core/nativeBalanceBreakdown";
 import { acceptedRequestSendPrefill, homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
-  activeHorizonUrl,
   addContact,
-  balanceLoading,
+  fetchSendAvailability,
+  ledgerReadRevision,
+  type SendAvailability,
   ledgerReadScopeKey,
   refreshHorizon,
   wallets,
@@ -44,7 +46,7 @@ import type { BalanceSnapshot, PaymentMemoType, PaymentReview, SubmitResult } fr
 import { contactFromPaymentReview, contactMatchesReview, contactMemoType, SendAccountPicker } from "../ui/SendAccountPicker";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
-  AccountAvatar,
+  AccountIdentityCard,
   AmountHeroBox,
   AppIcon,
   BottomSheet,
@@ -121,43 +123,52 @@ export function SendScreen() {
     return candidate && !wallets().some(w => w.address === candidate.address) &&
       !contacts().some(c => contactMatchesReview(c, candidate)) && !busy() ? candidate : null;
   };
-  const freshBalance = () => selectedWallet()?.protected
-    ? currentSendBalance(balanceSnapshot(), selectedWallet()?.address, activeHorizonUrl(), paymentAsset().trim(), balanceLoading())
-    : null;
-  let lastReadScope = "";
-  effect(() => {
-    const scope = ledgerReadScopeKey();
-    if (!scope || scope === lastReadScope) return;
-    lastReadScope = scope;
-    queueMicrotask(() => {
-      if (scope === ledgerReadScopeKey() && lifecycle() === "active") void refreshHorizon({ force: true }).catch(() => undefined);
-    });
-  });
-  const computeMaxAmount = (): string | null => {
-    const snap = freshBalance();
-    if (!snap) return null;
-    const id = paymentAsset().trim();
-    const assetEntry = snap.assets.find((a) => a.identity === id);
-    const bal = id.toUpperCase() === "XLM" ? snap.xlmBalance : (assetEntry?.balance ?? "0");
-    return computeMaxSpendableAmount(
-      id,
-      bal,
-      assetEntry?.sellingLiabilities,
-      snap.subentryCount,
-      snap.numSponsoring,
-      snap.numSponsored,
-    );
+  const availability = signal<{key:string;status:"loading"|"failed"|"ready";value?:SendAvailability}>({key:"",status:"loading"});
+  const readKey=()=>JSON.stringify([ledgerReadScopeKey(),walletSigningEpoch(),paymentAsset().trim(),ledgerReadRevision(),lifecycle(),selectedWallet()?.protected]);
+  let availabilityAttempt=0, disposed=false;
+  cleanup(()=>{disposed=true;++availabilityAttempt;});
+  const freshAvailability=()=>{
+    const value=availability();
+    return value.key===readKey()&&value.status==="ready"&&lifecycle()==="active"?value.value:undefined;
   };
-
-  const canContinue = () => {
-    const snap = freshBalance(), quantity = parseStroopsExact(amount());
-    if (!snap || quantity <= 0n) return false;
-    const id = paymentAsset().trim(), entry = snap.assets.find(a => a.identity === id);
-    const upperBound = parseStroopsExact(id === "XLM" ? snap.xlmBalance : entry?.balance)
-      - parseStroopsExact(entry?.sellingLiabilities);
-    // Native preparation remains authoritative for reserve, current fee and
-    // destination eligibility; never make a fixed UI estimate a protocol rule.
-    return quantity <= upperBound && parseStroopsExact(snap.xlmBalance) > 0n;
+  const isChecking=()=>availability().key!==readKey()||availability().status==="loading";
+  const refreshAvailability=async(fillMax=false)=>{
+    const key=readKey(),asset=paymentAsset().trim(),startAmount=amount();
+    const attempt=++availabilityAttempt;
+    const current=()=>!disposed&&attempt===availabilityAttempt&&key===readKey()&&lifecycle()==="active";
+    if(!current()||!selectedWallet()?.protected){availability.set({key,status:"failed"});return;}
+    availability.set({key,status:"loading"});
+    try{
+      const value=await fetchSendAvailability(asset,current);
+      if(!current())return;
+      availability.set({key,status:"ready",value});
+      if(fillMax&&amount()===startAmount&&value.canPayFee)amount.set(value.maxAmount);
+    }catch{if(current())availability.set({key,status:"failed"});}
+  };
+  let lastReadScope="";
+  effect(()=>{
+    const scope=ledgerReadScopeKey();
+    if(!scope||scope===lastReadScope)return;
+    lastReadScope=scope;
+    queueMicrotask(()=>{if(scope===ledgerReadScopeKey()&&lifecycle()==="active")void refreshHorizon({force:true}).catch(()=>undefined);});
+  });
+  // Initial partial form, and one owner for exact account/network/asset
+  // balance, ledger reserve and current fee. Retry on an authoritative
+  // snapshot arrival after the node gets healthy; late replies are retired.
+  let lastReadInput="";
+  effect(()=>{
+    const key=readKey(), observedAt=balanceSnapshot()?.fetchedAtMs;
+    const input=JSON.stringify([key,observedAt]);
+    if(lastReadInput===input)return;
+    lastReadInput=input;
+    const scheduled=++availabilityAttempt;
+    queueMicrotask(()=>{if(!disposed&&scheduled===availabilityAttempt&&key===readKey())void refreshAvailability();});
+  });
+  const computeMaxAmount=()=>freshAvailability()?.canPayFee?freshAvailability()!.maxAmount:null;
+  const canContinue=()=>{
+    const value=freshAvailability(),quantity=parseStroopsExact(amount());
+    if(!value?.canPayFee || quantity <= 0n) return false;
+    return quantity <= parseStroopsExact(value.maxAmount);
   };
 
   const memoHint = (kind: PaymentMemoType): string => {
@@ -182,14 +193,7 @@ export function SendScreen() {
     return null;
   };
 
-  const selectedAssetBalance = () => {
-    const id = paymentAsset().trim();
-    const snap = freshBalance();
-    if (!snap) return null;
-    if (id.toUpperCase() === "XLM") return snap.xlmBalance;
-    const hit = snap.assets.find((a) => a.identity === id);
-    return hit?.balance ?? null;
-  };
+  const selectedAssetBalance = () => freshAvailability()?.maxAmount??null;
 
   const applyRecipient = (address: string, value?: string | null, kind: PaymentMemoType = "text") => {
     paymentRequestNetwork = undefined;
@@ -327,12 +331,12 @@ export function SendScreen() {
     setError: (value) => reviewError.set(value),
     retire: () => paymentPrep.set(null),
     useBiometrics: async (prep, attempt) => {
-      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
+      const summary = paymentResultSummary(prep.review,t);
       const res = await submitPaymentWithBiometrics(prep.prepId, summary, attempt);
       showSubmission(prep, summary, res);
     },
     usePassphrase: async (prep, passphrase) => {
-      const summary = `${prep.review.operation} ${prep.review.amount} ${prep.review.asset} -> ${shortAddress(prep.review.destination)}`;
+      const summary = paymentResultSummary(prep.review,t);
       const res = await submitPaymentOp(prep.prepId, passphrase, summary);
       showSubmission(prep, summary, res);
     },
@@ -362,30 +366,16 @@ export function SendScreen() {
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
           <If when={selectedWallet()}>
-            {(w) => (
-              <ListRow
-                leading={<AccountAvatar address={w().address} size={34} />}
-                title={walletDisplayName(w())}
-                subtitle={shortAddress(w().address)}
-                trailing={
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <If when={showNetworkBadge()}>
-                      <StatusPill
-                        label={networkBadgeLabel()}
-                        tone={network() === "mainnet" ? "warning" : "primary"}
-                      />
-                    </If>
-                    <If when={visibleWallets().filter((x) => x.protected).length > 1}>
-                      <AppIcon name="chevronDown" size={16} color={appTheme().colors.textSecondary} />
-                    </If>
-                  </View>
-                }
-                last={true}
-                onPress={() => {
-                  if (visibleWallets().filter((x) => x.protected).length > 1) payerPickerOpen.set(true);
-                }}
-              />
-            )}
+            {(w) => <View style={{gap:6}}>
+              <SectionTitle title={t("send.review.from")}/>
+              <AccountIdentityCard presentation="field" address={w().address} name={walletDisplayName(w())}
+                showAddress={!discreetMode()}
+                trailing={<View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+                  <If when={showNetworkBadge()}><StatusPill label={networkBadgeLabel()} tone={network()==="mainnet"?"warning":"primary"}/></If>
+                  <If when={visibleWallets().filter(x=>x.protected).length>1}><AppIcon name="chevronDown" size={16}/></If>
+                </View>}
+                onPress={visibleWallets().filter(x=>x.protected).length>1?()=>payerPickerOpen.set(true):undefined}/>
+            </View>}
           </If>
 
           <If
@@ -506,22 +496,22 @@ export function SendScreen() {
                         ? discreetMode()
                           ? t("send.availableMasked")
                           : t("send.availableValue", { amount: selectedAssetBalance()! })
-                        : tFmt(balanceLoading() ? "send.step.checkingBalance" : "send.blocked.loadErrorTitle")}
+                        : tFmt(isChecking() ? "send.step.checkingBalance" : "send.blocked.loadErrorTitle")}
                     </Text>
                     <FresnicaButton
                       label={t("send.max")}
                       variant="ghost"
                       compact={true}
                       disabled={computeMaxAmount() === null}
-                      onPress={() => { const value = computeMaxAmount(); if (value !== null) amount.set(value); }}
+                      onPress={() => { if(computeMaxAmount()!==null)void refreshAvailability(true); }}
                     />
                   </View>
                 }
               />
 
-              <If when={!balanceLoading() && !freshBalance()}>
+              <If when={!isChecking() && !freshAvailability()}>
                 <FresnicaButton label={tFmt("send.step.recheckBalance")} variant="secondary" compact={true}
-                  onPress={() => void refreshHorizon({ force: true }).catch(() => undefined)} />
+                  onPress={() => void refreshAvailability()} />
               </If>
               <If when={requestMessage()}>
                 <FresnicaCard gap={6}>
@@ -616,12 +606,12 @@ export function SendScreen() {
                   identity={prep().assetIdentity}
                   amount={prep().review.amount}
                   code={prep().review.asset}
-                  label={prep().review.operation}
+                  label={paymentOperationLabel(prep().review.operation,t)}
                 />
                 <ReviewDetails
                   title={t("send.reviewTitle")}
                   rows={[
-                    { label: t("common.operation"), value: prep().review.operation },
+                    {label:t("send.review.operation"),value:paymentOperationLabel(prep().review.operation,t)},
                     { label: t("common.amount"), value: `${prep().review.amount} ${prep().review.asset}` },
                     {
                       label: t("send.review.from"), value: shortAddress(prep().review.source),
@@ -632,9 +622,9 @@ export function SendScreen() {
                       onInspect: () => { closeParty(); inspectedParty.set({ prepId: prep().prepId, role: "to" }); },
                     },
                     { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
-                    { label: t("account.network"), value: prep().review.network },
+                    {label:t("account.network"),value:t(prep().review.network==="mainnet"?"network.mainnetFull":"network.testnetFull")},
                     { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
-                    ...(prep().review.memo ? [{ label: "Memo", value: prep().review.memo! }] : []),
+                    ...(prep().review.memo ? [{label:t("send.review.memo"),value:prep().review.memo!}] : []),
                   ]}
                 />
               </View>
@@ -683,9 +673,9 @@ export function SendScreen() {
             />
           </If>
           <If when={step() === "recipient" && !paymentPrep()}>
-            <If when={!balanceLoading() && !freshBalance()}>
+            <If when={!isChecking() && !freshAvailability()}>
               <FresnicaButton label={tFmt("send.step.recheckBalance")} variant="secondary" compact={true}
-                onPress={() => void refreshHorizon({ force: true }).catch(() => undefined)} />
+                onPress={() => void refreshAvailability()} />
             </If>
             <FresnicaButton
               label={busy() ? t("send.preparing") : t("send.preparePayment")}
@@ -722,6 +712,9 @@ export function SendScreen() {
         <If when={partyDetails()}>
           {(party) => (
             <View style={{ gap: 10 }}>
+              <AccountIdentityCard presentation="card" address={party().address}
+                name={walletDisplayName(wallets().find(w=>w.address===party().address)) || (party().contact?contacts().find(c=>contactMatchesReview(c,party().contact!))?.name:undefined) || t(party().role==="from"?"send.review.from":"send.review.to")}
+                showAddress={false}/>
               <PublicAddressField address={party().address} />
               <If when={party().memo}>
                 {(memo) => <Text>{t("send.review.memo")}: {memo()}</Text>}

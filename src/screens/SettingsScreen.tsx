@@ -1,3 +1,4 @@
+import { NetworkSwitchSheet } from "../ui/NetworkSwitchSheet";
 import { AppPassphraseFields, LegacyPassphraseFields, createAppPassphraseFields, createLegacyPassphraseFields } from "../ui/AppPassphraseFields";
 import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
 import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcRelayState, wcSessions } from "../state/walletConnect";
@@ -14,6 +15,7 @@ import {
   accentTheme,
   activityFexShortcut,
   avatarConsentAccepted,
+  isWalletBackupDeferred,
   externalAccountAvatarsEnabled,
   externalTokenImagesEnabled,
   privacyShieldCaps,
@@ -29,7 +31,6 @@ import {
   setThemeModePref,
   themeModePref,
   addContact,
-  addHorizonNode,
   appLockEnabled,
   appTheme,
   autoLockTimeoutSec,
@@ -47,18 +48,11 @@ import {
   lockAppNow,
   network,
   networkConfig,
-  networkNodes,
-  nodeProbeKey,
-  nodeProbeResults,
-  probeHorizonNode,
-  refreshNetworkNodes,
   refreshXlmQuote,
   remoteDappIconsEnabled,
   removeContact,
-  removeHorizonNode,
   revokeDapp,
   sdkVersion,
-  selectHorizonNode,
   moveWallet,
   setAccentTheme,
   setAppLockEnabled,
@@ -87,10 +81,11 @@ import {
   xlmQuoteError,
 } from "../state/wallet";
 import { contactMemoType, memoLabel } from "../ui/SendAccountPicker";
-import type { NetworkId, PaymentMemoType } from "../types";
+import type { PaymentMemoType } from "../types";
 import type { FiatCurrency } from "../state/valuation";
 import type { ThemeAccentId } from "../ui/theme";
 import {
+  AccountIdentity,
   AccountAvatar,
   AppIcon,
   AppSwitchRow,
@@ -293,21 +288,14 @@ export function AccountsSettingsPage() {
                       }}
                       style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12 }}
                     >
-                      <AccountAvatar address={w().address} size={42} />
-                      <View style={{ flex: 1, gap: 3 }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                            {walletDisplayName(w())}
-                          </Text>
-                          <If when={w().hidden}><StatusPill label={t("account.hidden")} tone="neutral" /></If>
-                          <StatusPill
-                            label={w().protected ? t("common.protected") : t("common.readOnly")}
-                            tone={w().protected ? "primary" : "neutral"}
-                          />
-                        </View>
-                        <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-                          {shortAddress(w().address)}
-                        </Text>
+                      <View style={{ flex: 1 }}>
+                        <AccountIdentity address={w().address} name={walletDisplayName(w())} avatarSize={38}
+                          nameAccessory={<View style={{ flexDirection: "row", gap: 4, flexWrap: "wrap" }}>
+                            <If when={w().hidden}><StatusPill label={t("account.hidden")} tone="neutral" /></If>
+                            <If when={!w().protected}><StatusPill label={t("common.readOnly")} tone="neutral" /></If>
+                            <If when={isWalletBackupDeferred(w().name)}><StatusPill label={t("home.backupPendingTitle")} tone="neutral" /></If>
+                          </View>}
+                        />
                       </View>
                       <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
                     </Button>
@@ -687,335 +675,8 @@ export function GeneralSettingsPage() {
   );
 }
 
-function mapNetworkNodeError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes("invalid-endpoint")) return t("network.errInvalid");
-  if (msg.includes("duplicate-node")) return t("network.errDuplicate");
-  if (msg.includes("node-limit")) return t("network.errLimit");
-  if (msg.includes("wrong-network")) return t("network.errWrongNetwork");
-  if (msg.includes("node-unavailable")) return t("network.errUnavailable");
-  if (msg.includes("built-in-node")) return t("network.errBuiltIn");
-  return msg;
-}
-
 export function NetworkSettingsPage() {
-  refreshNetworkNodes();
-  const addNet = signal<NetworkId | null>(null);
-  const endpointInput = signal("");
-  const busy = signal(false);
-  const errMsg = signal<string | null>(null);
-  const addedReady = signal<{ net: NetworkId; endpoint: string } | null>(null);
-  const removeTarget = signal<{ net: NetworkId; endpoint: string } | null>(null);
-  const switchTarget = signal<{ net: NetworkId; endpoint: string } | null>(null);
-
-  const visibleNets = computed<NetworkId[]>(() =>
-    developerMode() ? ["mainnet", "testnet"] : ["mainnet"],
-  );
-
-  const nodesFor = (net: NetworkId): string[] => {
-    const state = networkNodes();
-    if (!state) {
-      return [net === "mainnet" ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org"];
-    }
-    const grp = state[net];
-    return [grp.defaultEndpoint, ...grp.customNodes];
-  };
-
-  const defaultFor = (net: NetworkId): string => {
-    const state = networkNodes();
-    return state
-      ? state[net].defaultEndpoint
-      : net === "mainnet"
-        ? "https://horizon.stellar.org"
-        : "https://horizon-testnet.stellar.org";
-  };
-
-  const activeFor = (net: NetworkId): string => {
-    const state = networkNodes();
-    return state ? state[net].activeEndpoint : defaultFor(net);
-  };
-
-  const healthLabel = (net: NetworkId, endpoint: string): string | null => {
-    const res = nodeProbeResults()[nodeProbeKey(net, endpoint)];
-    if (!res) return null;
-    if (res.status === "reachable") {
-      const ledger = res.latestLedger ? ` · #${res.latestLedger}` : "";
-      return `${t("network.reachable")} · ${res.latencyMs} ms${ledger}`;
-    }
-    if (res.status === "wrong-network") return t("network.wrongNetwork");
-    return t("network.unavailable");
-  };
-
-  const handleProbe = async (net: NetworkId, endpoint: string) => {
-    busy.set(true);
-    errMsg.set(null);
-    try {
-      await probeHorizonNode(net, endpoint);
-    } catch (err) {
-      errMsg.set(mapNetworkNodeError(err));
-    } finally {
-      busy.set(false);
-    }
-  };
-
-  const handleAdd = async () => {
-    const net = addNet();
-    if (!net) return;
-    busy.set(true);
-    errMsg.set(null);
-    try {
-      const added = await addHorizonNode(net, endpointInput());
-      endpointInput.set("");
-      addedReady.set({ net, endpoint: added.endpoint });
-    } catch (err) {
-      errMsg.set(mapNetworkNodeError(err));
-    } finally {
-      busy.set(false);
-    }
-  };
-
-  return (
-    <SettingsPageShell title={t("network.manageTitle")}>
-      <FresnicaCard padding={12} gap={4}>
-        <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>
-          {t("network.sharedNotice")}
-        </Text>
-      </FresnicaCard>
-
-      <If when={addNet() === null && errMsg()}>
-        <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{errMsg()}</Text>
-      </If>
-
-      <Each of={visibleNets()} key={(n) => n}>
-        {(net) => (
-          <View style={{ gap: 8 }}>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingHorizontal: 2,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <View
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: 4,
-                    backgroundColor:
-                      net() === "mainnet" ? appTheme().colors.actionPrimary : appTheme().colors.warning,
-                  }}
-                />
-                <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-                  {net() === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull")}
-                </Text>
-                <If when={network() === net()}>
-                  <StatusPill label={t("network.current")} tone="primary" />
-                </If>
-              </View>
-              <IconButton
-                icon="plus"
-                accessibilityLabel={t("network.addServer")}
-                onPress={() => {
-                  errMsg.set(null);
-                  addedReady.set(null);
-                  endpointInput.set("");
-                  addNet.set(net());
-                }}
-              />
-            </View>
-
-            <GroupedCard>
-              <Each of={nodesFor(net())} key={(ep) => `${net()}:${ep}`}>
-                {(ep) => (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      paddingHorizontal: 14,
-                      paddingVertical: 12,
-                      gap: 10,
-                      borderBottomWidth: 1,
-                      borderBottomColor: appTheme().colors.separatorSubtle,
-                      backgroundColor:
-                        network() === net() && activeFor(net()) === ep()
-                          ? appTheme().colors.actionPrimarySubtle
-                          : appTheme().colors.surface,
-                    }}
-                  >
-                    <Button
-                      accessibilityLabel={ep()}
-                      disabled={busy()}
-                      onPress={() => {
-                        if (!(network() === net() && activeFor(net()) === ep())) {
-                          switchTarget.set({ net: net(), endpoint: ep() });
-                        }
-                      }}
-                      style={{ flex: 1, gap: 3 }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 13,
-                          fontWeight: network() === net() && activeFor(net()) === ep() ? "700" : "500",
-                          color: appTheme().colors.textPrimary,
-                        }}
-                      >
-                        {ep()}
-                      </Text>
-                      <Text style={{ fontSize: 11, color: appTheme().colors.textSecondary }}>
-                        {[
-                          ep() === defaultFor(net()) ? t("network.defaultNode") : t("network.customNode"),
-                          network() === net() && activeFor(net()) === ep() ? t("network.active") : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </Text>
-                      <If when={healthLabel(net(), ep())}>
-                        {(hl) => (
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              color:
-                                nodeProbeResults()[nodeProbeKey(net(), ep())]?.status === "reachable"
-                                  ? appTheme().colors.positive
-                                  : appTheme().colors.negative,
-                            }}
-                          >
-                            {hl()}
-                          </Text>
-                        )}
-                      </If>
-                    </Button>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <IconButton
-                        icon="refreshCw"
-                        size={16}
-                        accessibilityLabel={`Test ${ep()}`}
-                        onPress={() => void handleProbe(net(), ep())}
-                      />
-                      <If when={ep() !== defaultFor(net())}>
-                        <IconButton
-                          icon="trash2"
-                          size={16}
-                          color={appTheme().colors.negative}
-                          accessibilityLabel={`Remove ${ep()}`}
-                          onPress={() => removeTarget.set({ net: net(), endpoint: ep() })}
-                        />
-                      </If>
-                    </View>
-                  </View>
-                )}
-              </Each>
-            </GroupedCard>
-          </View>
-        )}
-      </Each>
-
-      <BottomSheet
-        open={addNet() !== null}
-        title={t("network.addServer")}
-        onClose={() => {
-          addNet.set(null);
-          addedReady.set(null);
-          errMsg.set(null);
-        }}
-      >
-        <If
-          when={addedReady()}
-          else={
-            <View style={{ gap: 12 }}>
-              <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
-                {addNet() === "testnet" ? t("network.testnetFull") : t("network.mainnetFull")}
-              </Text>
-              <FieldInput
-                label={t("settings.horizonUrlLabel")}
-                placeholder="https://horizon.example.org"
-                value={endpointInput()}
-                onChange={(v) => endpointInput.set(v)}
-              />
-              <If when={errMsg()}>
-                {(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}
-              </If>
-              <FresnicaButton
-                label={busy() ? t("settings.verifying") : t("network.verifyAndAdd")}
-                disabled={busy() || !endpointInput().trim()}
-                onPress={() => void handleAdd()}
-              />
-            </View>
-          }
-        >
-          {(ready) => (
-            <View style={{ gap: 12 }}>
-              <Text style={{ fontSize: 14, color: appTheme().colors.textPrimary }}>
-                {t("settings.verifiedAdded", { endpoint: ready().endpoint })}
-              </Text>
-              <FresnicaButton
-                label={t("network.switchNow")}
-                onPress={() => {
-                  const r = ready();
-                  addNet.set(null);
-                  addedReady.set(null);
-                  void selectHorizonNode(r.net, r.endpoint);
-                }}
-              />
-              <FresnicaButton
-                label={t("common.done")}
-                variant="secondary"
-                onPress={() => {
-                  addNet.set(null);
-                  addedReady.set(null);
-                }}
-              />
-            </View>
-          )}
-        </If>
-      </BottomSheet>
-
-      <BottomSheet
-        open={switchTarget() !== null}
-        title={t("network.switchConfirm")}
-        onClose={() => switchTarget.set(null)}
-      >
-        <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-          {switchTarget() ? `${switchTarget()!.net.toUpperCase()} · ${switchTarget()!.endpoint}` : ""}
-        </Text>
-        <FresnicaButton
-          label={t("network.switchNow")}
-          onPress={() => {
-            const target = switchTarget();
-            switchTarget.set(null);
-            if (target) void selectHorizonNode(target.net, target.endpoint);
-          }}
-        />
-      </BottomSheet>
-
-      <BottomSheet
-        open={removeTarget() !== null}
-        title={t("network.removeConfirm")}
-        onClose={() => removeTarget.set(null)}
-      >
-        <Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>
-          {removeTarget()?.endpoint ?? ""}
-        </Text>
-        <FresnicaButton
-          label={t("common.delete")}
-          variant="danger"
-          onPress={() => {
-            const target = removeTarget();
-            removeTarget.set(null);
-            if (target) {
-              try {
-                removeHorizonNode(target.net, target.endpoint);
-              } catch (err) {
-                errMsg.set(mapNetworkNodeError(err));
-              }
-            }
-          }}
-        />
-      </BottomSheet>
-    </SettingsPageShell>
-  );
+  return <NetworkSwitchSheet embedded={true} onBack={() => settingsStack.pop()} />;
 }
 
 export function AdvancedSettingsPage() {

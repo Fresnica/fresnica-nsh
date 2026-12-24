@@ -12,6 +12,8 @@ import { FRESNICA_MARK_URI, UNKNOWN_TOKEN_URI, XLM_MARK_DARK_INK_URI, XLM_MARK_L
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
 import { accountAvatarPort } from "../state/accountAvatars";
 import { accountAvatarAddress, type AccountAvatarPort } from "../core/ref/AccountAvatars";
+import { formatPublicAddress } from "../core/ref/formatPublicAddress";
+import { discreetAccountLabel } from "../core/ref/discreetAccountLabel";
 
 export { AppIcon, type AppIconName } from "./icons";
 
@@ -97,6 +99,47 @@ export function AccountAvatar(props: { address: string; size?: number; active?:b
       }}
     />
   );
+}
+
+// Adapted from RN AccountIdentityCard: one centered identity geometry, with an
+// optional caller-owned explicit address row. Hidden addresses never reach
+// visible or accessibility text; the caller keeps copy/reveal consent separate.
+export type AccountIdentityProps = Readonly<{
+  address:string; name:string; avatar?:JSX.Element; avatarSize?:number;
+  showAddress?:boolean; fullAddress?:boolean; addressContent?:JSX.Element;
+  nameAccessory?:JSX.Element; supportingText?:string;
+}>;
+export function AccountIdentity(props:AccountIdentityProps) {
+  const label=()=>props.showAddress===false
+    ? discreetAccountLabel({label:props.name,address:props.address})??t("home.privacy.accountHidden")
+    : props.name.trim()||formatPublicAddress(props.address);
+  return <View style={{flex:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:12}}>
+    {props.avatar??<AccountAvatar address={props.address} size={props.avatarSize??40}/>}
+    <View style={{flex:1,minWidth:0,gap:4}}>
+      <View style={{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:6}}>
+        <Text style={{fontSize:14,lineHeight:20,fontWeight:"700",color:appTheme().colors.textPrimary,flexShrink:1}}>{label()}</Text>
+        {props.nameAccessory}
+      </View>
+      <If when={props.showAddress!==false}>
+        {props.addressContent??<Text accessibilityLabel={props.address} style={{...appTheme().typography.caption,color:appTheme().colors.textSecondary}}>{props.fullAddress?props.address:formatPublicAddress(props.address)}</Text>}
+      </If>
+      <If when={props.supportingText}>{v=><Text style={{...appTheme().typography.caption,color:appTheme().colors.textSecondary}}>{v()}</Text>}</If>
+    </View>
+  </View>;
+}
+export function AccountIdentityCard(props:AccountIdentityProps & Readonly<{
+  presentation?:"field"|"selectable"|"card"; trailing?:JSX.Element; onPress?:()=>void; selected?:boolean; accessibilityLabel?:string;
+}>) {
+  const style=()=>({flexDirection:"row" as const,alignItems:"center" as const,gap:12,
+    paddingHorizontal:props.presentation==="selectable"?4:16,paddingVertical:props.presentation==="selectable"?4:16,
+    minHeight:props.presentation==="selectable"?52:0,borderRadius:14,
+    borderWidth:props.presentation==="field"?1:0,borderColor:appTheme().colors.border,
+    backgroundColor:props.presentation==="selectable"?(props.selected?appTheme().colors.actionPrimarySubtle:"transparent"):appTheme().colors.surfaceMuted});
+  const content=()=> <><AccountIdentity {...props}/>{props.trailing}</>;
+  return <If when={Boolean(props.onPress)} else={<View style={style()}>{content()}</View>}>
+    <Button style={style()} accessibilityLabel={props.showAddress===false?(discreetAccountLabel({label:props.name,address:props.address})??t("home.privacy.accountHidden")):(props.accessibilityLabel??[props.name,props.address,props.supportingText].filter(Boolean).join(", "))}
+      accessibilityState={{selected:props.selected}} onPress={()=>{hapticLight();props.onPress?.();}}>{content()}</Button>
+  </If>;
 }
 
 export function TokenAvatar(props: { identity: string; size?: number }) {

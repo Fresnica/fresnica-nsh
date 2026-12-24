@@ -85,6 +85,13 @@ pub struct PreparedTrustline {
     envelope: TransactionEnvelope,
 }
 
+impl PreparedTrustline {
+    /// Exact on-ledger expiry of the unsigned operation that is reviewed.
+    pub fn expires_at_unix_seconds(&self) -> Option<u64> {
+        crate::transaction::classic_transaction_expiry(&self.envelope)
+    }
+}
+
 impl FresnicaClient {
     pub fn prepare_trustline(
         &self,

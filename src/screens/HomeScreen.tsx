@@ -1,3 +1,4 @@
+import { hasStructuredOfferReview, offerReviewRows } from "../core/offerReviewPresentation";
 import { Clipboard, Image, Scroll, Text, View, computed, signal } from "nsh";
 import { Button } from "nsh/base";
 import { FresnicaQr } from "fresnica/native";
@@ -74,7 +75,7 @@ import {
 } from "../state/wallet";
 import type { CustomTxReview, OfferReview, SubmitResult } from "../types";
 import {
-  AccountAvatar,
+  AccountIdentity,
   AppIcon,
   type AppIconName,
   BottomSheet,
@@ -250,7 +251,7 @@ export function HomeScreen() {
     try {
       const prep = await prepareCancelOfferOp(offerId);
       const authorization = bindReviewAuthorization("home", scope, prep.review);
-      if (!authorization) throw new Error(t("passphrase.review.expired"));
+      if (!authorization || !hasStructuredOfferReview(prep.review)) throw new Error(t("passphrase.review.expired"));
       cancelOfferPrep.set({ ...prep, authorization });
     } catch (err) {
       if (signingReviewContext("home") === scope) statusBanner.set(String(err));
@@ -373,40 +374,15 @@ export function HomeScreen() {
                     paddingVertical: 2,
                   }}
                 >
-                  <AccountAvatar address={wallet().address} size={44} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <Text
-                        style={{
-                          fontSize: 17,
-                          lineHeight: 22,
-                          fontWeight: "700",
-                          color: appTheme().colors.textPrimary,
-                        }}
-                      >
-                        {walletDisplayName(wallet())}
-                      </Text>
-                      <If when={!wallet().protected}>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            lineHeight: 18,
-                            color: appTheme().colors.textSecondary,
-                          }}
-                        >
-                          {t("common.readOnly")}
-                        </Text>
-                      </If>
-                    </View>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        lineHeight: 18,
-                        color: appTheme().colors.textSecondary,
-                      }}
-                    >
-                      {discreetMode() ? "••••••" : shortAddress(wallet().address)}
-                    </Text>
+                  <View style={{ flex: 1 }}>
+                    <AccountIdentity
+                      address={wallet().address}
+                      name={walletDisplayName(wallet())}
+                      avatarSize={44}
+                      showAddress={!discreetMode()}
+                      supportingText={discreetMode() ? "••••••" : undefined}
+                      nameAccessory={<If when={!wallet().protected}><Text style={{ fontSize: 13, color: appTheme().colors.textSecondary }}>{t("common.readOnly")}</Text></If>}
+                    />
                   </View>
                   <AppIcon
                     name="chevronDown"
@@ -632,12 +608,12 @@ export function HomeScreen() {
                         textAlign: "center",
                       }}
                     >
-                      {wallet().address}
+                      {discreetMode() ? "••••••" : wallet().address}
                     </Text>
                     <FresnicaButton
                       label={t("home.refreshAccount")}
                       variant="surface"
-                      onPress={() => void refreshHorizon()}
+                      onPress={() => void refreshHorizon({ force: true })}
                     />
                     <If when={network() === "testnet"}>
                       <FresnicaButton
@@ -1024,7 +1000,7 @@ export function HomeScreen() {
       >
         <If when={selectedWallet()}>
           {(w) => (
-            <View style={{ gap: 14, alignItems: "center" }}>
+            <View style={{ gap: 10, alignItems: "center" }}>
               <View style={{ alignItems: "center", gap: 4 }}>
                 <Text style={{ fontSize: 17, fontWeight: "700", color: appTheme().colors.textPrimary }}>
                   {walletDisplayName(w())}
@@ -1072,7 +1048,7 @@ export function HomeScreen() {
                 </Text>
                 <CopyAddressButton address={w().address} />
               </View>
-              <View style={{ width: "100%", gap: 8 }}>
+              <View style={{ width: "100%", gap: 12 }}>
                 <FresnicaButton
                   label={t("receive.createRequestLink")}
                   onPress={() => {
@@ -1193,10 +1169,9 @@ export function HomeScreen() {
                 <ReviewDetails
                   title={t("common.summary")}
                   rows={[
-                    { label: t("common.operation"), value: prep().review.operation },
-                    { label: t("common.summary"), value: prep().review.summary },
-                    { label: t("common.feeXlm"), value: prep().review.feeXlm },
-                    { label: t("account.network"), value: prep().review.network },
+                    ...offerReviewRows(prep().review, t),
+                    { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
+                    { label: t("account.network"), value: t(prep().review.network === "mainnet" ? "network.mainnetFull" : "network.testnetFull") },
                     { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
                   ]}
                 />
@@ -1205,7 +1180,7 @@ export function HomeScreen() {
                 </If>
                 <FresnicaButton
                   label={t("passphrase.review.continue")}
-                  disabled={busy() || !cancelOfferAuthorization.canConfirm()}
+                  disabled={busy() || !hasStructuredOfferReview(prep().review) || !cancelOfferAuthorization.canConfirm()}
                   onPress={cancelOfferAuthorization.confirm}
                 />
                 <If when={cancelOfferAuthorization.canOfferPassphrase()}>

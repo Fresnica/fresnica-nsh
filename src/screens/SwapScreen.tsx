@@ -1,8 +1,10 @@
 import {toHistoryEntry} from "../core/historyDisplayVisibility";
 import {isPathSwap} from "../core/ref/pathPaymentHistory";
 import { Scroll, Text, View, computed, effect, cleanup, lifecycle, signal } from "nsh";
+import {captureSwapQuote,createSwapReviewSnapshot,matchesCapturedSwapQuote,matchesSwapReviewSnapshot,swapReviewRows,swapResultSummary,type SwapReviewSnapshot} from "../core/swapReviewPresentation";
 import { swapQuoteRate } from "../core/ref/swapDisplay";
 import { Button } from "nsh/base";
+import { BackHandler } from "nsh/mobile";
 import { t } from "../i18n";
 import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
 import {
@@ -19,6 +21,7 @@ import {
   historyOps,
   network,
   networkConfig,
+  activeHorizonUrl,
   walletSigningEpoch,
   pendingTxs,
   prepareSwapOp,
@@ -56,7 +59,7 @@ export function SwapScreen() {
   const destAsset = signal("");
   const slippageBps = signal(100);
   const quote = signal<SwapQuoteResult | null>(null);
-  const swapPrep = signal<{ prepId: string; review: CustomTxReview; authorization: ReviewAuthorizationStamp; assetIdentity: string; sourceAmount: string; quoteContextKey: string } | null>(null);
+  const swapPrep = signal<{ prepId: string; review: CustomTxReview; authorization: ReviewAuthorizationStamp; snapshot:SwapReviewSnapshot; quoteContextKey: string } | null>(null);
   const busy = signal(false);
   const quoteBusy = signal(false);
   const expired = signal(false);
@@ -244,13 +247,16 @@ export function SwapScreen() {
     try {
       const best = q.quotes[0];
       if (!best) throw new Error(t("swap.noPathError"));
-      const assetIdentity = sendAsset().trim() || "XLM";
-      const sourceAmount = sendAmount().trim();
-      const prep = await prepareSwapOp(assetIdentity, sourceAmount, destAsset(), best.destMin, best.path, q.quoteId);
-      if (quoteKey() !== currentKey || quote() !== q || !quoteFresh(q)) throw new Error(t("swap.error.expired"));
-      const authorization = bindReviewAuthorization("swap", scope, prep.review);
-      if (!authorization) throw new Error(t("passphrase.review.expired"));
-      swapPrep.set({ ...prep, authorization, assetIdentity, sourceAmount, quoteContextKey: currentKey });
+      const wallet=selectedWallet();if(!wallet)throw new Error(t("swap.error.session"));
+      const captured=captureSwapQuote(q,best,{scope,quoteContextKey:currentKey,walletName:wallet.name,sourceAddress:wallet.address,network:network(),horizonUrl:activeHorizonUrl(),sourceAsset:sendAsset().trim(),sourceAmount:sendAmount().trim(),destAsset:destAsset().trim(),slippageBps:slippageBps()});
+      if(!captured)throw new Error(t("swap.error.reviewMismatch"));
+      const prep=await prepareSwapOp(captured.sourceAsset,captured.sourceAmount,captured.destAsset,captured.destMin,[...captured.path],captured.quoteId);
+      if(quoteKey()!==currentKey||quote()!==q||!quoteFresh(q)||!matchesCapturedSwapQuote(captured,q))throw new Error(t("swap.error.expired"));
+      const authorization=bindReviewAuthorization("swap",scope,prep.review);
+      if(!authorization)throw new Error(t("passphrase.review.expired"));
+      const snapshot=createSwapReviewSnapshot(captured,prep.review,authorization);
+      if(!snapshot)throw new Error(t("swap.error.reviewMismatch"));
+      swapPrep.set({...prep,authorization,snapshot,quoteContextKey:currentKey});
     } catch (err) {
       errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -267,7 +273,7 @@ export function SwapScreen() {
   const authorization = createTransactionAuthorization({
     route: "swap",
     review: swapPrep,
-    isReviewCurrent: review => review.quoteContextKey === quoteKey(true),
+    isReviewCurrent: review => matchesSwapReviewSnapshot(review.snapshot,review.review,review.authorization,quoteKey(true)),
     setBusy: (value) => busy.set(value),
     error: errMsg,
     setError: (value) => errMsg.set(value),
@@ -276,15 +282,30 @@ export function SwapScreen() {
       if (isExpired) { quote.set(null); expired.set(true); }
     },
     useBiometrics: async (prep, attempt) => {
-      const summary = prep.review.summary;
+      const summary = swapResultSummary(prep.snapshot,t);
       const res = await submitCustomTxWithBiometrics(prep.prepId, "swap", summary, attempt);
       showSubmission(prep, summary, res);
     },
     usePassphrase: async (prep, passphrase) => {
-      const summary = prep.review.summary;
+      const summary = swapResultSummary(prep.snapshot,t);
       const res = await submitCustomTxOp(prep.prepId, passphrase, "swap", summary);
       showSubmission(prep, summary, res);
     },
+  });
+
+  // Original backFromReview retires the prepared review, returns the
+  // editable draft and obtains a new quote (native lease was consumed).
+  const backFromReview=()=>{
+    if(!swapPrep())return false;
+    if(busy())return true;
+    ++quoteOwner;clearQuoteTimers();acceptedQuoteKey="";lastQuoteKey="";
+    swapPrep.set(null);quote.set(null);expired.set(false);errMsg.set(null);
+    void handleQuote();
+    return true;
+  };
+  effect(()=>{
+    if(!swapPrep())return;
+    try{return BackHandler.on("press",()=>signingReviewContext("swap")!==null&&backFromReview());}catch{return;}
   });
 
   return (
@@ -292,7 +313,7 @@ export function SwapScreen() {
       <SubpageHeader
         title={t("swap.title")}
         subtitle={t("swap.subtitle")}
-        onBack={() => homeStack.pop()}
+        onBack={() => {if(!backFromReview())homeStack.pop();}}
         trailing={
           <If when={showNetworkBadge()}>
             <StatusPill
@@ -536,19 +557,14 @@ export function SwapScreen() {
             {(prep) => (
               <View style={{ gap: 14 }}>
                 <ReviewAssetHero
-                  identity={prep().assetIdentity}
-                  amount={prep().sourceAmount}
-                  code={prep().assetIdentity.split(":")[0] || "XLM"}
+                  identity={prep().snapshot.sourceAsset}
+                  amount={prep().snapshot.sourceAmount}
+                  code={prep().snapshot.sourceAsset.split(":")[0]||"XLM"}
                   label={t("swap.reviewTitle")}
                 />
                 <ReviewDetails
                   title={t("swap.reviewTitle")}
-                  rows={[
-                    { label: t("common.summary"), value: prep().review.summary },
-                    { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
-                    { label: t("account.network"), value: prep().review.network },
-                    { label: t("send.review.expires"), value: new Date(prep().authorization.expiresAtMs).toLocaleString() },
-                  ]}
+                  rows={swapReviewRows(prep().snapshot,t)}
                 />
               </View>
             )}

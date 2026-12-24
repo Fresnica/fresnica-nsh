@@ -1,5 +1,5 @@
 // Full-page AssetDetailsScreen aligned 1:1 with ref-mobile/src/features/home/AssetDetailsScreen.tsx
-import { Clipboard, Scroll, Text, View, type JSX } from "nsh";
+import { Scroll, Text, View, signal, effect, cleanup, type JSX } from "nsh";
 import { t } from "../i18n";
 import {
   homeStack,
@@ -13,6 +13,9 @@ import { projectCreditBalanceAvailability } from "../core/ref/creditBalanceAvail
 import {
   appTheme,
   balanceSnapshot,
+  balanceLoading,
+  ledgerReadScopeKey,
+  refreshHorizon,
   estimateFiat,
   favoriteAssetKeys,
   nativeBalanceBreakdown,
@@ -29,6 +32,8 @@ import {
 } from "../state/wallet";
 import {
   CopyAddressButton,
+  BottomSheet,
+  ListRow,
   FresnicaButton,
   GroupedCard,
   IconButton,
@@ -73,6 +78,10 @@ function DetailRow(props: { label: string; value: string; mono?: boolean; traili
 }
 
 export function AssetDetailsScreen() {
+  const openIssuer=signal<{address:string;scope:string}|null>(null);
+  const visibleIssuer=()=>openIssuer()?.scope===ledgerReadScopeKey()?openIssuer()?.address:null;
+  let lastScope=ledgerReadScopeKey();effect(()=>{const key=ledgerReadScopeKey();if(key!==lastScope){lastScope=key;queueMicrotask(()=>{if(key===ledgerReadScopeKey())openIssuer.set(null);});}});
+  cleanup(()=>openIssuer.set(null));
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
@@ -82,8 +91,7 @@ export function AssetDetailsScreen() {
           homeStack.pop();
         }}
         trailing={
-          <If when={selectedAssetIdentity() && selectedAssetIdentity() !== "XLM"}>
-            <IconButton
+          <View style={{flexDirection:"row",gap:4}}><IconButton icon="refreshCw" accessibilityLabel={t("common.refresh")} disabled={balanceLoading()} onPress={()=>void refreshHorizon({force:true})}/><If when={selectedAssetIdentity() && selectedAssetIdentity() !== "XLM"}><IconButton
               icon="star"
               size={19}
               color={
@@ -100,8 +108,7 @@ export function AssetDetailsScreen() {
                 const id = selectedAssetIdentity();
                 if (id && id !== "XLM") void toggleFavoriteAsset(id);
               }}
-            />
-          </If>
+            /></If></View>
         }
       />
 
@@ -112,7 +119,8 @@ export function AssetDetailsScreen() {
           const issuer = () => (id().includes(":") ? (id().split(":")[1] ?? "") : "");
           const snap = () => balanceSnapshot();
           const line = () => snap()?.assets.find((a) => a.identity === id());
-          const bal = () => (isNative() ? (snap()?.xlmBalance ?? "0") : (line()?.balance ?? "0"));
+          const bal = () => snap()?.exists?(isNative()?snap()?.xlmBalance:line()?.balance):undefined;
+          const fresh=()=>Boolean(snap()?.exists&&!snap()?.fromCache);
           const bd = () => (isNative() ? nativeBalanceBreakdown() : null);
           const creditLine = () =>
             !isNative() && issuer()
@@ -124,19 +132,20 @@ export function AssetDetailsScreen() {
             const cl = creditLine();
             return cl ? projectCreditBalanceAvailability(cl) : null;
           };
-          const sendAllowed = () => (isNative() ? true : creditLine() ? canSendBalance(creditLine()!) : true);
-          const removeAllowed = () => (!isNative() && creditLine() ? canRemoveIssuedBalance(creditLine()!) : false);
+          const sendAllowed = () => fresh()&&Boolean(selectedWallet()?.protected)&&(isNative()?Boolean(bd()&&!/^(?:0+)(?:\.0+)?$/.test(bd()!.available)):Boolean(creditLine()&&canSendBalance(creditLine()!)));
+          const removeAllowed = () => fresh()&&Boolean(selectedWallet()?.protected)&&(!isNative()&&creditLine()?canRemoveIssuedBalance(creditLine()!):false);
           const fiatText = () => {
             if (!isNative() || hideHomeBalances() || network()!=="mainnet") return null;
             const q = freshXlmQuote();
             if (!q) return null;
-            const est = estimateFiat(bal(), q.rate);
+            const amount=bal();if(amount===undefined||!fresh())return null;
+            const est = estimateFiat(amount, q.rate);
             return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()}` : null;
           };
 
           return (
             <View style={{ flex: 1 }}>
-              <Scroll style={{ flex: 1 }}>
+              <Scroll style={{ flex: 1 }} refreshing={balanceLoading()} onRefresh={()=>void refreshHorizon({force:true})}>
                 <View style={{ padding: 16, paddingBottom: 24, gap: 18 }}>
                   {/* Centered Hero (1:1 with ref-mobile AssetDetailsScreen) */}
                   <View style={{ alignItems: "center", paddingTop: 18, paddingBottom: 14, gap: 6 }}>
@@ -145,7 +154,7 @@ export function AssetDetailsScreen() {
                       {code()}
                     </Text>
                     <Text style={{ fontSize: 30, lineHeight: 36, fontWeight: "800", color: appTheme().colors.textPrimary }}>
-                      {hideHomeBalances() ? "••••" : formatDisplayAmount(bal())}
+                      {hideHomeBalances()?"••••":bal()===undefined?"—":formatDisplayAmount(bal()!)}
                     </Text>
                     <If when={fiatText()}>
                       {(f) => (
@@ -200,7 +209,7 @@ export function AssetDetailsScreen() {
                                 ? `${formatDisplayAmount(ca.available)} ${code()}`
                                 : "—",
                           },
-                          { label: t("home.authorization"), value: ca.authorization },
+                          { label: t("home.authorization"), value: t(`assets.availability.authorization.${ca.authorization}`) },
                           ...(cl?.limit ? [{ label: t("home.trustlineLimit"), value: formatDisplayAmount(cl.limit) }] : []),
                           ...(cl?.isClawbackEnabled ? [{ label: t("home.clawback"), value: t("common.enabled") }] : []),
                           { label: t("home.removable"), value: removeAllowed() ? t("common.yes") : t("home.removableNo") },
@@ -216,12 +225,7 @@ export function AssetDetailsScreen() {
                       value={isNative() ? t("asset.typeNative") : t("asset.typeIssued")}
                     />
                     <If when={!isNative() && Boolean(issuer())}>
-                      <DetailRow
-                        label={t("home.issuer")}
-                        value={shortAddress(issuer())}
-                        mono={true}
-                        trailing={<CopyAddressButton address={issuer()} label={t("home.copyIssuer")} />}
-                      />
+                      <ListRow title={t("home.issuer")} value={shortAddress(issuer())} navigation onPress={()=>openIssuer.set({address:issuer(),scope:ledgerReadScopeKey()})}/>
                     </If>
                     <If when={selectedWallet()}>
                       {(w) => (
@@ -275,6 +279,7 @@ export function AssetDetailsScreen() {
                       label={t("home.swap")}
                       variant="secondary"
                       icon="arrowLeftRight"
+                      disabled={!sendAllowed()}
                       onPress={() => {
                         const target = id();
                         selectedAssetIdentity.set(null);
@@ -302,6 +307,9 @@ export function AssetDetailsScreen() {
           );
         }}
       </If>
+      <BottomSheet open={Boolean(visibleIssuer())} title={t("home.issuer")} onClose={()=>openIssuer.set(null)}>
+        <If when={visibleIssuer()}>{address=><GroupedCard><View style={{padding:14,flexDirection:"row",alignItems:"center",gap:8}}><Text style={{flex:1,fontSize:13,color:appTheme().colors.textPrimary}}>{address()}</Text><CopyAddressButton address={address()} label={t("home.copyIssuer")}/></View></GroupedCard>}</If>
+      </BottomSheet>
     </View>
   );
 }

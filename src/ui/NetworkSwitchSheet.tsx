@@ -1,4 +1,4 @@
-import { Text, View, effect, signal } from "nsh";
+import { Scroll, Text, View, cleanup, effect, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
 import { networkSheetOpen } from "../state/navigation";
@@ -28,6 +28,7 @@ import {
   IconButton,
   SegmentedControl,
   StatusPill,
+  SubpageHeader,
 } from "./components";
 
 type Review = { kind: "review"; from: NetworkId; target: NetworkId; endpoint: string; back: "overview" | "manage" };
@@ -64,13 +65,16 @@ function nodeError(err: unknown): string {
   return t("network.errUnavailable");
 }
 
-export function NetworkSwitchSheet() {
-  const page = signal<Page>(overview);
+export function NetworkSwitchSheet(props: { embedded?: boolean; onBack?: () => void } = {}) {
+  const page = signal<Page>(props.embedded ? { kind: "manage", net: network(), back: null } : overview);
   const menuOpen = signal(false);
   const endpointInput = signal("");
   const busy = signal<"verify" | "commit" | null>(null);
   const error = signal<string | null>(null);
   let epoch = 0;
+  let alive = true;
+  const isOpen = () => alive && (props.embedded === true || networkSheetOpen());
+  cleanup(() => { alive = false; epoch++; });
 
   const go = (next: Page) => {
     epoch++;
@@ -83,10 +87,12 @@ export function NetworkSwitchSheet() {
     if (busy() === "commit") return;
     busy.set(null);
     go(overview);
-    networkSheetOpen.set(false);
+    if (props.embedded) props.onBack?.();
+    else networkSheetOpen.set(false);
   };
   // Navigation or locking can dismiss the parent without invoking its close callback.
   effect(() => {
+    if (props.embedded) return;
     if (!networkSheetOpen()) {
       const closedAt = ++epoch;
       // Reset outside the effect's reactive run; never reset a newly opened sheet.
@@ -113,19 +119,20 @@ export function NetworkSwitchSheet() {
     error.set(null);
     try {
       const result = await probeHorizonNode(r.target, r.endpoint);
-      if (op !== epoch || !networkSheetOpen() || page() !== r) return;
+      if (op !== epoch || !isOpen() || page() !== r) return;
       if (!sameReview(r) || result.status !== "reachable") {
         error.set(t(result.status === "wrong-network" ? "network.errWrongNetwork" : "network.errUnavailable"));
         return;
       }
       busy.set("commit");
       await selectHorizonNode(r.target, r.endpoint);
-      if (op === epoch && networkSheetOpen()) {
+      if (op === epoch && isOpen()) {
         busy.set(null);
-        close();
+        if (props.embedded) go(overview);
+        else close();
       }
     } catch (err) {
-      if (op === epoch && networkSheetOpen()) error.set(nodeError(err));
+      if (op === epoch && isOpen()) error.set(nodeError(err));
     } finally {
       if (op === epoch) busy.set(null);
     }
@@ -171,12 +178,12 @@ export function NetworkSwitchSheet() {
           next = { ...next, back: { ...next.back, endpoint: res.endpoint } };
         }
       }
-      if (op === epoch && networkSheetOpen()) {
+      if (op === epoch && isOpen()) {
         busy.set(null);
         go(next);
       }
     } catch (err) {
-      if (op === epoch && networkSheetOpen()) error.set(nodeError(err));
+      if (op === epoch && isOpen()) error.set(nodeError(err));
     } finally {
       if (op === epoch) busy.set(null);
     }
@@ -190,7 +197,7 @@ export function NetworkSwitchSheet() {
     try {
       await probeHorizonNode(net, endpoint);
     } catch (err) {
-      if (op === epoch && networkSheetOpen()) error.set(nodeError(err));
+      if (op === epoch && isOpen()) error.set(nodeError(err));
     } finally {
       if (op === epoch) busy.set(null);
     }
@@ -228,8 +235,8 @@ export function NetworkSwitchSheet() {
     color: appTheme().colors.textSecondary,
   });
 
-  return (
-    <BottomSheet open={networkSheetOpen()} title={title()} onClose={close}>
+  const body = () => (
+    <View style={{ gap: 12 }}>
       <If when={page().kind === "overview"}>
         <View style={{ gap: 12 }}>
           <View style={{ ...panel(), gap: 5 }}>
@@ -391,7 +398,7 @@ export function NetworkSwitchSheet() {
                       <IconButton icon="refreshCw" size={16} disabled={!!busy()}
                         accessibilityLabel={t("networkManage.test") + ": " + node()}
                         onPress={() => void testNode(manage().net, node())} />
-                      <If when={!manage().back && !selected() && manage().net === network()}>
+                      <If when={!manage().back && (manage().net !== network() || !selected())}>
                         <IconButton icon="check" size={16} disabled={!!busy()}
                           accessibilityLabel={t("common.select") + ": " + node()}
                           onPress={() => begin(manage().net, node(), "manage")} />
@@ -412,8 +419,10 @@ export function NetworkSwitchSheet() {
             {errText()}
             <FresnicaButton label={t("network.addServer")} icon="plus" disabled={!!busy()}
               onPress={() => go({ kind: "add", manage: manage() })} />
-            <FresnicaButton label={t("common.back")} variant="secondary" disabled={!!busy()}
-              onPress={() => leaveManage(manage())} />
+            <If when={!props.embedded}>
+              <FresnicaButton label={t("common.back")} variant="secondary" disabled={!!busy()}
+                onPress={() => leaveManage(manage())} />
+            </If>
           </View>
         )}
       </If>
@@ -448,6 +457,26 @@ export function NetworkSwitchSheet() {
           </View>
         )}
       </If>
-    </BottomSheet>
+    </View>
   );
+  const embeddedBack = () => {
+    if (busy() === "commit") return;
+    const p = page();
+    if (p.kind === "review") leaveReview(p);
+    else if (p.kind === "manage" && p.back) leaveManage(p);
+    else if (p.kind === "add" || p.kind === "edit" || p.kind === "remove") {
+      busy.set(null);
+      go(p.manage);
+    }
+    else close();
+  };
+  if (props.embedded) return (
+    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
+      <SubpageHeader title={title()} onBack={embeddedBack} />
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ padding: 16, paddingBottom: 28 }}>{body()}</View>
+      </Scroll>
+    </View>
+  );
+  return <BottomSheet open={networkSheetOpen()} title={title()} onClose={close}>{body()}</BottomSheet>;
 }

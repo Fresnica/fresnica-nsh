@@ -6,6 +6,7 @@ import {
   stampReviewAuthorization,
   type ReviewAuthorizationStamp,
 } from "../core/reviewAuthorization";
+import {authorizationErrorText} from "../core/transactionErrorPresentation";
 import { t } from "../i18n";
 import { activeTab, activityStack, homeStack, type HomeRoute } from "../state/navigation";
 import { appLocked, appTheme, canUseBiometricTxSigning, network, selectedWallet, walletSigningEpoch } from "../state/wallet";
@@ -51,6 +52,7 @@ export function createTransactionAuthorization<R extends { authorization: Review
     setBusy: (value: boolean) => void;
     error: () => string | null;
     setError: (value: string | null) => void;
+    formatError?: (error:unknown)=>string;
     retire: (expired: boolean) => void;
     useBiometrics: (review: R, attempt: BiometricAttempt) => AuthorizationOperation;
     usePassphrase: (review: R, passphrase: string) => AuthorizationOperation;
@@ -154,7 +156,7 @@ export function createTransactionAuthorization<R extends { authorization: Review
           return;
         }
       }
-      options.setError(error instanceof Error ? error.message : String(error));
+      options.setError(options.formatError?.(error)??authorizationErrorText(error,t));
     } finally {
       if (auth === controller) auth = null;
       if (!disposed) {

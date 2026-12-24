@@ -1,10 +1,14 @@
-import { Text, View, computed, signal } from "nsh";
+import {authorizationErrorText} from "../core/transactionErrorPresentation";
+import { Text, View, computed, signal, cleanup, effect } from "nsh";
+import { bindReviewAuthorization,createTransactionAuthorization,signingReviewContext,TransactionAuthorizationFields } from "./TransactionAuthorization";
+import type {ReviewAuthorizationStamp} from "../core/reviewAuthorization";
+import {trustlineReviewRows,trustlineSummary} from "../core/trustlinePresentation";
 import { t } from "../i18n";
 import { addAssetSheetOpen } from "../state/navigation";
 import {
   appTheme,
   assetCatalog,
-  canUseBiometricTxSigning,
+
   ensureTokenIcon,
   fetchAssetCatalog,
   ledgerReadScopeKey,
@@ -30,12 +34,12 @@ import {
   TransactionResult,
 } from "./components";
 
-export function AddAssetSheet() {
+export function AddAssetSheet(props:{route?:"home"|"manage-assets"}={}) {
+  const route=props.route??"home";
   const query = signal("");
   const code = signal("");
   const issuer = signal("");
-  const prep = signal<{ prepId: string; review: TrustlineReview } | null>(null);
-  const passcode = signal("");
+  const prep = signal<{ prepId: string; review: TrustlineReview; authorization:ReviewAuthorizationStamp } | null>(null);
   const busy = signal(false);
   const errMsg = signal<string | null>(null);
   const txResult = signal<SubmitResult | null>(null);
@@ -54,11 +58,13 @@ export function AddAssetSheet() {
       .slice(0, 12);
   });
 
-  let catalogTicket=0, catalogPending=false;
+  let catalogTicket=0, catalogPending=false,preparationTicket=0,disposed=false;
+  cleanup(()=>{disposed=true;++catalogTicket;++preparationTicket;});
+  let lastScope=ledgerReadScopeKey(),wasOpen=false;
+  effect(()=>{const key=ledgerReadScopeKey(),open=addAssetSheetOpen();if(key!==lastScope||(!open&&wasOpen)){lastScope=key;++catalogTicket;++preparationTicket;queueMicrotask(()=>{if(!disposed&&key===ledgerReadScopeKey()){catalogPending=false;prep.set(null);txResult.set(null);errMsg.set(null);busy.set(false);}});}wasOpen=open;});
   const resetAndClose = () => {
     if(catalogPending){++catalogTicket;catalogPending=false;busy.set(false);}
-    prep.set(null);
-    passcode.set("");
+    ++preparationTicket;prep.set(null);busy.set(false);
     errMsg.set(null);
     txResult.set(null);
     addAssetSheetOpen.set(false);
@@ -76,57 +82,38 @@ export function AddAssetSheet() {
         if (entry.image) void ensureTokenIcon(entry.identity, entry.image);
       }
     } catch (err) {
-      if(ticket===catalogTicket && ledgerReadScopeKey()===key && addAssetSheetOpen() && !isSupersededLedgerRead(err)) errMsg.set(err instanceof Error ? err.message : String(err));
+      if(ticket===catalogTicket && ledgerReadScopeKey()===key && addAssetSheetOpen() && !isSupersededLedgerRead(err)) errMsg.set(authorizationErrorText(err,t,"trustline"));
     } finally {
       if(ticket===catalogTicket){catalogPending=false;busy.set(false);}
     }
   };
 
   const handlePrepare = async (identity: string) => {
-    if (!selectedWallet()?.protected) {
-      errMsg.set(t("common.readOnlyCannotSign"));
-      return;
-    }
-    errMsg.set(null);
-    txResult.set(null);
-    busy.set(true);
+    const scope=signingReviewContext(route);if(!scope||busy()||prep()||!addAssetSheetOpen())return;
+    const ticket=++preparationTicket;
+    const current=()=>!disposed&&ticket===preparationTicket&&scope===signingReviewContext(route)&&addAssetSheetOpen();
+    errMsg.set(null);txResult.set(null);busy.set(true);
     try {
-      const res = await prepareTrustlineOp(identity, "add", "");
-      prep.set(res);
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+      const res=await prepareTrustlineOp(identity,"add","");if(!current())return;
+      const authorization=bindReviewAuthorization(route,scope,res.review);
+      if(!authorization)throw new Error(t("passphrase.review.expired"));
+      prep.set({...res,authorization});
+    }catch(error){if(current())errMsg.set(authorizationErrorText(error,t,"trustline"));}finally{if(current())busy.set(false);}
   };
-
-  const handleSign = async (useBio: boolean) => {
-    const p = prep();
-    if (!p) return;
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      const summary = `${p.review.operation} ${p.review.asset}`;
-      const res = useBio
-        ? await submitTrustlineWithBiometrics(p.prepId, summary)
-        : await submitTrustlineOp(p.prepId, passcode(), summary);
-      passcode.set("");
-      prep.set(null);
-      txResult.set(res);
-      await refreshHorizon({ force: true });
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const showResult=(p:NonNullable<ReturnType<typeof prep>>,res:SubmitResult)=>{
+    if(disposed||prep()!==p||!addAssetSheetOpen()||signingReviewContext(route)!==p.authorization.scope)return;
+    prep.set(null);txResult.set(res);void refreshHorizon({force:true});
   };
-
+  const authorization=createTransactionAuthorization({formatError:error=>authorizationErrorText(error,t,"trustline"),route,retireOnBackground:true,review:prep,isReviewCurrent:()=>addAssetSheetOpen(),setBusy:busy.set,error:errMsg,setError:errMsg.set,retire:()=>{++preparationTicket;prep.set(null);busy.set(false);},
+    useBiometrics:async(p,attempt)=>showResult(p,await submitTrustlineWithBiometrics(p.prepId,trustlineSummary(p.review,t),attempt)),
+    usePassphrase:async(p,passphrase)=>showResult(p,await submitTrustlineOp(p.prepId,passphrase,trustlineSummary(p.review,t))),
+  });
   return (
     <BottomSheet
       sensitive={true}
       open={addAssetSheetOpen()}
-      title={t("home.addAsset")}
-      onClose={resetAndClose}
+      title={t(authorization.sheet.open()?"passphrase.prompt.title":prep()?"trustlines.review.title":"home.addAsset")}
+      onClose={()=>{if(authorization.sheet.open())authorization.sheet.close();else resetAndClose();}}
     >
       <If when={txResult()}>
         {(res) => (
@@ -141,46 +128,15 @@ export function AddAssetSheet() {
         )}
       </If>
 
-      <If when={txResult() ? null : prep()}>
-        {(p) => (
-          <View style={{ gap: 12 }}>
-            <ReviewDetails
-              title={t("common.reviewTx")}
-              rows={[
-                { label: t("send.asset"), value: p().review.asset },
-                { label: t("common.action"), value: p().review.operation },
-                { label: t("common.fee"), value: `${p().review.feeXlm} XLM` },
-                { label: t("network.manageTitle"), value: network() },
-              ]}
-            />
-            <If when={errMsg()}>
-              {(err) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{err()}</Text>}
-            </If>
-            <If when={canUseBiometricTxSigning()}>
-              <FresnicaButton
-                label={t("dapps.sign.biometric")}
-                icon="fingerprint"
-                disabled={busy()}
-                onPress={() => void handleSign(true)}
-              />
-            </If>
-            <FieldInput
-              label={t("common.passcode")}
-              placeholder="••••••"
-              value={passcode()}
-              masked={true}
-              onChange={(v) => passcode.set(v)}
-            />
-            <FresnicaButton
-              label={t("common.signAndSubmit")}
-              disabled={busy() || !passcode().trim()}
-              onPress={() => void handleSign(false)}
-            />
-            <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={() => prep.set(null)} />
-          </View>
-        )}
+      <If when={txResult()?null:prep()}>
+        {p=><If when={authorization.sheet.open()} else={<View style={{gap:12}}>
+          <ReviewDetails title={t("trustlines.review.title")} rows={trustlineReviewRows(p().review,t)}/>
+          <If when={errMsg()}>{err=><Text style={{color:appTheme().colors.negative}}>{err()}</Text>}</If>
+          <FresnicaButton label={t("passphrase.review.continue")} disabled={!authorization.canConfirm()} onPress={authorization.confirm}/>
+          <If when={authorization.canOfferPassphrase()}><FresnicaButton label={t("passphrase.prompt.title")} variant="secondary" onPress={authorization.openPassphrase}/></If>
+          <FresnicaButton label={t("common.cancel")} variant="secondary" disabled={busy()} onPress={()=>prep.set(null)}/>
+        </View>}><TransactionAuthorizationFields {...authorization.sheet}/></If>}
       </If>
-
       <If when={!txResult() && !prep()}>
         <View style={{ gap: 12 }}>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>

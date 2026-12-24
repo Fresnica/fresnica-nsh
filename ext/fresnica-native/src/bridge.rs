@@ -39,6 +39,9 @@ use crate::store::DappStore;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreparedGeneration { protection:u64, ledger:u64 }
+
 enum PreparedOp {
     Payment {
         network: String,
@@ -147,13 +150,15 @@ struct BridgeInner {
     lock_gate: SessionLockGate,
     blind_sign: BlindSignGate,
     fee_cache: Mutex<HashMap<String, (u32, std::time::Instant)>>,
-    prepared: Mutex<HashMap<String, PreparedOp>>,
+    prepared: Mutex<HashMap<String, (PreparedGeneration, PreparedOp)>>,
     fee_bump_reviews: Mutex<HashMap<String, Arc<FeeBumpReview>>>,
     swap_quotes: Mutex<HashMap<String, SwapQuoteLease>>,
     active_submits: Mutex<HashMap<String, usize>>,
     mnemonic_draft: Mutex<Option<MnemonicWalletDraft>>,
     protection_gate: Mutex<()>,
     protection_generation: AtomicU64,
+    // Guarded by ledger_reads mutex; read-only inactive pauses do not retire signing approval.
+    review_scope_generation: AtomicU64,
     ledger_reads: Mutex<crate::ledger_read::LedgerReads>,
     prep_seq: AtomicU64,
     _temp_guard: TempHomeGuard,
@@ -232,6 +237,7 @@ impl BridgeInner {
             mnemonic_draft: Mutex::new(None),
             protection_gate: Mutex::new(()),
             protection_generation: AtomicU64::new(0),
+            review_scope_generation: AtomicU64::new(0),
             ledger_reads: Mutex::new(crate::ledger_read::LedgerReads::default()),
             prep_seq: AtomicU64::new(1),
             _temp_guard: guard,
@@ -311,7 +317,16 @@ impl BridgeInner {
         }
         Ok(value)
     }
+    fn retire_review_scope(&self,reads:&mut crate::ledger_read::LedgerReads){
+        self.review_scope_generation.fetch_add(1,Ordering::AcqRel);
+        reads.retire();
+    }
     fn retire_reads(&self)->Result<(),String>{
+        let mut reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.retire_review_scope(&mut reads);
+        self.prepared.lock().map_err(|_|"prepared map poisoned")?.clear();Ok(())
+    }
+    fn pause_reads(&self)->Result<(),String>{
         self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?.retire();Ok(())
     }
     fn verified_effect_endpoint(&self, network:&str, endpoint:&str,address:&str)->Result<String,String>{
@@ -372,27 +387,34 @@ impl BridgeInner {
         }
         Ok(guard)
     }
-    fn store_prepared(&self, generation: u64, kind: &str, op: PreparedOp) -> Result<String, String> {
-        let _admission = self.review_commit_guard(generation)?;
-        let id = self.next_prep_id(kind);
-        let mut map = self
-            .prepared
-            .lock()
-            .map_err(|_| "prepared map poisoned".to_owned())?;
-        if map.len() >= 32 {
-            map.clear();
-        }
-        map.insert(id.clone(), op);
-        Ok(id)
+    fn prepared_generation(&self)->Result<PreparedGeneration,String>{
+        let _guard=self.review_admission()?;
+        let _reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.lock_gate.ensure_unlocked()?;
+        Ok(PreparedGeneration{protection:self.protection_generation.load(Ordering::Acquire),ledger:self.review_scope_generation.load(Ordering::Acquire)})
     }
-
-    fn take_prepared(&self, prep_id: &str) -> Result<PreparedOp, String> {
-        let mut map = self
-            .prepared
-            .lock()
-            .map_err(|_| "prepared map poisoned".to_owned())?;
-        map.remove(prep_id)
-            .ok_or_else(|| "prepared transaction expired or already consumed".to_owned())
+    fn store_prepared(&self,generation:PreparedGeneration,kind:&str,op:PreparedOp)->Result<String,String>{
+        let _admission=self.review_commit_guard(generation.protection)?;
+        let _reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.lock_gate.ensure_unlocked()?;
+        if self.review_scope_generation.load(Ordering::Acquire)!=generation.ledger{return Err("prepared-context-retired".into())}
+        let id=self.next_prep_id(kind);
+        let mut map=self.prepared.lock().map_err(|_|"prepared map poisoned")?;
+        if map.len()>=32{map.clear();}
+        map.insert(id.clone(),(generation,op));Ok(id)
+    }
+    // The caller holds review_admission. Remove first, then reject retired
+    // generations. The returned epoch is verified again when the submission
+    // scope is captured, closing the take->scope retirement race.
+    fn take_prepared(&self,prep_id:&str)->Result<(PreparedOp,PreparedGeneration),String>{
+        let _reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.lock_gate.ensure_unlocked()?;
+        let (generation,op)=self.prepared.lock().map_err(|_|"prepared map poisoned")?.remove(prep_id)
+            .ok_or("prepared transaction expired or already consumed")?;
+        if generation.protection!=self.protection_generation.load(Ordering::Acquire)||generation.ledger!=self.review_scope_generation.load(Ordering::Acquire){
+            return Err("prepared-context-retired".into())
+        }
+        Ok((op,generation))
     }
 
     fn begin_submit(&self, name: &str, address: Option<&str>) -> Result<ActiveSubmit<'_>, String> {
@@ -409,15 +431,15 @@ impl BridgeInner {
     // Capture under the pre-sign review admission. Native proof reads and
     // signing can run without holding either context mutex.
     fn submission_scope(&self,network:&str,name:&str,address:&str)->Result<SubmissionScope,String>{
-        let reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        let _reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
         self.lock_gate.ensure_unlocked()?;
-        Ok(SubmissionScope{protection:self.protection_generation.load(Ordering::Acquire),ledger:reads.generation(),
+        Ok(SubmissionScope{protection:self.protection_generation.load(Ordering::Acquire),ledger:self.review_scope_generation.load(Ordering::Acquire),
             network:network.into(),name:name.into(),address:address.into(),endpoint:self.active_ledger_endpoint(network)?})
     }
     fn admit_submission_claim(&self,scope:&SubmissionScope,claim:&mut dyn FnMut()->Result<String,String>)->Result<String,String>{
         let _protection=self.review_commit_guard(scope.protection)?;
-        let reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
-        if reads.generation()!=scope.ledger||self.active_ledger_endpoint(&scope.network)?!=scope.endpoint{
+        let _reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        if self.review_scope_generation.load(Ordering::Acquire)!=scope.ledger||self.active_ledger_endpoint(&scope.network)?!=scope.endpoint{
             return Err("submission-context-retired".into());
         }
         self.ensure_write_allowed(&scope.network)?;self.lock_gate.ensure_unlocked()?;
@@ -435,9 +457,13 @@ impl BridgeInner {
         let _=client;Ok(())
     }
 
-    fn reinsert_prepared(&self, prep_id: String, op: PreparedOp) {
-        if let Ok(mut map) = self.prepared.lock() {
-            map.insert(prep_id, op);
+    fn reinsert_prepared(&self,scope:&SubmissionScope,prep_id:String,op:PreparedOp){
+        let Ok(_guard)=self.review_commit_guard(scope.protection)else{return};
+        let Ok(_reads)=self.ledger_reads.lock()else{return};
+        if self.lock_gate.ensure_unlocked().is_err()||self.review_scope_generation.load(Ordering::Acquire)!=scope.ledger||
+            self.active_ledger_endpoint(&scope.network).ok().as_deref()!=Some(scope.endpoint.as_str()){return}
+        if let Ok(mut map)=self.prepared.lock(){
+            map.insert(prep_id,(PreparedGeneration{protection:scope.protection,ledger:scope.ledger},op));
         }
     }
 }
@@ -466,7 +492,7 @@ fn set_wallet_hidden_checked(inner:&BridgeInner,network:Option<&str>,name:&str,e
         }
     }
     record.metadata.insert("hidden".into(),json!(hidden));
-    storage.save(&record,true)?;reads.retire();
+    storage.save(&record,true)?;inner.retire_review_scope(&mut reads);
     serde_json::to_string(&wallet_to_json(&record)).map_err(|e|e.to_string())
 }
 struct ActiveSubmit<'a> { inner: &'a BridgeInner, address: String }
@@ -580,6 +606,40 @@ fn assert_swap_preflight(
     Ok(())
 }
 
+fn fetch_dapp_detail_inner(inner:&BridgeInner,lease:&crate::ledger_read::Lease,id:&str,force:bool)->Result<String,String>{
+    let network=lease.network.as_str();
+            let now=crate::store::now_unix_ms();
+            let cache=cached_dapp_detail(&inner,network,id)?;
+            if !force { if let Some(v)=&cache{
+                if now.checked_sub(v["fetchedAtMs"].as_u64().unwrap_or(0)).is_some_and(|age|age<24*60*60*1000){
+                    inner.finish_ledger_read(lease,None)?;
+                    let mut v=v.clone();v["stale"]=json!(false);return Ok(v.to_string())
+                }
+            }
+            }
+            let key=format!("cache:{network}:dapp_detail_v1:{id}");
+            let failure=format!("{key}:retry");
+            if inner.dapp_store.get_cache(&failure)?.and_then(|v|v.parse::<u64>().ok()).is_some_and(|until|until>now){
+                inner.finish_ledger_read(lease,None)?;
+                return cache.map(|v|v.to_string()).ok_or("dapp-detail-unavailable".into())
+            }
+            let detail=ops::fetch_fchain_dapp_detail(network,id);
+            let reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+            inner.validate_ledger_lease(&reads,lease)?;
+            match detail{
+                Ok(value)=>{
+                    let v=json!({"detail":value,"network":network,"fetchedAtMs":crate::store::now_unix_ms(),"fromCache":false,"stale":false});
+                    inner.dapp_store.set_bounded_public_media_cache(&key,&v.to_string(),&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
+                    inner.dapp_store.set_bounded_public_media_cache(&failure,"0",&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
+                    Ok(v.to_string())
+                }
+                Err(_)=>{
+                    inner.dapp_store.set_bounded_public_media_cache(&failure,&crate::store::now_unix_ms().saturating_add(30_000).to_string(),&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
+                    cache.map(|v|v.to_string()).ok_or("dapp-detail-unavailable".into())
+                }
+            }
+}
+
 fn cached_dapp_detail(inner:&BridgeInner,network:&str,id:&str)->Result<Option<serde_json::Value>,String>{
     if !matches!(network,"mainnet"|"testnet")||!ops::valid_dapp_detail_id(id){return Err("dapp-detail-invalid".into())}
     Ok(inner.dapp_store.get_cache(&format!("cache:{network}:dapp_detail_v1:{id}"))?.and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok())
@@ -619,8 +679,8 @@ fn fetch_dapp_catalog_snapshot_inner(inner:&BridgeInner,lease:&crate::ledger_rea
 
 // Original assertPaymentSourceCanSendAsset (dd4227b7) with Horizon-native
 // values. Malformed authority is lookup-failed, not an ineligible/zero account.
-fn request_payer_eligible(account:&serde_json::Value,source:&str,asset:&str,requested:i64,reserve:i64,fee:u32)->Result<bool,String>{
-    if account["account_id"]!=source || reserve<=0 || fee==0 || requested<=0 {return Err("node-read-protocol".into());}
+fn send_availability(account:&serde_json::Value,source:&str,asset:&str,reserve:i64,fee:u32)->Result<(i64,bool),String>{
+    if account["account_id"]!=source || reserve<0 {return Err("node-read-protocol".into());}
     let available=|line:&serde_json::Value|->Result<i128,String>{
         let amount=|key:&str|->Result<i128,String>{
             let value=line[key].as_str().ok_or("node-read-protocol")?;
@@ -636,18 +696,38 @@ fn request_payer_eligible(account:&serde_json::Value,source:&str,asset:&str,requ
             .filter(|v|*v<=u32::MAX as u64).map(i128::from).ok_or("node-read-protocol".into())
     };
     let mut native=lines.iter().filter(|row|row["asset_type"]=="native");
-    let Some(line)=native.next() else{return Ok(false)};
+    let Some(line)=native.next() else{return Err("node-read-protocol".into())};
     if native.next().is_some(){return Err("node-read-protocol".into());}
     let units=(2+count("subentry_count")?+count("num_sponsoring")?-count("num_sponsored")?).max(0);
     let free=available(line)?-units*reserve as i128-fee as i128;
-    if asset=="XLM"{return Ok(free>=requested as i128)}
+    if asset=="XLM"{return Ok((i64::try_from(free.max(0)).map_err(|_|"node-read-protocol")?,free>=0))}
     let (code,issuer)=asset.split_once(':').ok_or("invalid-request-asset")?;
-    if issuer==source || free<0{return Ok(false)}
+    if issuer==source{return Err("send-asset-unavailable".into())}
     let mut matching=lines.iter().filter(|row|matches!(row["asset_type"].as_str(),Some("credit_alphanum4"|"credit_alphanum12"))
         &&row["asset_code"]==code&&row["asset_issuer"]==issuer);
-    let Some(line)=matching.next() else{return Ok(false)};
+    let Some(line)=matching.next() else{return Err("send-asset-unavailable".into())};
     if matching.next().is_some(){return Err("node-read-protocol".into());}
-    Ok(line["is_authorized"]==true&&available(line)? >= requested as i128)
+    let authorized=line["is_authorized"].as_bool().ok_or("node-read-protocol")?;
+    if !authorized{return Err("send-asset-unavailable".into())}
+    Ok((i64::try_from(available(line)?.max(0)).map_err(|_|"node-read-protocol")?,free>=0))
+}
+fn request_payer_eligible(account:&serde_json::Value,source:&str,asset:&str,requested:i64,reserve:i64,fee:u32)->Result<bool,String>{
+    if requested<=0{return Err("node-read-protocol".into())}
+    match send_availability(account,source,asset,reserve,fee){
+        Ok((available,can_pay_fee))=>Ok(can_pay_fee&&available>=requested),
+        Err(e) if e=="send-asset-unavailable"=>Ok(false),
+        Err(e)=>Err(e)
+    }
+}
+
+fn offer_review_details_json(details:&OfferReviewDetails)->serde_json::Value{
+    match details{
+        OfferReviewDetails::Trade{side,base,counter,amount,price,requested_price,price_n,price_d,total,trustline_asset,trustline_limit}=>json!({
+            "kind":"trade","side":side.label(),"base":base,"counter":counter,"amount":amount,"price":price,"requestedPrice":requested_price,
+            "priceN":price_n,"priceD":price_d,"total":total,"trustlineAsset":trustline_asset,"trustlineLimit":trustline_limit
+        }),
+        OfferReviewDetails::Cancel{selling,buying}=>json!({"kind":"cancel","selling":selling,"buying":buying}),
+    }
 }
 
 fn check_fee_bump_balance(account: &serde_json::Value, base_reserve: i64, fee: i64) -> Result<(), String> {
@@ -1946,7 +2026,7 @@ impl FresnicaBridge {
             return Err("account-delete-blocked-by-pending-submission".to_owned());
         }
         let mut reads=self.inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
-        reads.retire();
+        self.inner.retire_review_scope(&mut reads);
         self.inner.dapp_store.clear_ledger_wallet("mainnet",name.trim())?;
         self.inner.dapp_store.clear_ledger_wallet("testnet",name.trim())?;
         storage.delete(name.trim())?;
@@ -2179,10 +2259,11 @@ impl FresnicaBridge {
         blocking(move || {
             let admission = inner.review_admission()?;
             inner.lock_gate.ensure_unlocked()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::Payment {
                 network: prep_net,
                 prepared,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not a payment".to_owned());
             };
@@ -2191,6 +2272,7 @@ impl FresnicaBridge {
             }
             let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let scope=inner.submission_scope(&network,&prepared.review.wallet_name,&prepared.review.source)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -2204,7 +2286,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::Payment {
                                 network: prep_net,
                                 prepared,
@@ -2231,10 +2313,11 @@ impl FresnicaBridge {
         let key_bytes = decode_unlock_key_b64(&unlock_key_b64)?;
         blocking(move || {
             let admission = inner.review_admission()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::Trustline {
                 network: prep_net,
                 prepared,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not a trustline".to_owned());
             };
@@ -2243,6 +2326,7 @@ impl FresnicaBridge {
             }
             let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let scope=inner.submission_scope(&network,&prepared.review.wallet_name,&prepared.review.source)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -2256,7 +2340,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::Trustline {
                                 network: prep_net,
                                 prepared,
@@ -2285,10 +2369,11 @@ impl FresnicaBridge {
         blocking(move || {
             let admission = inner.review_admission()?;
             inner.lock_gate.ensure_unlocked()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::Offer {
                 network: prep_net,
                 prepared,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not an offer".to_owned());
             };
@@ -2297,6 +2382,7 @@ impl FresnicaBridge {
             }
             let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let scope=inner.submission_scope(&network,&prepared.review.wallet_name,&prepared.review.source)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -2310,7 +2396,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::Offer {
                                 network: prep_net,
                                 prepared,
@@ -2339,13 +2425,14 @@ impl FresnicaBridge {
         blocking(move || {
             let admission = inner.review_admission()?;
             inner.lock_gate.ensure_unlocked()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::CustomTx {
                 network: prep_net,
                 wallet_name,
                 unsigned_xdr,
                 swap_deadline,
                 claim_review,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not a custom transaction".to_owned());
             };
@@ -2356,6 +2443,7 @@ impl FresnicaBridge {
             if let Some(deadline) = &swap_deadline { deadline.ensure_fresh()?; }
             let _active = inner.begin_submit(&wallet_name, None)?;
             let scope=inner.submission_scope(&network,&wallet_name,&_active.address)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -2375,7 +2463,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::CustomTx {
                                 network: prep_net,
                                 wallet_name,
@@ -2568,6 +2656,34 @@ impl FresnicaBridge {
             })();
             if inner.finish_ledger_read(&lease,None).is_err(){return Ok("lookup-failed".into())}
             Ok(match outcome{Ok(true)=>"eligible",Ok(false)=>"ineligible",Err(_)=>"lookup-failed"}.to_owned())
+        }).await.map_err(|e|format!("task failed: {e}"))?
+    }
+
+    /// Exact live Send amount authority (original #355); no cached/fixed fee fallback.
+    pub async fn fetch_send_availability(this:Instance<FresnicaBridge>,network:String,wallet_name:String,expected_address:String,asset:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let wallet=WalletStorage::new(&inner.home)?.load(&wallet_name)?;
+        if wallet.address!=expected_address||wallet.watch_only()||wallet.secret.is_none()||
+            wallet.metadata.get("hidden").and_then(|v|v.as_bool())==Some(true)||
+            !stellar_strkey::ed25519::PublicKey::from_string(&expected_address).is_ok_and(|v|v.to_string().as_str()==expected_address.as_str()){
+            return Err("send-account-ineligible".into())
+        }
+        if asset!="XLM"&&!asset.split_once(':').is_some_and(|(code,issuer)|(1..=12).contains(&code.len())&&code.bytes().all(|b|b.is_ascii_alphanumeric())
+            &&stellar_strkey::ed25519::PublicKey::from_string(issuer).is_ok_and(|v|v.to_string()==issuer)&&issuer!=expected_address){
+            return Err("send-asset-unavailable".into())
+        }
+        let lease=inner.begin_ledger_read(&network,&wallet_name,"send-availability")?;
+        if lease.address!=expected_address{return Err("send-account-ineligible".into())}
+        blocking(move||{
+            let account=crate::ledger_read::read_json(&lease.endpoint,&format!("/accounts/{}",lease.address),std::time::Duration::from_secs(10))
+                .map_err(|e|e.bridge_error())?.ok_or("send-account-inactive")?;
+            let ledger=HorizonGateway::new(&lease.endpoint).get_ledger_parameters()?;
+            let (max,can_pay_fee)=send_availability(&account,&lease.address,&asset,ledger.base_reserve_in_stroops,ledger.base_fee_in_stroops)?;
+            inner.finish_ledger_read(&lease,None)?;
+            Ok(json!({"maxAmount":format_stroops(max),"canPayFee":can_pay_fee,
+                "feeStroops":ledger.base_fee_in_stroops,"baseReserveStroops":ledger.base_reserve_in_stroops,
+                "network":lease.network,"walletName":lease.name,"source":lease.address,"asset":asset,
+                "fetchedAtMs":crate::store::now_unix_ms()}).to_string())
         }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
@@ -2839,7 +2955,7 @@ impl FresnicaBridge {
         memo: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let client = inner.build_client(&network)?;
             let chosen_asset = if asset.trim().is_empty() {
@@ -2909,10 +3025,11 @@ impl FresnicaBridge {
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let admission = inner.review_admission()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::Payment {
                 network: prep_net,
                 prepared,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not a payment".to_owned());
             };
@@ -2921,6 +3038,7 @@ impl FresnicaBridge {
             }
             let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let scope=inner.submission_scope(&network,&prepared.review.wallet_name,&prepared.review.source)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -2929,7 +3047,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::Payment {
                                 network: prep_net,
                                 prepared,
@@ -2954,7 +3072,7 @@ impl FresnicaBridge {
         limit: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let client = inner.build_client(&network)?;
             let wallet=client.resolve_wallet(Some(wallet_name.trim()))?;
@@ -2973,12 +3091,17 @@ impl FresnicaBridge {
                 asset: asset.trim().to_owned(),
                 action,
             })?;
+            let expiry=prepared.expires_at_unix_seconds().ok_or("trustline-review-expiry-required")?;
             let review = json!({
                 "operation": prepared.review.operation.label(),
                 "asset": prepared.review.asset,
                 "limit": prepared.review.limit,
                 "feeXlm": prepared.review.fee_xlm,
-                "network": prepared.review.network,
+                "network": network,
+                "source":prepared.review.source,
+                "expiresAtUnixSeconds":expiry,
+                "authorization":prepared.review.authorization.map(|v|v.label()),
+                "clawbackEnabled":prepared.review.clawback_enabled,
             });
             let prep_id = inner.store_prepared(
                 generation,
@@ -3007,10 +3130,11 @@ impl FresnicaBridge {
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let admission = inner.review_admission()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::Trustline {
                 network: prep_net,
                 prepared,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not a trustline".to_owned());
             };
@@ -3019,6 +3143,7 @@ impl FresnicaBridge {
             }
             let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let scope=inner.submission_scope(&network,&prepared.review.wallet_name,&prepared.review.source)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -3027,7 +3152,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::Trustline {
                                 network: prep_net,
                                 prepared,
@@ -3054,7 +3179,7 @@ impl FresnicaBridge {
         price: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let client = inner.build_client(&network)?;
             let wallet=client.resolve_wallet(Some(wallet_name.trim()))?;
@@ -3089,8 +3214,10 @@ impl FresnicaBridge {
                 "action": prepared.review.action.label(),
                 "operation": prepared.review.operation.label(),
                 "summary": summary,
+                "details":offer_review_details_json(&prepared.review.details),
+                "offerId":prepared.review.offer_id.map(|id|id.to_string()),
                 "feeXlm": prepared.review.fee_xlm,
-                "network": prepared.review.network,
+                "network": network,
                 "source": prepared.review.source,
                 "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
             });
@@ -3121,10 +3248,11 @@ impl FresnicaBridge {
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let admission = inner.review_admission()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::Offer {
                 network: prep_net,
                 prepared,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not an offer".to_owned());
             };
@@ -3133,6 +3261,7 @@ impl FresnicaBridge {
             }
             let _active = inner.begin_submit(&prepared.review.wallet_name, Some(&prepared.review.source))?;
             let scope=inner.submission_scope(&network,&prepared.review.wallet_name,&prepared.review.source)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -3141,7 +3270,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::Offer {
                                 network: prep_net,
                                 prepared,
@@ -3252,7 +3381,7 @@ impl FresnicaBridge {
         offer_id: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let id_num: i64 = offer_id
                 .trim()
@@ -3277,8 +3406,10 @@ impl FresnicaBridge {
                 "action": prepared.review.action.label(),
                 "operation": prepared.review.operation.label(),
                 "summary": summary,
+                "details":offer_review_details_json(&prepared.review.details),
+                "offerId":prepared.review.offer_id.map(|id|id.to_string()),
                 "feeXlm": prepared.review.fee_xlm,
-                "network": prepared.review.network,
+                "network": network,
                 "source": prepared.review.source,
                 "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
                 "openOffer":prepared.reviewed_open_offer().map(crate::market_read::offer_json),
@@ -3480,7 +3611,7 @@ impl FresnicaBridge {
         let mut next=nodes.clone();
         next.select_node(&network,&endpoint)?;
         self.inner.persist_network_nodes(&next)?;
-        *nodes=next;reads.retire();Ok(nodes.to_json_value().to_string())
+        *nodes=next;self.inner.retire_review_scope(&mut reads);Ok(nodes.to_json_value().to_string())
 
     }
 
@@ -3491,7 +3622,7 @@ impl FresnicaBridge {
         let mut next=nodes.clone();
         next.remove_custom_node(&network,&endpoint)?;
         self.inner.persist_network_nodes(&next)?;
-        *nodes=next;reads.retire();Ok(nodes.to_json_value().to_string())
+        *nodes=next;self.inner.retire_review_scope(&mut reads);Ok(nodes.to_json_value().to_string())
 
     }
 
@@ -3570,7 +3701,7 @@ impl FresnicaBridge {
             }
             next.set_rpc_url(&network, r_opt.clone())?;
             self.inner.persist_network_nodes(&next)?;
-            *nodes=next;reads.retire();
+            *nodes=next;self.inner.retire_review_scope(&mut reads);
         }
         self.get_network_config(network)
     }
@@ -3580,9 +3711,9 @@ impl FresnicaBridge {
         let mut reads=self.inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
         // Disabling is fail-closed even if persistence fails; enabling must be
         // durable before a new native submission can claim.
-        if !enabled{self.inner.mainnet_write_enabled.store(false,Ordering::Release);reads.retire();}
+        if !enabled{self.inner.mainnet_write_enabled.store(false,Ordering::Release);self.inner.retire_review_scope(&mut reads);}
         self.inner.dapp_store.set_cache("config:mainnet_write",if enabled{"true"}else{"false"})?;
-        if enabled&&!self.inner.mainnet_write_enabled.swap(true,Ordering::AcqRel){reads.retire();}
+        if enabled&&!self.inner.mainnet_write_enabled.swap(true,Ordering::AcqRel){self.inner.retire_review_scope(&mut reads);}
         Ok(enabled)
 
     }
@@ -3688,7 +3819,7 @@ impl FresnicaBridge {
         quote_id: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let path_vec: Vec<String> = serde_json::from_str(&path_json)
                 .map_err(|e| format!("invalid swap path JSON: {e}"))?;
@@ -4011,7 +4142,7 @@ impl FresnicaBridge {
         balance_id: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let client = inner.build_client(&network)?;
             let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
@@ -4121,7 +4252,7 @@ impl FresnicaBridge {
         min_b: String,
     ) -> Result<String, String> {
         let inner = this.with(|b| Arc::clone(&b.inner));
-        let generation = inner.protection_generation()?;
+        let generation = inner.prepared_generation()?;
         blocking(move || {
             let client = inner.build_client(&network)?;
             let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
@@ -4181,13 +4312,14 @@ impl FresnicaBridge {
         let passcode = Zeroizing::new(passcode);
         blocking(move || {
             let admission = inner.review_admission()?;
+            let (prepared_op,prepared_generation)=inner.take_prepared(&prep_id)?;
             let PreparedOp::CustomTx {
                 network: prep_net,
                 wallet_name,
                 unsigned_xdr,
                 swap_deadline,
                 claim_review,
-            } = inner.take_prepared(&prep_id)?
+            } = prepared_op
             else {
                 return Err("prepared handle is not a custom transaction".to_owned());
             };
@@ -4198,6 +4330,7 @@ impl FresnicaBridge {
             if let Some(deadline) = &swap_deadline { deadline.ensure_fresh()?; }
             let _active = inner.begin_submit(&wallet_name, None)?;
             let scope=inner.submission_scope(&network,&wallet_name,&_active.address)?;
+            if scope.protection!=prepared_generation.protection||scope.ledger!=prepared_generation.ledger{return Err("prepared-context-retired".into())}
             drop(admission);
             let claim_gate=|claim:&mut dyn FnMut()->Result<String,String>|inner.admit_submission_claim(&scope,claim);
             let client = inner.build_client(&network)?;
@@ -4217,7 +4350,7 @@ impl FresnicaBridge {
                 Err(e) => {
                     if is_local_signing_error(&e) {
                         inner.reinsert_prepared(
-                            prep_id,
+                            &scope,prep_id,
                             PreparedOp::CustomTx {
                                 network: prep_net,
                                 wallet_name,
@@ -4272,37 +4405,14 @@ impl FresnicaBridge {
         let inner=this.with(|b|Arc::clone(&b.inner));
         if !ops::valid_dapp_detail_id(&id){return Err("dapp-detail-invalid".into())}
         let lease=inner.begin_ledger_read(&network,"",&format!("dapp-detail:{id}"))?;
-        blocking(move||{
-            let now=crate::store::now_unix_ms();
-            let cache=cached_dapp_detail(&inner,&network,&id)?;
-            if let Some(v)=&cache{
-                if now.checked_sub(v["fetchedAtMs"].as_u64().unwrap_or(0)).is_some_and(|age|age<24*60*60*1000){
-                    inner.finish_ledger_read(&lease,None)?;
-                    let mut v=v.clone();v["stale"]=json!(false);return Ok(v.to_string())
-                }
-            }
-            let key=format!("cache:{network}:dapp_detail_v1:{id}");
-            let failure=format!("{key}:retry");
-            if inner.dapp_store.get_cache(&failure)?.and_then(|v|v.parse::<u64>().ok()).is_some_and(|until|until>now){
-                inner.finish_ledger_read(&lease,None)?;
-                return cache.map(|v|v.to_string()).ok_or("dapp-detail-unavailable".into())
-            }
-            let detail=ops::fetch_fchain_dapp_detail(&network,&id);
-            let reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
-            inner.validate_ledger_lease(&reads,&lease)?;
-            match detail{
-                Ok(value)=>{
-                    let v=json!({"detail":value,"network":network,"fetchedAtMs":crate::store::now_unix_ms(),"fromCache":false,"stale":false});
-                    inner.dapp_store.set_bounded_public_media_cache(&key,&v.to_string(),&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
-                    inner.dapp_store.set_bounded_public_media_cache(&failure,"0",&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
-                    Ok(v.to_string())
-                }
-                Err(_)=>{
-                    inner.dapp_store.set_bounded_public_media_cache(&failure,&crate::store::now_unix_ms().saturating_add(30_000).to_string(),&format!("cache:{network}:dapp_detail_v1:"),"dapp_detail_v1:",1000,8*1024*1024)?;
-                    cache.map(|v|v.to_string()).ok_or("dapp-detail-unavailable".into())
-                }
-            }
-        }).await.map_err(|e|format!("task failed: {e}"))?
+        blocking(move||fetch_dapp_detail_inner(&inner,&lease,&id,false)).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Explicit detail refresh bypasses the 24h display TTL, not the short failure cooldown.
+    pub async fn refresh_dapp_public_detail(this:Instance<FresnicaBridge>,network:String,id:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        if !ops::valid_dapp_detail_id(&id){return Err("dapp-detail-invalid".into())}
+        let lease=inner.begin_ledger_read(&network,"",&format!("dapp-detail:{id}"))?;
+        blocking(move||fetch_dapp_detail_inner(&inner,&lease,&id,true)).await.map_err(|e|format!("task failed: {e}"))?
     }
 
     /// Read validated raster cache only (legacy SVG rows are intentionally ignored).
@@ -4641,9 +4751,10 @@ impl FresnicaBridge {
     pub fn lock_session(&self) -> bool {
         let draft = self.inner.mnemonic_draft.lock();
         match self.inner.ledger_reads.lock(){
-            Ok(mut reads)=>{self.inner.lock_gate.lock();reads.retire();let _=crate::account_avatar::set_enabled(false);},
+            Ok(mut reads)=>{self.inner.lock_gate.lock();self.inner.retire_review_scope(&mut reads);let _=crate::account_avatar::set_enabled(false);},
             Err(_)=>{self.inner.lock_gate.lock();let _=crate::account_avatar::set_enabled(false);},
         }
+        if let Ok(mut prepared)=self.inner.prepared.lock(){prepared.clear();}
         if let Ok(mut reviews) = self.inner.fee_bump_reviews.lock() { reviews.clear(); }
         if let Ok(mut quotes) = self.inner.swap_quotes.lock() { quotes.clear(); }
         if let Ok(mut slot) = draft { *slot = None; }
@@ -4703,8 +4814,13 @@ impl FresnicaBridge {
         Ok(json!({"balances":balances,"history":history,"cachedAtMs":cached_at}).to_string())
     }
 
-    /// Immediately retires local read ownership and all native effects streams.
-    pub fn retire_ledger_reads(&self)->Result<bool,String>{self.inner.retire_reads()?;Ok(true)}
+    /// A transient inactive OS modal must stop network reads and streams,
+    /// but does not itself destroy an otherwise valid reviewed transaction.
+    pub fn retire_ledger_reads(&self)->Result<bool,String>{self.inner.pause_reads()?;Ok(true)}
+
+    /// Actual background, account/network/node/lock or signing-policy changes
+    /// retire both native read ownership and all prepared signing authority.
+    pub fn retire_prepared_authority(&self)->Result<bool,String>{self.inner.retire_reads()?;Ok(true)}
 
     /// Root probe for the shared node read session. Returns only safe typed metadata.
     pub async fn probe_ledger_node(this:Instance<FresnicaBridge>,network:String,endpoint:String)->Result<String,String>{
@@ -5351,14 +5467,36 @@ mod tests {
     }
 
     #[test]
+    fn prepared_authority_rejects_scope_retirement_at_prepare_take_and_retry(){
+        let inner=BridgeInner::open(None).unwrap();
+        let op=||PreparedOp::CustomTx{network:"testnet".into(),wallet_name:"fixture".into(),unsigned_xdr:vec![],swap_deadline:None,claim_review:None};
+        let generation=inner.prepared_generation().unwrap();
+        // Non-retiring reads do not invalidate the handle.
+        inner.ledger_reads.lock().unwrap().issue("testnet".into(),"fixture".into(),WATCH_ADDR.into(),"https://horizon-testnet.stellar.org".into(),"balances");
+        let id=inner.store_prepared(generation,"custom",op()).unwrap();
+        let (_,taken)=inner.take_prepared(&id).unwrap();assert!(taken==generation);
+        let id=inner.store_prepared(generation,"custom",op()).unwrap();
+        // A native generation retirement may occur independently of JS UI.
+        inner.pause_reads().unwrap();
+        assert!(inner.take_prepared(&id).is_ok());
+        let id=inner.store_prepared(generation,"custom",op()).unwrap();
+        inner.retire_reads().unwrap();
+        assert!(inner.take_prepared(&id).is_err());
+        assert!(inner.store_prepared(generation,"custom",op()).is_err());
+        let scope=SubmissionScope{protection:generation.protection,ledger:generation.ledger,network:"testnet".into(),name:"fixture".into(),address:WATCH_ADDR.into(),endpoint:inner.active_ledger_endpoint("testnet").unwrap()};
+        inner.reinsert_prepared(&scope,"cancelled".into(),op());
+        assert!(inner.take_prepared("cancelled").is_err());
+    }
+
+    #[test]
     fn old_review_generation_cannot_be_committed_after_protection_rotation() {
         let inner = BridgeInner::open(None).unwrap();
-        let generation = inner.protection_generation().unwrap();
+        let generation = inner.prepared_generation().unwrap();
         let rotation = inner.review_admission().unwrap();
         assert!(inner.review_admission().is_err());
         inner.protection_generation.fetch_add(1, Ordering::AcqRel);
         drop(rotation);
-        assert!(inner.review_commit_guard(generation).is_err());
+        assert!(inner.review_commit_guard(generation.protection).is_err());
         assert!(inner.review_commit_guard(inner.protection_generation().unwrap()).is_ok());
         let old = PreparedOp::CustomTx { network:"testnet".into(),wallet_name:"fixture".into(),unsigned_xdr:vec![],swap_deadline:None,claim_review:None };
         assert!(inner.store_prepared(generation,"custom",old).is_err());
@@ -5400,14 +5538,14 @@ mod tests {
         assert!(b.reprotect_wallet_passcode("mainnet".into(),"Legacy A".into(),"amber river".into(),"cedar lake blue moon".into(),"cedar lake blue moon".into(),false).is_err());
         assert_eq!(storage.load("Legacy A").unwrap(), a);
         assert_eq!(storage.load("Legacy B").unwrap(), other);
-        let generation = b.inner.protection_generation().unwrap();
+        let generation = b.inner.prepared_generation().unwrap();
         let old_prep = b.inner.store_prepared(generation, "custom", PreparedOp::CustomTx {
             network:"mainnet".into(),wallet_name:"Legacy A".into(),unsigned_xdr:vec![],swap_deadline:None,claim_review:None,
         }).unwrap();
         let old_ticket = b.inner.blind_sign.issue(ReviewKind::Transaction,"mainnet","Legacy A","AAAA","test-hash").unwrap();
         assert!(b.migrate_legacy_app_passphrase(json!([["Legacy A","amber river"],["Legacy B","violet cloud"]]).to_string(),"cedar lake blue moon".into(),"cedar lake blue moon".into(),false).unwrap());
         assert!(b.inner.take_prepared(&old_prep).is_err());
-        assert!(b.inner.review_commit_guard(generation).is_err());
+        assert!(b.inner.review_commit_guard(generation.protection).is_err());
         assert!(b.inner.blind_sign.consume(&old_ticket, ReviewKind::Transaction,"mainnet","Legacy A","AAAA").is_err());
         for r in ["Legacy A","Legacy B"] {
             assert!(verify_passcode(&storage.load(r).unwrap(),"cedar lake blue moon").is_ok());

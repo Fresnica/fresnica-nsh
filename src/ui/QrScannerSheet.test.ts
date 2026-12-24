@@ -21,12 +21,12 @@ test("Send camera ignores ambiguous frames and fills only the unique destination
   expect(app.value("Destination address")).toBe(b);
 });
 
-test("Sensitive import scanner is camera-only and never auto-imports", async () => {
+test("Sensitive import scanner allows local photo choice and never auto-imports", async () => {
   const app = await open("../../App.tsx");
   await app.press("Import recovery phrase");
   await app.press("Scan QR");
   await app.waitFor("Dismiss");
-  expect(app.accessibility("label:Choose from Album")).toBeNull();
+  expect(app.accessibility("label:Choose from Album")).not.toBeNull();
   await app.fake("nsh-scanner/camera", "show", [[{ rawValue: "https://example.test/" }]]);
   await app.waitFor("Enter 12, 15, 18, 21 or 24 recovery words, separated by spaces.");
   expect(app.value("Recovery phrase (12 or 24 words)")).toBe("");
