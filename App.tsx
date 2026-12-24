@@ -1,4 +1,4 @@
-import { ErrorBoundary, Image, Scroll, Text, View, cleanup, effect, lifecycle, mount, signal } from "nsh";
+import { ErrorBoundary, Image, Scroll, Text, View, cleanup, effect, lifecycle, mount, network as systemNetwork, signal, untracked } from "nsh";
 import { Button, NavPage, NavStack } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
 import { routeGlobalScan } from "./src/core/globalScan";
@@ -78,6 +78,9 @@ import {
   setNetwork,
   recordAppBackground,
   resumeAppFromBackground,
+  syncLedgerReadLifecycle,
+  retireLedgerReads,
+  stopLedgerReadLifecycle,
   shortAddress,
   statusBanner,
   themeMode,
@@ -196,6 +199,7 @@ function FresnicaApp() {
   let disposed = false;
   cleanup(() => {
     disposed = true;
+    stopLedgerReadLifecycle();
     if (WALLET_CONNECT_ENABLED) stopWcRelayLifetime();
   });
   void bootstrapWallet().then(() => {
@@ -215,15 +219,23 @@ function FresnicaApp() {
     effect(() => { syncWcRelayLifetime(); });
   }
 
+  let lastLifecycleState="";
+  let lastNetworkOnline=true, lastLedgerLocked=false;
   effect(() => {
-    const st = lifecycle();
-    if (st === "background") {
-      queueMicrotask(() => {
-        recordAppBackground();
-      });
-    } else if (st === "active") {
-      queueMicrotask(() => resumeAppFromBackground());
-    }
+    const st=lifecycle(), online=systemNetwork().online;
+    const locked=appLocked();
+    // Retire before queued native/JS returns can paint or persist on the old
+    // foreground session. Resume checks app lock before restarting the session.
+    const shouldRetire=(st!=="active" && st!==lastLifecycleState) || (!online && lastNetworkOnline) || (locked && !lastLedgerLocked);
+    const lifecycleChanged=st!==lastLifecycleState;
+    lastLifecycleState=st;lastNetworkOnline=online;lastLedgerLocked=locked;
+    if(shouldRetire) untracked(retireLedgerReads);
+    queueMicrotask(()=>{
+      if(disposed) return;
+      if(lifecycleChanged && st==="background") recordAppBackground();
+      else if(lifecycleChanged && st==="active") resumeAppFromBackground();
+      syncLedgerReadLifecycle();
+    });
   });
 
   effect(() => {

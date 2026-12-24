@@ -35,7 +35,7 @@ pub struct AssetBalance {
 }
 
 impl AssetBalance {
-    pub(crate) fn from_horizon(value: &JsonValue) -> Result<Self, String> {
+    pub fn from_horizon(value: &JsonValue) -> Result<Self, String> {
         Ok(Self {
             asset: balance_asset(value)?,
             balance: horizon_amount(value, "balance", true)?,

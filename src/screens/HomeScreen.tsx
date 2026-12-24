@@ -917,7 +917,7 @@ export function HomeScreen() {
                       label={t("common.refresh")}
                       variant="secondary"
                       icon="refreshCw"
-                      onPress={() => void fetchClaimableBalances()}
+                      onPress={() => void fetchClaimableBalances().catch(() => {})}
                     />
                   </View>
                 </If>
@@ -959,7 +959,7 @@ export function HomeScreen() {
                       label={t("common.refresh")}
                       variant="secondary"
                       icon="refreshCw"
-                      onPress={() => void fetchLiquidityPools()}
+                      onPress={() => void fetchLiquidityPools().catch(() => {})}
                     />
                   </View>
                 </If>
@@ -1001,7 +1001,7 @@ export function HomeScreen() {
                       label={t("common.refresh")}
                       variant="secondary"
                       icon="refreshCw"
-                      onPress={() => void fetchOpenOffers()}
+                      onPress={() => void fetchOpenOffers().catch(() => {})}
                     />
                   </View>
                 </If>

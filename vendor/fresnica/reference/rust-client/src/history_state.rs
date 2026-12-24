@@ -155,7 +155,7 @@ pub struct HistoryOperation {
 }
 
 impl HistoryOperation {
-    pub(crate) fn from_horizon(value: &JsonValue) -> Self {
+    pub fn from_horizon(value: &JsonValue) -> Self {
         let operation_type = text(value, "type").unwrap_or("unknown");
         let kind = match operation_type {
             "payment" => HistoryOperationKind::Payment {

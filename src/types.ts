@@ -75,6 +75,7 @@ export interface LedgerSignerInfo {
 }
 
 export interface BalanceSnapshot {
+  fetchedAtMs?: number;
   exists: boolean;
   fromCache: boolean;
   sequence: string;
@@ -120,6 +121,7 @@ export interface HistoryOperation {
 }
 
 export interface HistorySnapshot {
+  fetchedAtMs?: number;
   fromCache: boolean;
   operations: HistoryOperation[];
   primaryEndpoint?: string | null;

@@ -12,6 +12,7 @@ fresnica-sdk = { path = "../../vendor/fresnica/sdk/rust" }
 fresnica-client = { path = "../../vendor/fresnica/reference/rust-client" }
 base64 = "0.23.1"
 hex = "0.4"
+httpdate = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 redb = "2"
@@ -23,7 +24,7 @@ sha2 = "0.11.3"
 stellar-strkey = "1.0.0"
 stellar-xdr = "=30.0.0"
 tokio = { version = "1.54.1", features = ["rt"] }
-ureq = { version = "3.4.0", features = ["json"] }
+ureq = { version = "3.5.2", features = ["json"] }
 zeroize = "1.9.0"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 chacha20poly1305 = "0.11.0"

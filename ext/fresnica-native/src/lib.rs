@@ -3,6 +3,7 @@
 mod app_protection;
 mod blind_sign;
 mod bridge;
+mod ledger_read;
 mod ops;
 mod policy;
 mod qr;

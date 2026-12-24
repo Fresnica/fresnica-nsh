@@ -7,6 +7,8 @@ import {
   canUseBiometricTxSigning,
   ensureTokenIcon,
   fetchAssetCatalog,
+  ledgerReadScopeKey,
+  isSupersededLedgerRead,
   network,
   prepareTrustlineOp,
   refreshHorizon,
@@ -52,7 +54,9 @@ export function AddAssetSheet() {
       .slice(0, 12);
   });
 
+  let catalogTicket=0, catalogPending=false;
   const resetAndClose = () => {
+    if(catalogPending){++catalogTicket;catalogPending=false;busy.set(false);}
     prep.set(null);
     passcode.set("");
     errMsg.set(null);
@@ -61,17 +65,20 @@ export function AddAssetSheet() {
   };
 
   const handleLoadCatalog = async () => {
+    const ticket=++catalogTicket,key=ledgerReadScopeKey();
+    catalogPending=true;
     errMsg.set(null);
     busy.set(true);
     try {
-      await fetchAssetCatalog(true);
-      for (const entry of assetCatalog().slice(0, 16)) {
+      const entries=await fetchAssetCatalog(true);
+      if(ticket!==catalogTicket || ledgerReadScopeKey()!==key || !addAssetSheetOpen())return;
+      for (const entry of entries.slice(0, 16)) {
         if (entry.image) void ensureTokenIcon(entry.identity, entry.image);
       }
     } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
+      if(ticket===catalogTicket && ledgerReadScopeKey()===key && addAssetSheetOpen() && !isSupersededLedgerRead(err)) errMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
-      busy.set(false);
+      if(ticket===catalogTicket){catalogPending=false;busy.set(false);}
     }
   };
 

@@ -15,6 +15,8 @@ import {
   claimableBalances,
   errorBanner,
   fetchClaimableBalances,
+  ledgerReadScopeKey,
+  isSupersededLedgerRead,
   formatDisplayAmount,
   network,
   prepareClaimBalanceOp,
@@ -116,23 +118,23 @@ export function ClaimableScreen() {
   const claimError = signal<string | null>(null);
   const submitting = signal(false);
 
+  let loadTicket=0;
   const loadList = async () => {
+    const ticket=++loadTicket,key=ledgerReadScopeKey();
     if (!selectedWallet()) return;
     busy.set(true);
     try {
       await fetchClaimableBalances();
     } catch (err) {
-      errorBanner.set(err instanceof Error ? err.message : String(err));
+      if(ticket===loadTicket && ledgerReadScopeKey()===key && !isSupersededLedgerRead(err))errorBanner.set(err instanceof Error ? err.message : String(err));
     } finally {
-      busy.set(false);
+      if(ticket===loadTicket)busy.set(false);
     }
   };
 
   let lastLoadedKey = "";
   effect(() => {
-    const w = selectedWallet();
-    const net = network();
-    const key = w ? `${net}:${w.name}` : "";
+    const key = ledgerReadScopeKey();
     if (!key) {
       lastLoadedKey = "";
       return;
