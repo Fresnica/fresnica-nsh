@@ -2,21 +2,28 @@
 // StyleSheet/FlatList/Modal replaced with inline theme styles, Scroll, BottomSheet, signal/computed.
 // Business filtering & explorer URLs reuse verbatim src/core/ref/{activityQuantityFilter,activityAssetVisibility,transactionExplorer}.ts.
 import { Clipboard, Scroll, Text, View, cleanup, computed, effect, lifecycle, signal } from "nsh";
-import { t } from "../i18n";
-import { activityStack, selectedOperation } from "../state/navigation";
-import { isDustHistory, isNormallyHiddenHistory, toHistoryEntry } from "../core/historyDisplayVisibility";
-import { entryAssetIdentities } from "../core/ref/activityAssetVisibility";
+import { t,locale } from "../i18n";
+import { activityStack, selectedOperation,activeTab } from "../state/navigation";
+import { isDustHistory, refIsNormallyHiddenHistory, toHistoryEntry } from "../core/historyDisplayVisibility";
+import { entryAssetIdentities,visibleByAssetPreference } from "../core/ref/activityAssetVisibility";
 import {
   matchesActivityQuantity,
   type ActivityQuantityFilter,
 } from "../core/ref/activityQuantityFilter";
+import {activityDateLabel,localActivityDay} from "../core/ref/activityDate";
+import {activityRowPresentation} from "../core/ref/activityRowPresentation";
+import {matchesActivityFilter,matchesActivitySearch,type ActivityFilter as RefActivityFilter} from "../core/ref/activityList";
+import {isPathSwap} from "../core/ref/pathPaymentHistory";
+import {claimableDisplay} from "../core/marketClaimableView";
+import type {ClaimRisk} from "../core/ref/historyDisplayVisibility";
+import {selectionScope} from "../core/history/operationSelection";
 import { transactionExplorerUrl } from "../core/ref/transactionExplorer";
 import {
   appTheme,
   contacts,
   dustFiltered,
   formatDisplayAmount,
-  historyOps,
+  historyOps,historyTimeline,loadOlderHistory,backfillHistory,ledgerReadScopeKey,wallets,claimableBalances,getClaimableSpam,ledgerReadRevision,
   network,
   pendingTxs,
   canAcceleratePendingTx,
@@ -57,7 +64,7 @@ import {
   hapticLight,
 } from "../ui/components";
 
-type ActivityFilter = "all" | "payment" | "claimable" | "trustline" | "offer";
+type ActivityFilter = RefActivityFilter | "claimable";
 type DirectionFilter = "all" | "incoming" | "outgoing";
 type ComparisonFilter = "none" | "at-least" | "at-most";
 
@@ -93,7 +100,16 @@ export function ActivityScreen() {
   const amountText = signal("");
   const query = signal("");
   const filtersOpen = signal(false);
-  const selectedOp = signal<HistoryOperation | null>(null);
+  const showFailed=signal(false),hiddenActivityAssets=signal<ReadonlySet<string>>(new Set());
+  const now=signal(new Date());
+  effect(()=>{
+    if(lifecycle()!=="active"||activeTab()!=="activity")return;
+    let timer:ReturnType<typeof setTimeout>;
+    const tick=()=>{const date=new Date();now.set(date);const midnight=new Date(date);midnight.setHours(24,0,0,0);timer=setTimeout(tick,Math.min(60000,midnight.getTime()-date.getTime()+20));};
+    tick();return ()=>clearTimeout(timer);
+  });
+  effect(()=>{const timeline=historyTimeline();if(activeTab()==="activity"&&lifecycle()==="active"&&timeline.source==="online"&&!timeline.stale&&!timeline.headLoading&&!timeline.olderError&&timeline.nextCursor&&!timeline.backfilling&&!timeline.loadingOlder)queueMicrotask(()=>void backfillHistory());});
+  const names=computed(()=>{const out=new Map(wallets().map(w=>[w.address,w.label||w.name]));for(const c of contacts())if(!c.memo&&contacts().filter(x=>x.address===c.address&&!x.memo).length===1&&!out.has(c.address))out.set(c.address,c.name);return out;});
   const feeBump = useActivityFeeBump();
 
   const availableAssets = computed(() => {
@@ -122,6 +138,8 @@ export function ActivityScreen() {
   const activeAdvancedFilterCount = computed(() => {
     let count = 0;
     if (filter() !== "all") count += 1;
+    if(showFailed())count+=1;
+    if(hiddenActivityAssets().size)count+=1;
     if (directionFilter() !== "all") count += 1;
     if (assetFilter() !== "ALL") count += 1;
     if (comparison() !== "none" && amountText().trim()) count += 1;
@@ -132,6 +150,16 @@ export function ActivityScreen() {
     const addr = selectedWallet()?.address;
     if (!dustFiltered()) return 0;
     return historyOps().filter((op) => isDustHistory(op, addr)).length;
+  });
+
+  const claimableRisk=computed(()=>{
+    const source=selectedWallet()?.address;
+    activeTab();ledgerReadRevision();
+    const risk=new Map<string,ClaimRisk>();
+    if(source)for(const row of claimableDisplay(claimableBalances(),source,now().getTime(),()=>false,getClaimableSpam)){
+      risk.set(row.id.toLowerCase(),row.risk==="SUSPECT"?"SUSPICIOUS":row.risk);
+    }
+    return risk;
   });
 
   const filteredOps = computed(() => {
@@ -145,19 +173,26 @@ export function ActivityScreen() {
     const hasQuantityFilter = Boolean(qf.direction || qf.asset || (qf.comparison && qf.amount));
 
     return list.filter((op) => {
-      if (!showTech && isNormallyHiddenHistory(op, addr)) return false;
+      const entry=toHistoryEntry(op,addr);
+      if (!showTech && refIsNormallyHiddenHistory(entry,addr,claimableRisk())) return false;
       if (hideDust && isDustHistory(op, addr)) return false;
-      const kind = op.type.toLowerCase();
-      if (f === "payment" && !kind.includes("payment") && !kind.includes("create_account")) return false;
-      if (f === "claimable" && !kind.includes("claim")) return false;
-      if (f === "trustline" && !kind.includes("trust")) return false;
-      if (f === "offer" && !kind.includes("offer")) return false;
-      if (hasQuantityFilter && !matchesActivityQuantity(toHistoryEntry(op, addr), qf)) return false;
-      if (q && !op.summary.toLowerCase().includes(q) && !op.txHash.toLowerCase().includes(q)) return false;
+      if(!visibleByAssetPreference(entry,hiddenActivityAssets(),showTech))return false;
+      if(entry.kind==="failed"&&!showFailed()&&f!=="failed")return false;
+      if(f==="payments"&&entry.kind==="path-payment"&&isPathSwap(entry))return false;
+      if(f==="other"&&(entry.kind==="offer"||entry.kind==="liquidity-pool"))return false;
+      if (f==="claimable"?!["claimable-create","claimable-reference","clawback"].includes(entry.kind):!matchesActivityFilter(entry,f))return false;
+      if (hasQuantityFilter && !matchesActivityQuantity(entry, qf)) return false;
+      if (q && !matchesActivitySearch(entry,q,t,formatDisplayAmount,names()))return false;
       return true;
     });
   });
 
+  const grouped=computed(()=>{
+    const groups=new Map<string,{day:string;date:Date;ops:HistoryOperation[]}>();
+    for(const op of filteredOps()){const date=new Date(op.createdAt);const day=localActivityDay(date);if(!groups.has(day))groups.set(day,{day,date,ops:[]});groups.get(day)!.ops.push(op);}
+    return [...groups.values()];
+  });
+  const row=(op:HistoryOperation)=>activityRowPresentation(toHistoryEntry(op,selectedWallet()?.address??""),t,formatDisplayAmount,names());
   const hasContent = computed(
     () =>
       filteredOps().length > 0 ||
@@ -171,7 +206,10 @@ export function ActivityScreen() {
     assetFilter.set("ALL");
     comparison.set("none");
     amountText.set("");
+    hiddenActivityAssets.set(new Set());showFailed.set(false);
   };
+  let filterScope="";
+  effect(()=>{const next=network()+":"+(selectedWallet()?.address??"");if(next!==filterScope){filterScope=next;resetAllFilters();query.set("");filtersOpen.set(false);}});
 
   const opIcon = (opType: string) => {
     const k = opType.toLowerCase();
@@ -190,7 +228,7 @@ export function ActivityScreen() {
             <IconButton
               icon="refreshCw"
               accessibilityLabel={t("common.refresh")}
-              onPress={() => void refreshHorizon()}
+              onPress={() => void refreshHorizon({force:true})}
             />
             <IconButton
               icon="slidersVertical"
@@ -220,7 +258,7 @@ export function ActivityScreen() {
             </If>
             <If when={filter() !== "all"}>
               <SelectableChip
-                label={filter()}
+                label={filter()==="claimable"?t("home.claimable"):t(`activity.filter.${filter()}`)}
                 selected={true}
                 removable={true}
                 onPress={() => filter.set("all")}
@@ -251,6 +289,12 @@ export function ActivityScreen() {
             </If>
           </View>
 
+          <If when={historyTimeline().source==="cache"||historyTimeline().stale||historyTimeline().refreshFailed}>
+            <Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{historyTimeline().refreshFailed?t("activity.cache.refreshFailed"):t("activity.cache.staleMessage")}</Text>
+          </If>
+          <If when={historyTimeline().headLoading&&historyTimeline().operations.length===0}>
+            <Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{t("activity.state.loadingTitle")}</Text>
+          </If>
           <If
             when={hasContent()}
             else={
@@ -354,44 +398,28 @@ export function ActivityScreen() {
                 </GroupedCard>
               </If>
 
-              <If when={filteredOps().length > 0}>
-                <GroupedCard>
-                  <Each of={filteredOps()} key={(op) => `${op.txHash}:${op.operationId}`}>
-                    {(op) => (
-                      <ListRow
-                        leading={
-                          <View
-                            style={{
-                              width: 40,
-                              height: 40,
-                              borderRadius: 20,
-                              backgroundColor: appTheme().colors.surfaceMuted,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <AppIcon
-                              name={opIcon(op().type)}
-                              size={18}
-                              color={appTheme().colors.actionPrimary}
-                            />
-                          </View>
-                        }
-                        title={op().summary}
-                        subtitle={`${op().type} · ${op().createdAt}`}
-                        value={op().amount ? formatDisplayAmount(op().amount!) : undefined}
+              <Each of={grouped()} key={group=>group.day}>
+                {group=><View style={{gap:8}}>
+                  <Text style={{fontSize:13,fontWeight:"600",color:appTheme().colors.textSecondary}}>{Number.isFinite(group().date.getTime())?activityDateLabel(group().date,now(),new Intl.DateTimeFormat(locale(),{year:"numeric",month:"long",day:"numeric"}),t):t("activity.detail.status.unknown")}</Text>
+                  <GroupedCard><Each of={group().ops} key={op=>op.operationId}>
+                    {op=><ListRow
+                        leading={<View style={{width:40,height:40,borderRadius:20,backgroundColor:appTheme().colors.surfaceMuted,alignItems:"center",justifyContent:"center"}}><AppIcon name={opIcon(op().type)} size={18} color={appTheme().colors.actionPrimary}/></View>}
+                        title={row(op()).title}
+                        subtitle={row(op()).operation}
+                        value={row(op()).money?row(op()).money!.amount+" "+row(op()).money!.asset.code:row(op()).reserveMoney?.map(m=>m.amount+" "+m.asset.code).join(" / ")}
                         navigation={true}
-                        onPress={() => {
-                          hapticLight();
-                          selectedOperation.set(op());
-                          activityStack.push("operation-details");
-                        }}
-                      />
-                    )}
-                  </Each>
-                </GroupedCard>
-              </If>
+                        onPress={()=>{hapticLight();selectionScope.set(ledgerReadScopeKey());selectedOperation.set(op());activityStack.push("operation-details");}}
+                      />}
+                  </Each></GroupedCard>
+                </View>}
+              </Each>
             </View>
+          </If>
+          <If when={historyTimeline().olderError}>
+            <Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{t("activity.loadMoreError")}</Text>
+          </If>
+          <If when={historyTimeline().nextCursor&&!historyTimeline().stale}>
+            <FresnicaButton label={t("activity.loadOlder")} variant="secondary" disabled={historyTimeline().headLoading||historyTimeline().loadingOlder||historyTimeline().backfilling} onPress={()=>void loadOlderHistory()}/>
           </If>
         </View>
       </Scroll>
@@ -408,14 +436,15 @@ export function ActivityScreen() {
           </Text>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <SelectableChip label={t("common.all")} selected={filter() === "all"} onPress={() => filter.set("all")} />
-            <SelectableChip label={t("activity.payments")} selected={filter() === "payment"} onPress={() => filter.set("payment")} />
+            <SelectableChip label={t("activity.payments")} selected={filter() === "payments"} onPress={() => filter.set("payments")} />
             <SelectableChip label={t("home.claimable")} selected={filter() === "claimable"} onPress={() => filter.set("claimable")} />
-            <SelectableChip label={t("activity.trustlines")} selected={filter() === "trustline"} onPress={() => filter.set("trustline")} />
-            <SelectableChip label={t("home.offers")} selected={filter() === "offer"} onPress={() => filter.set("offer")} />
+            <SelectableChip label={t("activity.trustlines")} selected={filter() === "trustlines"} onPress={() => filter.set("trustlines")} />
+            <SelectableChip label={t("home.offers")} selected={filter() === "offers"} onPress={() => filter.set("offers")} />
+            {(["accounts","swaps","pools","failed","other"] as const).map(f=><SelectableChip label={t(`activity.filter.${f}`)} selected={filter()===f} onPress={()=>filter.set(f)}/>)}
           </View>
 
           <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-            Direction
+            {t("activity.filters.direction")}
           </Text>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <SelectableChip label={t("common.all")} selected={directionFilter() === "all"} onPress={() => directionFilter.set("all")} />
@@ -426,7 +455,7 @@ export function ActivityScreen() {
           <If when={availableAssets().length > 1}>
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-                Asset
+                {t("activity.filters.asset")}
               </Text>
               <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
                 <Each of={availableAssets()} key={(a) => a}>
@@ -459,6 +488,15 @@ export function ActivityScreen() {
             />
           </If>
 
+          <SelectableChip label={t("activity.filters.showFailed")} selected={showFailed()} onPress={()=>showFailed.set(!showFailed())}/>
+          <If when={availableAssets().length>1}>
+            <Text style={{fontSize:12,fontWeight:"600",color:appTheme().colors.textSecondary}}>{t("activity.filters.editHidden")}</Text>
+            <View style={{flexDirection:"row",gap:8,flexWrap:"wrap"}}>
+              <Each of={availableAssets().filter(id=>id!=="ALL")} key={id=>id}>
+                {id=><SelectableChip label={activityAssetChipLabel(id())} selected={hiddenActivityAssets().has(id())} onPress={()=>{const next=new Set(hiddenActivityAssets());if(next.has(id()))next.delete(id());else next.add(id());hiddenActivityAssets.set(next);}}/>}
+              </Each>
+            </View>
+          </If>
           <FresnicaButton
             label={dustFiltered() ? t("activity.showDust") : t("activity.hideDust")}
             variant="secondary"

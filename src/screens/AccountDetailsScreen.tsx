@@ -1,3 +1,4 @@
+import { exactWallet, type WalletTarget } from "../core/accountManagement";
 import { Scroll, Text, View, computed, cleanup, effect, lifecycle, signal } from "nsh";
 import { t } from "../i18n";
 import { activeTab, homeStack, inspectedWalletName } from "../state/navigation";
@@ -21,6 +22,7 @@ import {
   statusBanner,
   walletDisplayName,
   wallets,
+  visibleWallets,
 } from "../state/wallet";
 import { AppPassphraseFields, createAppPassphraseFields } from "../ui/AppPassphraseFields";
 import { ResumeBackupSheet } from "./ResumeBackupSheet";
@@ -58,14 +60,9 @@ function InfoRow(props: { label: string; value: string; last?: boolean }) {
 }
 
 export function AccountDetailsScreen(props: { onBack: () => void }) {
-  const targetWallet = computed(() => {
-    const name = inspectedWalletName();
-    if (name) {
-      const found = wallets().find((item) => item.name === name);
-      return found ?? null;
-    }
-    return selectedWallet();
-  });
+  const target: WalletTarget | null = inspectedWalletName() ?? selectedWallet();
+  const targetWallet = computed(() => target ? exactWallet(wallets(), target, network()) ?? null : null);
+  const visibilityError = signal<string | null>(null);
 
   const renameOpen = signal(false);
   const labelInput = signal("");
@@ -90,14 +87,14 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const detachPasscode = signal("");
 
   const resumeTarget = signal<{ name: string; address: string } | null>(null);
-  const deleteTarget = signal<{ name: string; address: string } | null>(null);
+  const deleteTarget = signal<WalletTarget | null>(null);
   const sheetMsg = signal<string | null>(null);
 
   const ensureSelectedTarget = () => {
     const w = targetWallet();
-    if (w && selectedWallet()?.name !== w.name) {
-      selectWallet(w.name);
-    }
+    if (!w || w.hidden) return false;
+    if (selectedWallet()?.name !== w.name) selectWallet(w.name);
+    return selectedWallet()?.name === w.name && selectedWallet()?.address === w.address;
   };
 
   const handleRename = () => {
@@ -105,7 +102,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     if (!w) return;
     sheetMsg.set(null);
     try {
-      renameWallet(w.name, labelInput());
+      renameWallet(w.name, labelInput(), w);
       renameOpen.set(false);
       statusBanner.set(t("account.labelUpdated"));
     } catch (err) {
@@ -114,10 +111,11 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   };
 
   const handleReveal = () => {
-    ensureSelectedTarget();
+    const w = targetWallet();
+    if (!w) return;
     sheetMsg.set(null);
     try {
-      revealed.set(revealWalletBackup(revealPasscode()));
+      revealed.set(revealWalletBackup(revealPasscode(), w));
       revealPasscode.set("");
     } catch (err) {
       sheetMsg.set(String(err));
@@ -125,13 +123,14 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   };
 
   const handleAttach = () => {
-    ensureSelectedTarget();
+    const w = targetWallet();
+    if (!w) return;
     sheetMsg.set(null);
     try {
       if (attachKind() === "secret") {
-        attachWalletSecret(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted());
+        attachWalletSecret(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted(), w);
       } else {
-        attachWalletMnemonic(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted());
+        attachWalletMnemonic(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted(), w);
       }
       attachMaterial.set("");
       attachProtection.reset();
@@ -142,10 +141,11 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   };
 
   const handleDetach = () => {
-    ensureSelectedTarget();
+    const w = targetWallet();
+    if (!w) return;
     sheetMsg.set(null);
     try {
-      detachWalletSigner(detachPasscode());
+      detachWalletSigner(detachPasscode(), w);
       detachPasscode.set("");
       detachOpen.set(false);
     } catch (err) {
@@ -251,7 +251,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         <FresnicaButton
                           label={t("home.send")}
                           onPress={() => {
-                            ensureSelectedTarget();
+                            if (!ensureSelectedTarget()) return;
                             activeTab.set("home");
                             homeStack.setRoutes(["home", "send-form"]);
                           }}
@@ -262,7 +262,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                           label={t("home.manageAssets")}
                           variant="secondary"
                           onPress={() => {
-                            ensureSelectedTarget();
+                            if (!ensureSelectedTarget()) return;
                             activeTab.set("home");
                             homeStack.setRoutes(["home", "manage-assets"]);
                           }}
@@ -331,18 +331,22 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <FresnicaButton
                     label={w().hidden ? t("account.unhideAccount") : t("account.hideAccount")}
                     variant="secondary"
+                    disabled={!w().hidden && visibleWallets().length <= 1}
                     onPress={() => {
+                      visibilityError.set(null);
                       try {
-                        setWalletHidden(w().name, !w().hidden);
+                        setWalletHidden(w().name, !w().hidden, w());
                       } catch (err) {
-                        sheetMsg.set(String(err));
+                        visibilityError.set(String(err));
                       }
                     }}
                   />
+                  <If when={!w().hidden && visibleWallets().length <= 1}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.visibility.lastVisible")}</Text></If>
+                  <If when={visibilityError()}><Text style={{ color: appTheme().colors.textPrimary }}>{visibilityError()}</Text></If>
                   <FresnicaButton
                     label={t("account.removeFromDevice")}
                     variant="danger"
-                    onPress={() => { sheetMsg.set(null); deleteTarget.set({ name: w().name, address: w().address }); }}
+                    onPress={() => { sheetMsg.set(null); deleteTarget.set({ name: w().name, address: w().address, network: w().network }); }}
                   />
                 </View>
               </View>

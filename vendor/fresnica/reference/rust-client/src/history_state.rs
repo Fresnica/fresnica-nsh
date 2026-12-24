@@ -1,3 +1,7 @@
+pub fn parse_horizon_timestamp(value:&str)->Option<i64>{
+    time::OffsetDateTime::parse(value,&time::format_description::well_known::Rfc3339).ok().map(|v|v.unix_timestamp())
+}
+
 use serde_json::Value as JsonValue;
 
 /// Provider-neutral Classic asset identity used by the current Rust History read model.

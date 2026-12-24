@@ -4,12 +4,10 @@ const a = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
 const b = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 
 test("Send camera ignores ambiguous frames and fills only the unique destination", async () => {
-  const app = await open("../../App.tsx");
-  await app.press("Watch an address");
-  await app.type("Account label", "Scanner check");
-  await app.type("Public address (G...)", a);
-  await app.press("Add watch-only account");
-  await app.press("Send");
+  const app = await open("./__fixtures__/FundedSendFixture.tsx", { clock: {}, height: 2400, width: 390 });
+  await app.press("Open funded Send");
+  await app.clock!.fastForward(1000);
+  await app.type("Amount", "1");
   await app.press("Scan QR");
   await app.waitFor("Scan Payment QR");
   expect(app.accessibility("label:Choose from Album")).not.toBeNull();

@@ -1,3 +1,8 @@
+import {createHistoryWindowOwner,enrichHistorySnapshot,projectHistoryDetail,type RawPage,type TimelineState,type HistoryDetailResult} from "../core/history/historyWindow";
+import type {HistoryOperationEffects} from "../core/history/HistoryGateway";
+import {createQuoteLifecycle} from "../core/quoteLifecycle";
+import {syncAccountAvatars,stopAccountAvatars} from "./accountAvatars";
+import { appendWalletOrder, chosenWallet, exactWallet, moveWalletOrder, orderedWallets, removeWalletDefault, walletIdentity, type WalletDefaults, type WalletTarget } from "../core/accountManagement";
 import { Clipboard, Storage, computed, lifecycle, network as systemNetwork, setColorScheme, setTheme, signal } from "nsh";
 import { createWalletLedgerCoordinator } from "../core/ledgerRead/walletLedgerCoordinator";
 import { ledgerAccountId, ledgerScopeKey, type LedgerScope, type ReadTicket } from "../core/ledgerRead/readOwnership";
@@ -49,7 +54,7 @@ import {
   type SessionLockState,
 } from "../core/sessionLockState";
 import { logEvent } from "./logger";
-import { activeTab, dappsStack, homeStack, resetAllStacks, activeDappUrl, addAssetSheetOpen } from "./navigation";
+import { activeTab, dappsStack, homeStack, settingsStack, resetAllStacks, activeDappUrl, addAssetSheetOpen } from "./navigation";
 
 export { activeTab };
 import {
@@ -58,7 +63,6 @@ import {
   fetchCoinGeckoXlmQuote,
   formatFiatDisplay,
   formatUnitRate,
-  getCachedXlmQuote,
   hasCustomXlmQuoteFetcher,
   isQuoteFresh,
   setXlmQuoteFetcher,
@@ -170,14 +174,19 @@ export const nodeProbeResults = signal<Record<string, NodeProbeResult>>({});
 export const wallets = signal<WalletSummary[]>([]);
 export const visibleWallets = computed(() => wallets().filter((w) => !w.hidden));
 export const hiddenWallets = computed(() => wallets().filter((w) => !!w.hidden));
-export const selectedWalletName = signal<string | null>(null);
-export const selectedWallet = computed(
-  () =>
-    wallets().find((w) => w.name === selectedWalletName()) ??
-    visibleWallets()[0] ??
-    wallets()[0] ??
-    null,
-);
+const walletOrder = signal<string[]>([]);
+const walletDefaults = signal<WalletDefaults>({});
+let legacySelectedName: { network: NetworkId; name: string } | null = null;
+export const selectedWallet = computed(() => chosenWallet(wallets(), network(), walletDefaults()[network()]));
+export const selectedWalletName = computed(() => selectedWallet()?.name ?? null);
+function setWalletDefault(w: WalletSummary) {
+  walletDefaults.set({ ...walletDefaults(), [network()]: walletIdentity(w) });
+}
+function managedWallet(target?: WalletTarget): WalletSummary {
+  const w = target ? exactWallet(wallets(), target, network()) : selectedWallet();
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  return w;
+}
 
 export function walletDisplayName(w: WalletSummary | null | undefined): string {
   if (!w) return "";
@@ -199,6 +208,17 @@ export const nativeBalanceBreakdown = computed<NativeBalanceBreakdown | null>(()
   });
 });
 export const historyOps = signal<HistoryOperation[]>([]);
+export const historyTimeline=signal<TimelineState>({scope:"",source:"empty",operations:[],stale:false,refreshFailed:false,headLoading:false,loadingOlder:false,olderError:false,backfilling:false});
+const historyOwner=createHistoryWindowOwner(state=>{historyTimeline.set(state);historyOps.set(state.operations);});
+type ListReadState={status:"idle"|"loading"|"fresh"|"cached"|"failed";fetchedAtMs?:number;everSeen?:boolean};
+export const openOffersReadState=signal<ListReadState>({status:"idle"});
+export const claimableReadState=signal<ListReadState>({status:"idle"});
+const claimableSpam=signal<Record<string,boolean>>({});
+const claimableKey=(id:string)=>JSON.stringify([network(),selectedWallet()?.address,id]);
+export function getClaimableSpam(id:string){return claimableSpam()[claimableKey(id)];}
+export function setClaimableSpam(id:string,spam:boolean){if(!selectedWallet())return;claimableSpam.set({...claimableSpam(),[claimableKey(id)]:spam});void savePrefs();}
+function resetMarketReads(){openOffersReadState.set({status:"idle"});claimableReadState.set({status:"idle"});}
+
 export const openOffers = signal<OpenOfferRecord[]>([]);
 export const claimableBalances = signal<ClaimableBalanceRecord[]>([]);
 export const contractTokens = signal<ContractTokenRecord[]>([]);
@@ -226,6 +246,7 @@ function currentActivityScope(): ActivityScope | null {
   const wallet = selectedWallet();
   return wallet ? { network: network(), account: wallet.address } : null;
 }
+export const submissionJournalRows=computed(()=>activityRowsForScope(durableSubmissionRows(),currentActivityScope()));
 export const pendingTxs = computed<PendingTx[]>(()=>activityRowsForScope(durableSubmissionRows().filter(blockingSubmission),currentActivityScope())
   .map(row=>({network:row.network,account:row.account,tx_hash:row.tx_hash,kind:row.kind,submitted_at:row.submitted_at,
     fee_bump_eligible:row.fee_bump_eligible===true,fee_bump_in_flight:row.fee_bump_in_flight===true})));
@@ -369,7 +390,7 @@ export const ledgerReadRevision = signal(0);
 export const accountSyncMode = signal<AccountSyncMode>("paused");
 export const ledgerReadScopeKey = computed(() => ledgerScopeKey(currentLedgerScope()));
 const requestedResources = new Set<string>();
-export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions">;
+export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions"> & Partial<Pick<FresnicaBridge,"fetchHistoryPage"|"fetchHistoryOperation"|"fetchHistoryOperationEffects"|"getCachedClaimableBalances"|"getCachedOpenOffers"|"fetchClaimableBalanceById"|"fetchOpenOffersSnapshot"|"fetchClaimableBalancesSnapshot"|"getClaimableEverSeen">>;
 let headlessLedgerTransport:(LedgerReadTransport & Partial<Pick<FresnicaBridge,"submitPreparedPayment"|"preparePayment">>)|null=null;
 let ledgerReady=false, ledgerBootstrapGeneration=0;
 function ledgerTransport():LedgerReadTransport{return headlessLedgerTransport??getBridge();}
@@ -394,7 +415,7 @@ function currentLedgerScope(): LedgerScope | null {
 function clearScopedLedgerData() {
   scopeEpoch += 1;
   balanceSnapshot.set(null);
-  historyOps.set([]);
+  historyOwner.reset();resetMarketReads();
   openOffers.set([]);
   claimableBalances.set([]);
   liquidityPools.set([]);
@@ -407,6 +428,8 @@ const ledgerCoordinator=createWalletLedgerCoordinator({
   onScopeChanged:clearScopedLedgerData,
   onRetired:()=>{
     lastRefreshAtMs=-Infinity;lastRefreshScopeKey="";horizonRefreshSerial++;
+    historyOwner.retire();
+    for(const state of [openOffersReadState,claimableReadState])state.set({...state(),status:state().fetchedAtMs!==undefined?"cached":"idle"});
     balanceLoading.set(false);
     // Existing observations remain visible but are no longer fresh authority.
     const snapshot=balanceSnapshot();
@@ -446,10 +469,10 @@ export function syncLedgerReadLifecycle() {
   const state=lifecycle(), connection=systemNetwork();
   const foreground=state==="active" && !appLocked() ? "active":"background";
   ledgerCoordinator.updateLifecycle(foreground,connection.kind==="unknown"?"unknown":connection.online?"online":"offline");
-  syncLedgerSelection();
+  syncLedgerSelection();syncDisplayMediaLifecycle();
 }
 export function retireLedgerReads() { ledgerCoordinator.retire(); }
-export function stopLedgerReadLifecycle() { ++ledgerBootstrapGeneration; ledgerReady=false; ledgerCoordinator.close(); headlessLedgerTransport=null; }
+export function stopLedgerReadLifecycle() { ++ledgerBootstrapGeneration; ledgerReady=false; ledgerCoordinator.close(); headlessLedgerTransport=null;quoteOwner.close();headlessQuoteRequested=false;stopAccountAvatars(); }
 export function isSupersededLedgerRead(error:unknown) { return error instanceof NodeReadError && (error.kind==="superseded" || error.kind==="paused"); }
 function readScope(): LedgerScope {
   const scope=currentLedgerScope();
@@ -640,8 +663,7 @@ function syncNshTheme(): void {
   }
 }
 
-async function savePrefs(): Promise<void> {
-  try {
+function writePrefs(): void {
     const payload = JSON.stringify({
         network: network(),
         themeMode: themeMode(),
@@ -651,6 +673,9 @@ async function savePrefs(): Promise<void> {
         appLockEnabled: appLockEnabled(),
         biometricAppUnlockEnabled: biometricAppUnlockEnabled(),
         selectedWalletName: selectedWalletName(),
+        walletDefaults: walletDefaults(),
+        claimableSpam:claimableSpam(),
+        walletOrder: walletOrder(),
         locale: locale(),
         fiatCurrency: fiatCurrency(),
         biometricTxSigningEnabled: biometricTxSigningEnabled(),
@@ -675,7 +700,9 @@ async function savePrefs(): Promise<void> {
         deferredBackups: deferredBackupWalletNames(),
       });
     getBridge().setAppPrefs(payload);
-  } catch {
+}
+async function savePrefs(): Promise<void> {
+  try { writePrefs(); } catch {
     // Non-fatal in restricted environments
   }
 }
@@ -788,14 +815,14 @@ export async function selectHorizonNode(net: NetworkId, endpoint: string): Promi
     activeDappUrl.set(null);
     dappsStack.popToRoot();
     balanceSnapshot.set(null);
-    historyOps.set([]);
+    historyOwner.reset();resetMarketReads();
     openOffers.set([]);
     claimableBalances.set([]);
     contractTokens.set([]);
     liquidityPools.set([]);
   } else {
     balanceSnapshot.set(null);
-    historyOps.set([]);
+    historyOwner.reset();resetMarketReads();
     openOffers.set([]);
     claimableBalances.set([]);
     contractTokens.set([]);
@@ -831,13 +858,17 @@ export function reloadWalletScopedState(): void {
   const b = getBridge();
   const net = network();
   const list = JSON.parse(b.listWallets(net)) as WalletSummary[];
-  wallets.set(list);
-  const current =
-    list.find((w) => w.name === selectedWalletName() && !w.hidden) ??
-    list.find((w) => !w.hidden) ??
-    list[0] ??
-    null;
-  selectedWalletName.set(current ? current.name : null);
+  walletOrder.set(appendWalletOrder(walletOrder(), list));
+  const ordered = orderedWallets(list, walletOrder());
+  if (legacySelectedName?.network === net) {
+    const legacy = ordered.find(w => !w.hidden && w.name === legacySelectedName?.name);
+    if (legacy && !walletDefaults()[net]) setWalletDefault(legacy);
+    legacySelectedName = null;
+  }
+  const current = chosenWallet(ordered, net, walletDefaults()[net]);
+  if (current) setWalletDefault(current);
+  else if (walletDefaults()[net]) walletDefaults.set({ ...walletDefaults(), [net]: undefined });
+  wallets.set(ordered);
   syncLedgerSelection();
 
   reloadSubmissionJournal(net);
@@ -852,7 +883,7 @@ export function reloadWalletScopedState(): void {
     dappGrants.set([]);
     contractTokens.set([]);
     balanceSnapshot.set(null);
-    historyOps.set([]);
+    historyOwner.reset();resetMarketReads();
     openOffers.set([]);
     claimableBalances.set([]);
     liquidityPools.set([]);
@@ -861,7 +892,7 @@ export function reloadWalletScopedState(): void {
 
 export async function bootstrapWallet(): Promise<void> {
   const startupGeneration=++ledgerBootstrapGeneration;
-  ledgerReady=false;
+  ledgerReady=false;headlessQuoteRequested=false;
   const b = getBridge();
   sdkVersion.set(JSON.parse(b.sdkVersion()) as SdkVersionInfo);
   storagePersistent.set(b.persistent);
@@ -893,6 +924,9 @@ export async function bootstrapWallet(): Promise<void> {
         appLockEnabled?: boolean;
         biometricAppUnlockEnabled?: boolean;
         selectedWalletName?: string | null;
+        walletDefaults?: WalletDefaults;
+        claimableSpam?:Record<string,boolean>;
+        walletOrder?: string[];
         locale?: LocaleId;
         fiatCurrency?: FiatCurrency;
         biometricTxSigningEnabled?: boolean;
@@ -934,7 +968,14 @@ export async function bootstrapWallet(): Promise<void> {
       if (typeof parsed.biometricAppUnlockEnabled === "boolean") {
         biometricAppUnlockEnabled.set(parsed.biometricAppUnlockEnabled);
       }
-      if (typeof parsed.selectedWalletName === "string") selectedWalletName.set(parsed.selectedWalletName);
+      if (parsed.walletDefaults && typeof parsed.walletDefaults === "object") {
+        walletDefaults.set(Object.fromEntries(["mainnet", "testnet"].filter(k => typeof parsed.walletDefaults?.[k as NetworkId] === "string").map(k => [k, parsed.walletDefaults?.[k as NetworkId]])));
+      } else if (typeof parsed.selectedWalletName === "string") {
+        legacySelectedName = {network:parsed.network==="testnet"?"testnet":"mainnet",name:parsed.selectedWalletName};
+        try{const prior=(JSON.parse(b.listWallets(legacySelectedName.network)) as WalletSummary[]).find(w=>!w.hidden&&w.name===legacySelectedName?.name);if(prior){walletDefaults.set({[legacySelectedName.network]:walletIdentity(prior)});legacySelectedName=null;}}catch{/* old selection remains pending until its network is loaded */}
+      }
+      if(parsed.claimableSpam&&typeof parsed.claimableSpam==="object")claimableSpam.set(Object.fromEntries(Object.entries(parsed.claimableSpam).filter(([,v])=>typeof v==="boolean")));
+      if (Array.isArray(parsed.walletOrder)) walletOrder.set(parsed.walletOrder.filter(x => typeof x === "string"));
       if (parsed.locale === "en" || parsed.locale === "zh" || parsed.locale === "zh-TW") locale.set(parsed.locale);
       if (parsed.fiatCurrency === "USD" || parsed.fiatCurrency === "EUR" || parsed.fiatCurrency === "CNY") {
         fiatCurrency.set(parsed.fiatCurrency);
@@ -1017,9 +1058,6 @@ export async function bootstrapWallet(): Promise<void> {
   ledgerReady=true;
   void refreshBiometricsCapability();
   void refreshBiometricEnrollments();
-  if (b.persistent || hasCustomXlmQuoteFetcher()) {
-    void refreshXlmQuote(false);
-  }
   syncLedgerReadLifecycle();
   logEvent("boot", `Initialized ${network()} (persistent=${b.persistent})`);
 }
@@ -1355,15 +1393,17 @@ export function clearHomeSubModes(): void {
 }
 
 export function selectWallet(name: string): void {
+  const target = visibleWallets().find(w => w.name === name && w.network === network());
+  if (!target) return;
   const before=ledgerScopeKey(currentLedgerScope());
   retireLedgerReads();
   if (name !== selectedWalletName()) discardBackupScreen();
   scopeEpoch += 1;
-  selectedWalletName.set(name);
+  setWalletDefault(target);
   clearHomeSubModes();
   accountPickerOpen.set(false);
   balanceSnapshot.set(null);
-  historyOps.set([]);
+  historyOwner.reset();resetMarketReads();
   openOffers.set([]);
   claimableBalances.set([]);
   contractTokens.set([]);
@@ -1386,7 +1426,7 @@ export async function setNetwork(next: NetworkId): Promise<void> {
   dappsStack.popToRoot();
   activeDappUrl.set(null);
   balanceSnapshot.set(null);
-  historyOps.set([]);
+  historyOwner.reset();resetMarketReads();
   openOffers.set([]);
   claimableBalances.set([]);
   contractTokens.set([]);
@@ -1489,7 +1529,8 @@ export async function recordRecentDapp(origin: string): Promise<void> {
   await savePrefs();
 }
 
-export function renameWallet(name: string, label: string): WalletSummary {
+export function renameWallet(name: string, label: string, target?: WalletTarget): WalletSummary {
+  if (target && managedWallet(target).name !== name) throw new Error(t("wallet.errNoWallet"));
   const updated = JSON.parse(getBridge().renameWallet(name, label)) as WalletSummary;
   reloadWalletScopedState();
   statusBanner.set(t("wallet.statusUpdatedLabel", { name: walletDisplayName(updated) }));
@@ -1497,14 +1538,27 @@ export function renameWallet(name: string, label: string): WalletSummary {
   return updated;
 }
 
-export function setWalletHidden(name: string, hidden: boolean): WalletSummary {
+export function moveWallet(name: string, address: string, direction: -1 | 1): void {
+  const target = managedWallet({ name, address, network: network() });
+  const previous = walletOrder();
+  walletOrder.set(moveWalletOrder(previous, wallets(), walletIdentity(target), direction));
+  try { writePrefs(); } catch (err) { walletOrder.set(previous); throw err; }
+  wallets.set(orderedWallets(wallets(), walletOrder()));
+}
+export function setWalletHidden(name: string, hidden: boolean, target?: WalletTarget): WalletSummary {
+  const w = target ? managedWallet(target) : wallets().find(item => item.name === name && item.network === network());
+  if (!w || w.name !== name) throw new Error(t("wallet.errNoWallet"));
+  if (!!w.hidden === hidden) return w;
+  if (hidden && visibleWallets().length <= 1) throw new Error(t("accounts.visibility.lastVisible"));
   const before=ledgerScopeKey(currentLedgerScope());
-  const updated = JSON.parse(getBridge().setWalletHidden(name, hidden)) as WalletSummary;
+  const updated=JSON.parse(getBridge().setWalletHiddenForAccount(network(), name, w.address, hidden)) as WalletSummary;
+  if (hidden) walletDefaults.set(removeWalletDefault(walletDefaults(), walletIdentity(w)));
   retireLedgerReads();
   reloadWalletScopedState();
   restartSameLedgerScope(before);
+  void savePrefs();
+  if (storagePersistent()) void refreshHorizon();
   statusBanner.set(hidden ? t("wallet.statusHidden", { name: walletDisplayName(updated) }) : t("wallet.statusRestored", { name: walletDisplayName(updated) }));
-  logEvent("wallet", `Set wallet ${name} hidden=${hidden}`);
   return updated;
 }
 
@@ -1572,47 +1626,32 @@ export async function setLocale(next: LocaleId): Promise<void> {
   await savePrefs();
 }
 
-export async function refreshXlmQuote(force: boolean = false): Promise<XlmQuote | null> {
-  const target = fiatCurrency();
-  xlmQuoteBusy.set(true);
-  try {
-    const q = await fetchCoinGeckoXlmQuote(target, force);
-    if (fiatCurrency() === target) {
-      xlmQuote.set(q);
-      xlmQuoteError.set(null);
-    }
-    return q;
-  } catch (err) {
-    logEvent(
-      "valuation",
-      `Quote fetch failed (${target}): ${err instanceof Error ? err.message : String(err)}`,
-      "warn",
-    );
-    if (force || xlmQuote()?.currency !== target) {
-      xlmQuote.set(null);
-    }
-    xlmQuoteError.set("Quote unavailable");
-    return null;
-  } finally {
-    xlmQuoteBusy.set(false);
-  }
+export const requestFiatQuoteActive=signal(false);
+let headlessQuoteRequested=false;
+const quoteOwner=createQuoteLifecycle({load:fetchCoinGeckoXlmQuote,publish:state=>{xlmQuote.set(state.quote);xlmQuoteBusy.set(state.busy);xlmQuoteError.set(state.error?t("preferences.quoteUnavailable"):null);}});
+export function syncDisplayMediaLifecycle(){
+ if(!ledgerReady)return;
+ const fg=lifecycle()==="active"&&!appLocked(),conn=systemNetwork(),route=homeStack.routes().at(-1);
+ const inSettings=activeTab()==="settings"&&settingsStack.routes().at(-1)==="general-settings";
+ const onHome=activeTab()==="home"&&network()==="mainnet"&&!!selectedWallet()&&(route==="home"||route==="asset-details"||route==="send-form"||route==="request"&&requestFiatQuoteActive());
+ quoteOwner.update({currency:fiatCurrency(),foreground:fg,active:inSettings||onHome,available:(storagePersistent()||hasCustomXlmQuoteFetcher()||headlessQuoteRequested)&&(conn.online||conn.kind==="unknown"),clearOnError:inSettings});
+ syncAccountAvatars({network:network(),enabled:externalAccountAvatarsEnabled()&&avatarConsentAccepted(),readable:fg&&(conn.online||conn.kind==="unknown"),foreground:fg,available:storagePersistent(),bridge:getBridge});
 }
+export async function refreshXlmQuote(force=false){if(!storagePersistent()&&activeTab()==="settings"&&settingsStack.routes().at(-1)==="general-settings")headlessQuoteRequested=true;syncDisplayMediaLifecycle();return quoteOwner.refresh(force);}
+export async function setFiatCurrency(next:FiatCurrency){fiatCurrency.set(next);syncDisplayMediaLifecycle();await savePrefs();await quoteOwner.refresh(false);}
 
-export async function setFiatCurrency(next: FiatCurrency): Promise<void> {
-  fiatCurrency.set(next);
-  const cached = getCachedXlmQuote(next);
-  if (cached) {
-    xlmQuote.set(cached);
-  } else if (xlmQuote()?.currency !== next) {
-    xlmQuote.set(null);
-  }
-  xlmQuoteError.set(null);
-  await savePrefs();
-  if (!cached && (storagePersistent() || hasCustomXlmQuoteFetcher())) {
-    await refreshXlmQuote(false);
-  }
+function activateSavedWallet(saved: WalletSummary): void {
+  const before = ledgerScopeKey(currentLedgerScope());
+  retireLedgerReads();
+  clearScopedLedgerData();
+  contractTokens.set([]);
+  dappGrants.set([]);
+  setWalletDefault(saved);
+  reloadWalletScopedState();
+  restartSameLedgerScope(before);
+  void savePrefs();
+  if (storagePersistent()) void refreshHorizon();
 }
-
 function defaultWalletName(prefix: string): string {
   return `${prefix}-${wallets().length + 1}`;
 }
@@ -1625,12 +1664,7 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
     const saved = JSON.parse(
       getBridge().addWatchWallet(network(), label, addressInput.trim()),
     ) as WalletSummary;
-    selectedWalletName.set(saved.name);
-    balanceSnapshot.set(null);
-    historyOps.set([]);
-    reloadWalletScopedState();
-    void savePrefs();
-    if (storagePersistent()) void refreshHorizon();
+    activateSavedWallet(saved);
     statusBanner.set(t("wallet.statusAddedWatch", { name: saved.name, addr: shortAddress(saved.address) }));
     logEvent("wallet", `Added watch-only ${saved.name}`);
     return true;
@@ -1708,12 +1742,7 @@ export function saveGeneratedWallet(
     return false;
   }
   newWalletDraft.set(null);
-  selectedWalletName.set(wallet.name);
-  balanceSnapshot.set(null);
-  historyOps.set([]);
-  reloadWalletScopedState();
-  void savePrefs();
-  if (storagePersistent()) void refreshHorizon();
+  activateSavedWallet(wallet);
   statusBanner.set(t(proof ? "wallet.statusBackupVerified" : "wallet.statusBackupDeferred", { name: wallet.name }));
   logEvent("wallet", `Saved generated wallet ${wallet.name}`);
   return true;
@@ -1739,9 +1768,7 @@ export function deriveHdWallet(
   const derived = JSON.parse(
     getBridge().deriveHdWallet(network(), src.name, label, accountIndex, passcode),
   ) as WalletSummary;
-  selectedWalletName.set(derived.name);
-  reloadWalletScopedState();
-  void savePrefs();
+  activateSavedWallet(derived);
   statusBanner.set(t("wallet.statusDerivedHd", { name: derived.name, index: accountIndex }));
   logEvent("wallet", `Derived HD wallet ${derived.name} idx=${accountIndex}`);
   return derived;
@@ -1761,12 +1788,7 @@ export function importMnemonicWallet(
     const saved = JSON.parse(
       getBridge().importMnemonicWallet(network(), label, phrase.trim(), passcode, confirmation, shortRiskAccepted),
     ) as WalletSummary;
-    selectedWalletName.set(saved.name);
-    balanceSnapshot.set(null);
-    historyOps.set([]);
-    reloadWalletScopedState();
-    void savePrefs();
-    if (storagePersistent()) void refreshHorizon();
+    activateSavedWallet(saved);
     statusBanner.set(t("wallet.statusImported", { name: saved.name }));
     logEvent("wallet", `Imported mnemonic wallet ${saved.name}`);
     return true;
@@ -1790,12 +1812,7 @@ export function importSecretWallet(
     const saved = JSON.parse(
       getBridge().importSecretWallet(network(), label, secret.trim(), passcode, confirmation, shortRiskAccepted),
     ) as WalletSummary;
-    selectedWalletName.set(saved.name);
-    balanceSnapshot.set(null);
-    historyOps.set([]);
-    reloadWalletScopedState();
-    void savePrefs();
-    if (storagePersistent()) void refreshHorizon();
+    activateSavedWallet(saved);
     statusBanner.set(t("wallet.statusImported", { name: saved.name }));
     logEvent("wallet", `Imported secret wallet ${saved.name}`);
     return true;
@@ -1805,8 +1822,8 @@ export function importSecretWallet(
   }
 }
 
-export function attachWalletSecret(secret: string, passcode: string, confirmation = "", shortRiskAccepted = false): WalletSummary {
-  const w = selectedWallet();
+export function attachWalletSecret(secret: string, passcode: string, confirmation = "", shortRiskAccepted = false, target?: WalletTarget): WalletSummary {
+  const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
   assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
   const updated = JSON.parse(
@@ -1817,8 +1834,8 @@ export function attachWalletSecret(secret: string, passcode: string, confirmatio
   return updated;
 }
 
-export function attachWalletMnemonic(phrase: string, passcode: string, confirmation = "", shortRiskAccepted = false): WalletSummary {
-  const w = selectedWallet();
+export function attachWalletMnemonic(phrase: string, passcode: string, confirmation = "", shortRiskAccepted = false, target?: WalletTarget): WalletSummary {
+  const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
   assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
   const updated = JSON.parse(
@@ -1829,8 +1846,8 @@ export function attachWalletMnemonic(phrase: string, passcode: string, confirmat
   return updated;
 }
 
-export function detachWalletSigner(passcode: string): WalletSummary {
-  const w = selectedWallet();
+export function detachWalletSigner(passcode: string, target?: WalletTarget): WalletSummary {
+  const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const updated = JSON.parse(
     getBridge().detachWalletSigner(network(), w.name, passcode),
@@ -1842,8 +1859,8 @@ export function detachWalletSigner(passcode: string): WalletSummary {
   return updated;
 }
 
-export function revealWalletBackup(passcode: string): RevealedBackup {
-  const w = selectedWallet();
+export function revealWalletBackup(passcode: string, target?: WalletTarget): RevealedBackup {
+  const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
   return JSON.parse(
     getBridge().revealWalletBackup(network(), w.name, passcode),
@@ -1924,8 +1941,8 @@ export function migrateLegacyAppPassphrase(
   return changeProtection(entries, next, confirmation, shortRiskAccepted);
 }
 
-export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "address">): boolean {
-  const w = wallets().find((item) => item.name === expected.name && item.address === expected.address);
+export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "address"> & { network?: NetworkId }): boolean {
+  const w = wallets().find((item) => item.name === expected.name && item.address === expected.address && item.network === network() && (!expected.network || expected.network === network()));
   if (!w) { errorBanner.set(t("accounts.delete.error")); return false; }
   errorBanner.set(null);
   try {
@@ -1935,16 +1952,18 @@ export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "add
     retireLedgerReads();
     void revokeWalletBiometrics(w.name);
     clearDeferredBackupFor(w.name);
-    if (selectedWalletName() === w.name) selectedWalletName.set(null);
+    walletDefaults.set(removeWalletDefault(walletDefaults(), walletIdentity(w)));
+    walletOrder.set(walletOrder().filter(id => id !== walletIdentity(w)));
     clearHomeSubModes();
     balanceSnapshot.set(null);
-    historyOps.set([]);
+    historyOwner.reset();resetMarketReads();
     openOffers.set([]);
     claimableBalances.set([]);
     liquidityPools.set([]);
     reloadWalletScopedState();
     restartSameLedgerScope(before);
     void savePrefs();
+    if (storagePersistent()) void refreshHorizon();
     statusBanner.set(t("wallet.statusRemovedWallet", { name: w.name }));
     logEvent("wallet", `Removed wallet ${w.name}`);
     return true;
@@ -1965,20 +1984,20 @@ export function hydrateCachedWalletState(net?:NetworkId,walletName?:string):bool
   if(!scope || (net && net!==scope.network) || (walletName && walletName!==scope.wallet)) return false;
   try {
     const parsed=JSON.parse(ledgerTransport().getCachedWalletState(scope.network as NetworkId,scope.wallet)) as
-      {balances?:BalanceSnapshot|null;history?:HistorySnapshot|null};
+      {balances?:BalanceSnapshot|null;history?:RawPage|null};
     let hit=false;
     if(parsed.balances && !balanceSnapshot()){
       balanceSnapshot.set({...parsed.balances,fromCache:true});
       for(const a of parsed.balances.assets??[]) if(a.identity && a.identity!=="XLM") requestTokenIcon(a.identity);
       hit=true;
     }
-    if(parsed.history?.operations && !historyOps().length){historyOps.set(parsed.history.operations);hit=true;}
+    if(parsed.history?.operations && historyTimeline().source==="empty"){historyOwner.hydrate(ledgerScopeKey(scope),parsed.history,scope.address);hit=true;}
     return hit;
   }catch{return false;}
 }
 
 export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
-  await readHorizonSnapshot(opts);
+  const scope=currentLedgerScope();const observation=await readHorizonSnapshot(opts);if(scope&&(opts?.force||observation))await refreshOtherLedgerModels(scope);
   // Explicit user/flow refresh can reconcile older unresolved transactions.
   // Invalidation-triggered reads use readHorizonSnapshot directly (no loop).
   void ledgerCoordinator.reconcile("manual-refresh").catch(()=>{});
@@ -2013,13 +2032,10 @@ async function readHorizonSnapshot(opts?:{force?:boolean}):Promise<LedgerObserva
       for(const a of bal.assets??[]) if(a.identity && a.identity!=="XLM") requestTokenIcon(a.identity);
       horizonHealth.set(classifyHorizonHealth(bal,scope.endpoint));
       if(!bal.exists){
-        historyOps.set([]);
-        openOffers.set([]);claimableBalances.set([]);liquidityPools.set([]);
         statusBanner.set(t("wallet.statusUnfunded",{addr:shortAddress(scope.address),net:scope.network}));
       }else{
         statusBanner.set(t("wallet.statusSyncedXlm",{amount:bal.xlmBalance}));
       }
-      if(storagePersistent() || hasCustomXlmQuoteFetcher()) void refreshXlmQuote(false);
     }catch(err){
       if(!isOwnedCurrent(balanceTicket)) return;
       // An unavailable node is not evidence of account absence. Preserve old
@@ -2035,10 +2051,9 @@ async function readHorizonSnapshot(opts?:{force?:boolean}):Promise<LedgerObserva
   };
   const settleHistory=async()=>{
     try{
-      const raw=await ledgerCoordinator.load(historyTicket,()=>b.fetchHistory(scope.network as NetworkId,scope.wallet,20));
-      if(!isOwnedCurrent(historyTicket)) return;
-      const hist=JSON.parse(raw) as HistorySnapshot;
-      observedHistory=hist;historyOps.set(hist.operations);
+      const hist=await historyOwner.readHead(historyContext(scope,historyTicket),historyLoader(scope,historyTicket));
+      if(!hist||!isOwnedCurrent(historyTicket))return;
+      observedHistory=hist;
       reloadSubmissionJournal(scope.network as NetworkId);
     }catch{/* Never clear a previously observed history for a transport failure. */}
     finally{ledgerCoordinator.finish(historyTicket);}
@@ -2083,18 +2098,54 @@ async function readSubmissionObservation(account:SubmissionAccount,node:NodeRead
   } catch{return undefined;}
 }
 
+function historyContext(scope:LedgerScope,ticket:ReadTicket){return {key:ticket.key,address:scope.address,current:()=>isOwnedCurrent(ticket)};}
+function historyEffects(scope:LedgerScope,ticket:ReadTicket){
+ return async(id:string,signal?:AbortSignal):Promise<HistoryOperationEffects>=>{
+   const b=ledgerTransport();if(!b.fetchHistoryOperationEffects||signal?.aborted||!isOwnedCurrent(ticket))throw new NodeReadError("superseded");
+   const raw=await ledgerCoordinator.load(ticket,()=>b.fetchHistoryOperationEffects!(scope.network as NetworkId,scope.wallet,id));
+   if(signal?.aborted||!isOwnedCurrent(ticket))throw new NodeReadError("superseded");
+   return JSON.parse(raw) as HistoryOperationEffects;
+ };
+}
+function historyLoader(scope:LedgerScope,ticket:ReadTicket){
+ return async(cursor:string,limit:number):Promise<RawPage>=>{
+   const b=ledgerTransport();
+   const raw=await ledgerCoordinator.load(ticket,()=>{
+     if(b.fetchHistoryPage)return b.fetchHistoryPage(scope.network as NetworkId,scope.wallet,limit,cursor);
+     if(cursor)throw new NodeReadError("protocol");
+     return b.fetchHistory(scope.network as NetworkId,scope.wallet,limit);
+   });
+   if(!isOwnedCurrent(ticket))throw new NodeReadError("superseded");
+   return enrichHistorySnapshot(JSON.parse(raw) as RawPage,scope.address,scope.network,historyEffects(scope,ticket),historyOps());
+ };
+}
+async function withHistoryTail(automatic:boolean){
+ const scope=readScope(),ticket=ledgerCoordinator.begin("history-older",scope);
+ try{if(automatic)await historyOwner.backfill(historyContext(scope,ticket),historyLoader(scope,ticket));else return await historyOwner.loadOlder(historyContext(scope,ticket),historyLoader(scope,ticket));}
+ finally{ledgerCoordinator.finish(ticket);}
+}
+export async function loadOlderHistory(){return withHistoryTail(false).catch(()=>false);}
+export async function backfillHistory(){return withHistoryTail(true).catch(()=>undefined);}
+export async function retryHistoryHead(){return refreshHorizon({force:true});}
+export async function loadHistoryOperationDetails(id:string):Promise<HistoryDetailResult>{
+ const scope=readScope(),ticket=ledgerCoordinator.begin("history-detail:"+id,scope);
+ try{
+   const b=ledgerTransport();if(!b.fetchHistoryOperation)throw new NodeReadError("protocol");
+   const raw=await ledgerCoordinator.load(ticket,()=>b.fetchHistoryOperation!(scope.network as NetworkId,scope.wallet,id));
+   const result=await projectHistoryDetail(JSON.parse(raw),id,scope.address,scope.network,historyEffects(scope,ticket),historyOps());
+   if(!isOwnedCurrent(ticket))throw new NodeReadError("superseded");return result;
+ }finally{ledgerCoordinator.finish(ticket);}
+}
 async function refreshLiveLedgerModels() {
-  const scope=currentLedgerScope();
-  if(!scope) return;
-  await readHorizonSnapshot({force:true});
-  if(ledgerScopeKey(currentLedgerScope())!==ledgerScopeKey(scope) || !balanceSnapshot()?.exists ||
-      !ledgerCoordinator.canRead()) return;
-  // Home's claimable/offer discovery plus models previously requested by
-  // a visible surface. The UI reads these shared resources, not copies.
+ const scope=currentLedgerScope();if(!scope)return;
+ await readHorizonSnapshot({force:true});await refreshOtherLedgerModels(scope);
+}
+async function refreshOtherLedgerModels(scope:LedgerScope){
+  if(ledgerScopeKey(currentLedgerScope())!==ledgerScopeKey(scope) || !ledgerCoordinator.canRead()) return;
   const loaders:Promise<unknown>[]=[fetchClaimableBalances(),fetchOpenOffers()];
   if(requestedResources.has("pools")) loaders.push(fetchLiquidityPools());
   if(requestedResources.has("catalog") && (addAssetSheetOpen() || homeStack.routes().at(-1)==="swap")) loaders.push(fetchAssetCatalog(false));
-  for(const cid of requestedResources) if(cid.startsWith("contract:")) loaders.push(refreshContractToken(cid.slice(9)));
+  for(const id of new Set([...contractTokens().map(token=>token.contractId),...[...requestedResources].filter(cid=>cid.startsWith("contract:")).map(cid=>cid.slice(9))]))loaders.push(refreshContractToken(id));
   await Promise.allSettled(loaders);
 }
 
@@ -2117,15 +2168,32 @@ export async function invalidateLedgerAfterSubmit(scope:ActivityScope|null,hash?
   await lastInvalidationTask;
 }
 
-export async function fetchOpenOffers():Promise<OpenOfferRecord[]>{
-  requestedResources.add("offers");
-  return scopedLedgerRead("offers",async scope=>JSON.parse(await ledgerTransport().fetchOpenOffers(scope.network as NetworkId,scope.wallet,20)) as OpenOfferRecord[],
-    rows=>openOffers.set(rows));
+async function readMarketList<T>(kind:"offers"|"claimable",state:typeof openOffersReadState,rows:{set:(value:T[])=>void}):Promise<T[]>{
+ requestedResources.add(kind);const scope=readScope(),ticket=ledgerCoordinator.begin(kind,scope),b=ledgerTransport();
+ const net=scope.network as NetworkId, field=kind==="offers"?"offers":"balances";
+ const parse=(raw:string)=>JSON.parse(raw) as {offers?:T[];balances?:T[];fromCache:boolean;fetchedAtMs:number;everSeen?:boolean}|null;
+ const valid=(value:ReturnType<typeof parse>)=>value&&Array.isArray(value[field])&&Number.isSafeInteger(value.fetchedAtMs)&&value.fetchedAtMs>=0&&value.fetchedAtMs<=Date.now();
+ try{
+   if(kind==="claimable")try{if(b.getClaimableEverSeen?.(net,scope.wallet)&&isOwnedCurrent(ticket))state.set({...state(),everSeen:true});}catch{}
+   if(state().fetchedAtMs===undefined)try{
+     const cache=kind==="offers"?b.getCachedOpenOffers?.(net,scope.wallet):b.getCachedClaimableBalances?.(net,scope.wallet);
+     const parsed=cache?parse(cache):null;
+     if(valid(parsed)&&parsed!.fromCache===true&&isOwnedCurrent(ticket)){rows.set(parsed![field]!);state.set({status:"cached",fetchedAtMs:parsed!.fetchedAtMs,everSeen:state().everSeen||parsed!.everSeen});}
+   }catch{/* Cache corruption cannot block authoritative live read. */}
+   state.set({...state(),status:"loading"});
+   const readSnapshot=kind==="offers"?b.fetchOpenOffersSnapshot:b.fetchClaimableBalancesSnapshot;
+   const raw=await ledgerCoordinator.load(ticket,()=>readSnapshot?readSnapshot.call(b,net,scope.wallet,20):kind==="offers"?b.fetchOpenOffers(net,scope.wallet,20):b.fetchClaimableBalances(net,scope.wallet,20));
+   if(!isOwnedCurrent(ticket))throw new NodeReadError("superseded");
+   const parsed=readSnapshot?parse(raw):{[field]:JSON.parse(raw),fromCache:false,fetchedAtMs:Date.now()};
+   if(!valid(parsed)||parsed!.fromCache!==false)throw new NodeReadError("protocol");
+   const value=parsed![field]!;rows.set(value);state.set({status:"fresh",fetchedAtMs:parsed!.fetchedAtMs,everSeen:state().everSeen||parsed!.everSeen||value.length>0});return value;
+ }catch(error){if(isOwnedCurrent(ticket))state.set({...state(),status:state().fetchedAtMs!==undefined?"cached":"failed"});throw error;}
+ finally{ledgerCoordinator.finish(ticket);}
 }
-export async function fetchClaimableBalances():Promise<ClaimableBalanceRecord[]>{
-  requestedResources.add("claimable");
-  return scopedLedgerRead("claimable",async scope=>JSON.parse(await ledgerTransport().fetchClaimableBalances(scope.network as NetworkId,scope.wallet,20)) as ClaimableBalanceRecord[],
-    rows=>claimableBalances.set(rows));
+export async function fetchOpenOffers(){return readMarketList<OpenOfferRecord>("offers",openOffersReadState,openOffers);}
+export async function fetchClaimableBalances(){return readMarketList<ClaimableBalanceRecord>("claimable",claimableReadState,claimableBalances);}
+export async function fetchClaimableBalanceById(id:string):Promise<ClaimableBalanceRecord|null>{
+ return scopedLedgerRead("claimable:"+id,async scope=>{const b=ledgerTransport();if(!b.fetchClaimableBalanceById)throw new NodeReadError("protocol");return JSON.parse(await b.fetchClaimableBalanceById(scope.network as NetworkId,scope.wallet,id));});
 }
 
 export async function trackContractToken(contractId: string): Promise<ContractTokenRecord> {
@@ -2784,11 +2852,11 @@ export function revokeDapp(origin: string): void {
   logEvent("dapp", `Revoked ${origin} from ${w.name}`);
 }
 
-export function addContact(name: string, addressInput: string, memoValue: string): boolean {
+export function addContact(name:string,addressInput:string,memoValue:string,memoType:PaymentMemoType=memoValue?"text":"none"):boolean {
   errorBanner.set(null);
   try {
     const saved = JSON.parse(
-      getBridge().addContact(name.trim(), addressInput.trim(), memoValue.trim()),
+      getBridge().addContactTyped(name.trim(),addressInput.trim(),memoType,memoValue),
     ) as ContactRecord;
     contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
     statusBanner.set(t("wallet.statusSavedContact", { name: saved.name }));
@@ -2803,16 +2871,17 @@ export function updateContact(
   oldName: string,
   newName: string,
   addressInput: string,
-  memoValue: string,
-): boolean {
+  memoValue:string,
+  memoType:PaymentMemoType=memoValue?"text":"none",
+):boolean {
   errorBanner.set(null);
   try {
     const saved = JSON.parse(
-      getBridge().updateContact(
+      getBridge().updateContactTyped(
         oldName.trim(),
         newName.trim(),
         addressInput.trim(),
-        memoValue.trim(),
+        memoType,memoValue,
       ),
     ) as ContactRecord;
     contacts.set(JSON.parse(getBridge().listContacts()) as ContactRecord[]);
@@ -2926,8 +2995,8 @@ export async function setExternalTokenImagesEnabled(enabled: boolean): Promise<v
 
 export async function setExternalAccountAvatarsEnabled(enabled: boolean, consentAccepted = false): Promise<void> {
   if (consentAccepted) avatarConsentAccepted.set(true);
-  externalAccountAvatarsEnabled.set(enabled);
-  await savePrefs();
+  externalAccountAvatarsEnabled.set(enabled&&avatarConsentAccepted());
+  syncDisplayMediaLifecycle();await savePrefs();
 }
 
 export async function setHideHomeBalances(hidden: boolean): Promise<void> {

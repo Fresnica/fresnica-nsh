@@ -200,9 +200,9 @@ impl Lease {
     }
 }
 use sha2::Digest;
-pub struct LedgerReads { generation:u64, seq:u64, latest:HashMap<String,u64>, streams:HashMap<String,Arc<Stream>>,workers:Arc<AtomicUsize> }
+pub struct LedgerReads { pub history:HashMap<String,crate::history_read::HistoryWindow>,generation:u64, seq:u64, latest:HashMap<String,u64>, streams:HashMap<String,Arc<Stream>>,workers:Arc<AtomicUsize> }
 impl Default for LedgerReads{
-    fn default()->Self{Self{generation:0,seq:0,latest:HashMap::new(),streams:HashMap::new(),workers:Arc::new(AtomicUsize::new(0))}}
+    fn default()->Self{Self{history:HashMap::new(),generation:0,seq:0,latest:HashMap::new(),streams:HashMap::new(),workers:Arc::new(AtomicUsize::new(0))}}
 }
 impl LedgerReads{
     pub fn generation(&self)->u64{self.generation}
@@ -212,7 +212,7 @@ impl LedgerReads{
         self.latest.insert(lease.ownership_key(),lease.request);lease
     }
     pub fn current(&self,l:&Lease)->bool{self.generation==l.generation&&self.latest.get(&l.ownership_key())==Some(&l.request)}
-    pub fn retire(&mut self){self.generation+=1;self.latest.clear();for (_,s) in self.streams.drain(){s.stop();}}
+    pub fn retire(&mut self){self.generation+=1;self.latest.clear();self.history.clear();for (_,s) in self.streams.drain(){s.stop();}}
     pub fn start_stream(&mut self,endpoint:String,address:String,cursor:String)->Result<String,String>{
         if cursor.encode_utf16().count()>256||cursor.contains(['\r','\n','\0']){return Err("node-read-request".into());}
         if self.streams.len()>=MAX_STREAMS||self.workers.load(Ordering::Acquire)>=MAX_STREAMS{return Err("node-read-unavailable".into());}

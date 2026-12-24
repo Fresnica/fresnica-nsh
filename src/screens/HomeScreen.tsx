@@ -30,7 +30,7 @@ import {
   balanceSnapshot,
   biometricsAvailable,
   canUseBiometricTxSigning,
-  claimableBalances,
+  claimableBalances,claimableReadState,
   contractTokens,
   developerMode,
   discreetMode,
@@ -52,7 +52,6 @@ import {
   network,
   openOffers,
   prepareCancelOfferOp,
-  prepareClaimBalanceOp,
   prepareLpWithdrawOp,
   refreshContractToken,
   refreshHorizon,
@@ -69,7 +68,7 @@ import {
   submitOfferWithBiometrics,
   toggleFavoriteAsset,
   walletDisplayName,
-  xlmQuote,
+  freshXlmQuote,
   horizonDotColor,
   networkBadgeLabel,
 } from "../state/wallet";
@@ -161,11 +160,10 @@ export function HomeScreen() {
   const filtersSheetOpen = signal(false);
   const busy = signal(false);
 
-  const pendingAction = signal<{ prepId: string; review: CustomTxReview } | null>(null);
-  const pendingKind = signal<"claim" | "lp">("claim");
+  const pendingAction = signal<{ prepId: string; review: CustomTxReview;authorization:ReviewAuthorizationStamp } | null>(null);
   const cancelOfferPrep = signal<{ prepId: string; review: OfferReview; authorization: ReviewAuthorizationStamp } | null>(null);
   const cancelOfferError = signal<string | null>(null);
-  const actionPasscode = signal("");
+  const actionError=signal<string|null>(null);
   const actionHash = signal<SubmitResult | null>(null);
   const lpPoolId = signal<string | null>(null);
   const lpAmount = signal("1");
@@ -209,46 +207,32 @@ export function HomeScreen() {
   });
 
   const nativeFiatText = computed(() => {
-    if (hideHomeBalances()) return null;
+    if (hideHomeBalances() || network()!=="mainnet") return null;
     const snap = balanceSnapshot();
-    const q = xlmQuote();
+    const q = freshXlmQuote();
     if (!snap || !snap.exists || !q) return null;
     const est = estimateFiat(snap.xlmBalance, q.rate);
     return est ? `≈ ${formatFiatDisplay(est, fiatCurrency())} ${fiatCurrency()}` : null;
   });
 
   const loadCategory = async (next: HomeCategory) => {
-    category.set(next);
     categorySheetOpen.set(false);
+    if(next==="claimable"){homeStack.push("claimables");return;}
+    category.set(next);
     if (!selectedWallet()) return;
-    if (next === "claimable") {
-      await fetchClaimableBalances().catch(() => {});
-    } else if (next === "pools") {
+    if (next === "pools") {
       await fetchLiquidityPools().catch(() => {});
     }
   };
 
-  const handleClaim = async (balanceId: string) => {
-    busy.set(true);
-    actionHash.set(null);
-    try {
-      const prep = await prepareClaimBalanceOp(balanceId);
-      pendingKind.set("claim");
-      pendingAction.set(prep);
-    } catch (err) {
-      statusBanner.set(String(err));
-    } finally {
-      busy.set(false);
-    }
-  };
-
   const handlePrepareLpWithdraw = async (poolId: string) => {
+    const scope=signingReviewContext("home");if(!scope||busy()||pendingAction())return;
     busy.set(true);
     actionHash.set(null);
     try {
       const prep = await prepareLpWithdrawOp(poolId, lpAmount(), lpMinA(), lpMinB());
-      pendingKind.set("lp");
-      pendingAction.set(prep);
+      const authorization=bindReviewAuthorization("home",scope,prep.review);if(!authorization)throw new Error(t("passphrase.review.expired"));
+      pendingAction.set({...prep,authorization});
       lpPoolId.set(null);
     } catch (err) {
       statusBanner.set(String(err));
@@ -302,28 +286,19 @@ export function HomeScreen() {
     },
   });
 
-  const submitPrepared = async (useBio: boolean) => {
-    const prep = pendingAction();
-    if (!prep) return;
-    busy.set(true);
-    try {
-      const kind = pendingKind();
-      const label = kind === "claim" ? "claimable" : "lp-withdraw";
-      const res = useBio
-        ? await submitCustomTxWithBiometrics(prep.prepId, label, prep.review.summary)
-        : await submitCustomTxOp(prep.prepId, actionPasscode(), label, prep.review.summary);
-      if (kind === "claim") await fetchClaimableBalances().catch(() => {});
-      if (kind === "lp") await fetchLiquidityPools().catch(() => {});
-      pendingAction.set(null);
-      actionPasscode.set("");
-      actionHash.set(res);
-      await refreshHorizon({ force: true });
-    } catch (err) {
-      statusBanner.set(String(err));
-    } finally {
-      busy.set(false);
-    }
+  const showLpResult=async(prep:NonNullable<ReturnType<typeof pendingAction>>,res:SubmitResult)=>{
+    if(pendingAction()!==prep||signingReviewContext("home")!==prep.authorization.scope)return;
+    pendingAction.set(null);actionHash.set(res);
+    await fetchLiquidityPools().catch(()=>{});
+    if(signingReviewContext("home")===prep.authorization.scope)await refreshHorizon({force:true});
   };
+  const lpAuthorization=createTransactionAuthorization({
+    route:"home",biometricEligible:()=>biometricsAvailable()&&canUseBiometricTxSigning(),
+    review:pendingAction,setBusy:value=>busy.set(value),error:actionError,setError:value=>actionError.set(value),
+    retire:expired=>{pendingAction.set(null);actionError.set(null);if(expired)statusBanner.set(t("passphrase.review.expired"));},
+    useBiometrics:async(prep,attempt)=>showLpResult(prep,await submitCustomTxWithBiometrics(prep.prepId,"lp-withdraw",prep.review.summary,attempt)),
+    usePassphrase:async(prep,passphrase)=>showLpResult(prep,await submitCustomTxOp(prep.prepId,passphrase,"lp-withdraw",prep.review.summary)),
+  });
 
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
@@ -466,7 +441,7 @@ export function HomeScreen() {
                       label={t("home.openAccountDetails")}
                       variant="secondary"
                       compact={true}
-                      onPress={() => { inspectedWalletName.set(wallet().name); homeStack.push("account-details"); }}
+                      onPress={() => { inspectedWalletName.set({ name: wallet().name, address: wallet().address, network: wallet().network }); homeStack.push("account-details"); }}
                     />
                   </View>
                 </If>
@@ -878,50 +853,6 @@ export function HomeScreen() {
                 </If>
 
                 {/* Claimable balances */}
-                <If when={category() === "claimable"}>
-                  <View style={{ gap: 10 }}>
-                    <If
-                      when={claimableBalances().length > 0}
-                      else={
-                        <StateView
-                          icon="clock"
-                          title={t("home.noClaimable")}
-                          message={t("home.noClaimableDesc")}
-                        />
-                      }
-                    >
-                      <GroupedCard>
-                        <Each of={claimableBalances()} key={(c) => c.id}>
-                          {(c) => (
-                            <ListRow
-                              title={`${c().amount} ${c().asset}`}
-                              subtitle={
-                                c().asset.includes(":")
-                                  ? `Issuer: ${shortAddress(c().asset.split(":")[1] ?? "")}`
-                                  : `Sponsor: ${shortAddress(c().sponsor ?? "")}`
-                              }
-                              trailing={
-                                <FresnicaButton
-                                  label={t("home.claim")}
-                                  compact={true}
-                                  disabled={!canSign() || busy()}
-                                  onPress={() => void handleClaim(c().id)}
-                                />
-                              }
-                            />
-                          )}
-                        </Each>
-                      </GroupedCard>
-                    </If>
-                    <FresnicaButton
-                      label={t("common.refresh")}
-                      variant="secondary"
-                      icon="refreshCw"
-                      onPress={() => void fetchClaimableBalances().catch(() => {})}
-                    />
-                  </View>
-                </If>
-
                 {/* Liquidity pools */}
                 <If when={category() === "pools"}>
                   <View style={{ gap: 10 }}>
@@ -1041,7 +972,7 @@ export function HomeScreen() {
             }
             onPress={() => void loadCategory("assets")}
           />
-          <If when={developerMode() || claimableBalances().length > 0}>
+          <If when={developerMode() || claimableReadState().everSeen || claimableBalances().length > 0}>
             <ListRow
               title={t("home.claimable")}
               selected={category() === "claimable"}
@@ -1230,48 +1161,21 @@ export function HomeScreen() {
         </GroupedCard>
       </BottomSheet>
 
-      {/* Prepared Action Review Sheet */}
-      <BottomSheet
-        sensitive={true}
-        open={pendingAction() !== null}
-        title={t("common.reviewTx")}
-        onClose={() => pendingAction.set(null)}
-      >
-        <If when={pendingAction()}>
-          {(prep) => (
-            <View style={{ gap: 12 }}>
-              <ReviewDetails
-                title={t("common.summary")}
-                rows={[
-                  { label: t("common.operation"), value: prep().review.operation },
-                  { label: t("common.feeXlm"), value: prep().review.feeXlm },
-                  { label: t("account.network"), value: prep().review.network },
-                ]}
-              />
-              <FieldInput
-                label={t("common.signingPasscode")}
-                placeholder={t("common.enterWalletPasscode")}
-                value={actionPasscode()}
-                masked={true}
-                onChange={(v) => actionPasscode.set(v)}
-              />
-              <FresnicaButton
-                label={t("common.signSubmit")}
-                disabled={busy()}
-                onPress={() => void submitPrepared(false)}
-              />
-              <If when={biometricsAvailable() && isWalletBiometricEnrolled()}>
-                <FresnicaButton
-                  label={t("common.signBiometrics")}
-                  variant="secondary"
-                  icon="fingerprint"
-                  disabled={busy()}
-                  onPress={() => void submitPrepared(true)}
-                />
-              </If>
-            </View>
-          )}
-        </If>
+      <BottomSheet sensitive={true} open={pendingAction()!==null}
+        title={t(lpAuthorization.sheet.open()?"passphrase.prompt.title":"common.reviewTx")}
+        onClose={()=>{if(lpAuthorization.sheet.open())lpAuthorization.sheet.close();else pendingAction.set(null);}}>
+        <If when={lpAuthorization.sheet.open()} else={<If when={pendingAction()}>{prep=><View style={{gap:12}}>
+          <ReviewDetails title={t("common.summary")} rows={[
+            {label:t("common.operation"),value:prep().review.operation},
+            {label:t("common.summary"),value:prep().review.summary},
+            {label:t("common.feeXlm"),value:prep().review.feeXlm},
+            {label:t("account.network"),value:prep().review.network},
+            {label:t("send.review.expires"),value:new Date(prep().authorization.expiresAtMs).toLocaleString()},
+          ]}/>
+          <If when={actionError()}>{e=><Text style={{color:appTheme().colors.negative}}>{e()}</Text>}</If>
+          <FresnicaButton label={t("passphrase.review.continue")} disabled={busy()||!lpAuthorization.canConfirm()} onPress={lpAuthorization.confirm}/>
+          <If when={lpAuthorization.canOfferPassphrase()}><FresnicaButton label={t("session.usePassphrase")} variant="secondary" onPress={lpAuthorization.openPassphrase}/></If>
+        </View>}</If>}><TransactionAuthorizationFields {...lpAuthorization.sheet}/></If>
       </BottomSheet>
       <BottomSheet
         sensitive={true}

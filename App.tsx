@@ -78,7 +78,7 @@ import {
   setNetwork,
   recordAppBackground,
   resumeAppFromBackground,
-  syncLedgerReadLifecycle,
+  syncLedgerReadLifecycle, syncDisplayMediaLifecycle, requestFiatQuoteActive, fiatCurrency, externalAccountAvatarsEnabled, avatarConsentAccepted,
   retireLedgerReads,
   stopLedgerReadLifecycle,
   shortAddress,
@@ -238,6 +238,10 @@ function FresnicaApp() {
     });
   });
 
+  effect(()=>{
+    activeTab();homeStack.routes();settingsStack.routes();network();selectedWallet();fiatCurrency();externalAccountAvatarsEnabled();avatarConsentAccepted();requestFiatQuoteActive();lifecycle();systemNetwork();appLocked();
+    queueMicrotask(()=>{if(!disposed)syncDisplayMediaLifecycle();});
+  });
   effect(() => {
     const msg = statusBanner();
     if (toastTimer) {
