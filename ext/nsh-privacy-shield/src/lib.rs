@@ -41,6 +41,14 @@ impl PrivacyShield {
         }
     }
 
+    /// Clears only a clipboard item still owned by this disclosure.
+    pub fn clear_sensitive_clipboard() -> Result<bool, String> {
+        #[cfg(any(target_os="android", target_os="ios"))]
+        { platform::clear_sensitive_clipboard() }
+        #[cfg(not(any(target_os="android", target_os="ios")))]
+        { Ok(false) }
+    }
+
     /// Copies sensitive text to the system clipboard with OS sensitivity flags when supported.
     pub fn copy_sensitive_text(text: String) -> Result<bool, String> {
         platform::copy_sensitive_text(&text)

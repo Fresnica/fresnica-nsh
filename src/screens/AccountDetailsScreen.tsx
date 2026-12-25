@@ -77,8 +77,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
   const revealOpen = signal(false);
   const revealPasscode = signal("");
-  const revealed = signal<RevealedBackup | null>(null);
-  const recoveryQr = signal<string | null>(null);
+  let materialInView: RevealedBackup | null = null;
+  const revealed = signal(false);
+  const recoveryQr = signal(false);
   const recoveryCopyStatus = signal(false);
   const revealDeadline = signal(0);
   const revealMonotonicDeadline = signal(0);
@@ -93,7 +94,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const disclosureCurrent = () => {
     if (!revealOpen() || !recoveryContextCurrent()) return null;
     if (Date.now() >= revealDeadline() || performance.now() >= revealMonotonicDeadline()) return null;
-    return revealed();
+    return revealed() ? materialInView : null;
   };
 
   const clearRecovery = () => {
@@ -102,8 +103,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     revealDeadline.set(0);
     revealMonotonicDeadline.set(0);
     revealPasscode.set("");
-    revealed.set(null);
-    recoveryQr.set(null);
+    materialInView = null;
+    revealed.set(false);
+    recoveryQr.set(false);
     recoveryCopyStatus.set(false);
     if (secretCopied) clearSensitiveClipboardNow();
     secretCopied = false;
@@ -173,21 +175,23 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       clearRecovery();
       revealDeadline.set(Date.now() + 60_000);
       revealMonotonicDeadline.set(performance.now() + 60_000);
-      revealed.set(material);
+      materialInView = material;
+      revealed.set(true);
       expiryTimer = setTimeout(() => clearRecovery(), 60_000);
     } catch {
       revealPasscode.set("");
       sheetMsg.set(t("passphrase.prompt.incorrect"));
     }
   };
-  const copyRecoveryMaterial = async () => {
+  const copyRecoveryMaterial = () => {
     const material = disclosureCurrent();
     if (!material) return;
     const secret = material.kind === "mnemonic" ? material.mnemonic : material.secret;
     if (!secret) return;
     try {
+      recoveryCopyStatus.set(false);
+      copySecretWithAutoClear(secret);
       secretCopied = true;
-      await copySecretWithAutoClear(secret);
       if (disclosureCurrent() === material) recoveryCopyStatus.set(true);
       else clearSensitiveClipboardNow();
     } catch {
@@ -195,16 +199,21 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     }
   };
   const toggleRecoveryQr = () => {
-    if (recoveryQr()) { recoveryQr.set(null); return; }
-    const material = disclosureCurrent();
-    if (material?.kind !== "mnemonic" || !material.mnemonic) return;
-    try {
-      // Native local encoder only: QR contains exactly the phrase, not the account,
-      // derivation details, or a remote URL. Never store or log the reversible URI.
-      const uri = FresnicaQr.generateSvgDataUri(material.mnemonic, 220);
-      if (disclosureCurrent() === material) recoveryQr.set(uri);
-    } catch {
-      sheetMsg.set(t("recovery.error"));
+    if (disclosureCurrent()?.mnemonic) recoveryQr.set(!recoveryQr());
+  };
+  // Only visibility is reactive. Build the image for the mounted view.
+  const recoveryImage = () => {
+    const phrase = disclosureCurrent()?.mnemonic;
+    if (!phrase || !recoveryQr()) return "";
+    try { return FresnicaQr.generateSvgDataUri(phrase, 220); }
+    catch {
+      queueMicrotask(() => {
+        if (recoveryQr() && disclosureCurrent()) {
+          recoveryQr.set(false);
+          sheetMsg.set(t("recovery.error"));
+        }
+      });
+      return "";
     }
   };
 
@@ -441,39 +450,39 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
             )}</If>
             <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.warning")}</Text>
             <If when={platform.os === "ios"}><Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.capture.iosScreenshot")}</Text></If>
-            <If when={disclosureCurrent()} else={
+            <If when={!!disclosureCurrent()} else={
               <View style={{ gap: 12 }}>
                 <FieldInput label={t("common.passcode")} placeholder="••••••" value={revealPasscode()} masked={true}
                   onChange={v => revealPasscode.set(v)} />
                 <FresnicaButton label={t("common.confirm")} disabled={!revealPasscode()} onPress={handleReveal} />
               </View>
             }>
-              {r => (
+              {() => (
                 <View style={{ gap: 12 }}>
-                  <If when={r().kind === "mnemonic"} else={
+                  <If when={disclosureCurrent()?.kind === "mnemonic"} else={
                     <View style={{ borderWidth: 1, borderColor: appTheme().colors.border, borderRadius: 14, padding: 12 }}>
-                      <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>{r().secret ?? ""}</Text>
+                      <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>{disclosureCurrent()?.secret ?? ""}</Text>
                     </View>
                   }>
-                    <MnemonicWordGrid phrase={r().mnemonic ?? ""} />
+                    <MnemonicWordGrid phrase={disclosureCurrent()?.mnemonic ?? ""} />
                   </If>
-                  <FresnicaButton label={t(r().kind === "mnemonic" ? "recovery.copyPhrase" : "recovery.copy")} variant="secondary"
+                  <FresnicaButton label={t(disclosureCurrent()?.kind === "mnemonic" ? "recovery.copyPhrase" : "recovery.copy")} variant="secondary"
                     onPress={() => void copyRecoveryMaterial()} />
-                  <If when={r().kind === "mnemonic"}>
+                  <If when={disclosureCurrent()?.kind === "mnemonic"}>
                     <FresnicaButton label={t(recoveryQr() ? "recovery.qr.hide" : "recovery.qr.show")} variant="secondary" onPress={toggleRecoveryQr} />
-                    <If when={recoveryQr()}>{qr => (
+                    <If when={recoveryQr()}>{() => (
                       <View style={{ alignItems: "center", gap: 8 }}>
                         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.qr.warning")}</Text>
                         <View style={{ padding: 14, backgroundColor: "#FFFFFF", borderRadius: 12 }}>
-                          <Image accessibilityLabel={t("recovery.qr.label")} src={qr()} style={{ width: 220, height: 220 }} />
+                          <Image accessibilityLabel={t("recovery.qr.label")} src={recoveryImage()} style={{ width: 220, height: 220 }} />
                         </View>
                       </View>
                     )}</If>
-                    <If when={r().index !== undefined || Boolean(r().language)}>
+                    <If when={disclosureCurrent()?.index !== undefined || Boolean(disclosureCurrent()?.language)}>
                       <View style={{ gap: 4 }}>
                         <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>{t("recovery.details")}</Text>
-                        <If when={r().index !== undefined}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("accounts.add.import.mnemonicIndex")}: {r().index}</Text></If>
-                        <If when={r().language}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.details.language")}: {r().language}</Text></If>
+                        <If when={disclosureCurrent()?.index !== undefined}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("accounts.add.import.mnemonicIndex")}: {disclosureCurrent()?.index}</Text></If>
+                        <If when={disclosureCurrent()?.language}><Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.details.language")}: {disclosureCurrent()?.language}</Text></If>
                       </View>
                     </If>
                   </If>

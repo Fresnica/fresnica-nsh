@@ -1,3 +1,5 @@
+import { createResultResolver } from "../core/submission/journal";
+import { submissionJournalRows } from "../state/wallet";
 import { Clipboard, Image, Scroll, Text, View, cleanup, effect, platform, signal, type ViewRef } from "nsh";
 import { protectDialogOf } from "nsh-privacy-shield";
 import { createSecureSheetGate } from "../core/secureSheetGate";
@@ -892,6 +894,7 @@ export function ReviewDetails(props: {
 export function TransactionResult(props: {
   title: string;
   hash?: string;
+  account?: string;
   status?: "uncertain";
   uncertainDescription?: string;
   subtitle?: string;
@@ -900,6 +903,12 @@ export function TransactionResult(props: {
   network?: string;
   onDone: () => void;
 }) {
+  const resolve=createResultResolver();
+  const outcome=()=>props.status==="uncertain"
+    ? resolve(submissionJournalRows(),props.network,props.account,props.hash) : undefined;
+  const pending=()=>props.status==="uncertain" && !outcome();
+  const rejected=()=>outcome()?.state==="rejected";
+  const ledger=()=>outcome()?.ledger??props.ledger;
   return (
     <FresnicaCard gap={14}>
       <View style={{ alignItems: "center", gap: 8, paddingVertical: 6 }}>
@@ -913,10 +922,10 @@ export function TransactionResult(props: {
             justifyContent: "center",
           }}
         >
-          <AppIcon name={props.status==="uncertain"?"clock":"check"} size={24} color={appTheme().colors.primary} strokeWidth={2.4} />
+          <AppIcon name={pending()?"clock":rejected()?"circleAlert":"check"} size={24} color={appTheme().colors.primary} strokeWidth={2.4} />
         </View>
         <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-          {props.status==="uncertain"?t("send.result.uncertain.title"):props.title}
+          {pending()?t("send.result.uncertain.title"):rejected()?t("activity.detail.status.rejected"):outcome()?t("activity.detail.status.successful"):props.title}
         </Text>
         <If when={props.subtitle ?? props.summary}>
           {(sub) => (
@@ -925,17 +934,17 @@ export function TransactionResult(props: {
             </Text>
           )}
         </If>
-        <If when={props.status==="uncertain"}>
+        <If when={pending()}>
           <Text style={{fontSize:13,color:appTheme().colors.textSecondary,textAlign:"center"}}>
             {props.uncertainDescription??t("swap.result.description.uncertain")}
           </Text>
         </If>
-        <If when={props.status==="uncertain"&&props.network}>
+        <If when={pending()&&props.network}>
           <Text style={{fontSize:12,color:appTheme().colors.textTertiary}}>{props.network}</Text>
         </If>
-        <If when={props.ledger !== undefined}>
+        <If when={ledger() !== undefined}>
           <Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>
-            {`Ledger ${props.ledger}${props.network ? ` · ${props.network}` : ""}`}
+            {`Ledger ${ledger()}${props.network ? ` · ${props.network}` : ""}`}
           </Text>
         </If>
       </View>

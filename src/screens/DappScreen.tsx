@@ -1476,7 +1476,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         )).signedXdr;
         sendCompletion({ status: "signed", signedTransaction: signedXdr, signerAddress: w.address });
       } else if (req.kind === "message" && req.message !== undefined) {
-        const res = await signSep53WithBiometrics(req.message);
+        const res = await signSep53WithBiometrics(req.message, attempt);
         if (!attempt.isCurrent()) return;
         const signedBlob = req.encoding === "hex" ? bytesToHex(fromBase64(res.signature)) : res.signature;
         sendCompletion({ status: "message-signed", signedBlob, signerAddress: res.signerPublicKey });
@@ -1487,7 +1487,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           return;
         }
         const summary = req.authDecoded?.functionName ? `Auth ${req.authDecoded.functionName}` : req.origin;
-        const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary);
+        const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary, attempt);
         sendCompletion({ status: "authorization-signed", signature: res.signature, signerAddress: res.signerAddress });
       }
       if (attempt.isCurrent()) retirePendingSign();

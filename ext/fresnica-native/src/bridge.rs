@@ -679,6 +679,21 @@ fn fetch_dapp_catalog_snapshot_inner(inner:&BridgeInner,lease:&crate::ledger_rea
 
 // Original assertPaymentSourceCanSendAsset (dd4227b7) with Horizon-native
 // values. Malformed authority is lookup-failed, not an ineligible/zero account.
+// Select from the same authoritative account read. Recheck the chosen
+// identity through the normal asset-specific read before enabling Continue.
+fn send_fallback(account:&serde_json::Value,source:&str,reserve:i64,fee:u32)->Option<String>{
+    account["balances"].as_array()?.iter().find_map(|line|{
+        if line["is_authorized"]!=true {return None}
+        let code=line["asset_code"].as_str()?;
+        let issuer=line["asset_issuer"].as_str()?;
+        if !(1..=12).contains(&code.len()) || !code.bytes().all(|b|b.is_ascii_alphanumeric())
+            || stellar_strkey::ed25519::PublicKey::from_string(issuer).ok()?.to_string()!=issuer {return None}
+        let asset=format!("{code}:{issuer}");
+        let (max,eligible)=send_availability(account,source,&asset,reserve,fee).ok()?;
+        (eligible && max>0).then_some(asset)
+    })
+}
+
 fn send_availability(account:&serde_json::Value,source:&str,asset:&str,reserve:i64,fee:u32)->Result<(i64,bool),String>{
     if account["account_id"]!=source || reserve<0 {return Err("node-read-protocol".into());}
     let available=|line:&serde_json::Value|->Result<i128,String>{
@@ -2680,7 +2695,10 @@ impl FresnicaBridge {
             let ledger=HorizonGateway::new(&lease.endpoint).get_ledger_parameters()?;
             let (max,can_pay_fee)=send_availability(&account,&lease.address,&asset,ledger.base_reserve_in_stroops,ledger.base_fee_in_stroops)?;
             inner.finish_ledger_read(&lease,None)?;
-            Ok(json!({"maxAmount":format_stroops(max),"canPayFee":can_pay_fee,
+            let fallback=if asset=="XLM" && max==0 && can_pay_fee {
+                send_fallback(&account,&lease.address,ledger.base_reserve_in_stroops,ledger.base_fee_in_stroops)
+            }else{None};
+            Ok(json!({"fallback":fallback,"maxAmount":format_stroops(max),"canPayFee":can_pay_fee,
                 "feeStroops":ledger.base_fee_in_stroops,"baseReserveStroops":ledger.base_reserve_in_stroops,
                 "network":lease.network,"walletName":lease.name,"source":lease.address,"asset":asset,
                 "fetchedAtMs":crate::store::now_unix_ms()}).to_string())
@@ -5595,6 +5613,24 @@ mod tests {
         (bridge,wallet,bytes,hash)
     }
     #[test]
+    fn incomplete_post_needs_explicit_ledger_outcome(){
+        for flag in [None,Some(json!("true")),Some(json!(null)),Some(json!(1))] {
+            let (bridge,wallet,signed,hash)=journal_fixture();
+            let source=&wallet.address;
+            let client=bridge.inner.build_client("testnet").unwrap();
+            let mut post=json!({"hash":hash,"ledger":123});
+            if let Some(value)=flag {post["successful"]=value;}
+            let result=client.submit_signed_submission(source,&signed,|_|Ok(post));
+            assert!(result.err().unwrap().contains("uncertain"));
+            let row:serde_json::Value=serde_json::from_str(&client.submission_row_json(source,&hash).unwrap()).unwrap();
+            assert_eq!(row["state"],"uncertain");
+            let rejected=json!({"hash":hash,"ledger":123,"successful":false});
+            let row:serde_json::Value=serde_json::from_str(&client.reconcile_signed_submission(source,&hash,Some(&rejected)).unwrap()).unwrap();
+            assert_eq!(row["state"],"rejected");
+        }
+    }
+
+    #[test]
     fn prepost_journal_survives_crash_and_never_resends_same_hash(){
         let (bridge,wallet,signed,hash)=journal_fixture();
         let source=&wallet.address;let client=bridge.inner.build_client("testnet").unwrap();
@@ -6358,6 +6394,21 @@ mod tests {
         assert!(signed2["signedXdr"].as_str().unwrap().len() > 40);
         assert!(is_local_signing_error("Unable to unlock wallet: invalid Fresnica passcode"));
         assert!(!is_local_signing_error("tx_insufficient_balance"));
+    }
+
+    #[test]
+    fn send_default_requires_spendable_authorized_credit_and_fee(){
+        let mut a=json!({"account_id":WATCH_ADDR,"subentry_count":1,"num_sponsoring":0,"num_sponsored":0,
+            "balances":[{"asset_type":"native","balance":"1.5000100","selling_liabilities":"0"},
+                {"asset_type":"credit_alphanum4","asset_code":"USD","asset_issuer":CONTACT_ADDR,"balance":"10","selling_liabilities":"2","is_authorized":true}]});
+        assert_eq!(send_availability(&a,WATCH_ADDR,"XLM",5_000_000,100).unwrap(),(0,true));
+        assert_eq!(send_fallback(&a,WATCH_ADDR,5_000_000,100),Some(format!("USD:{CONTACT_ADDR}")));
+        assert_eq!(send_fallback(&a,WATCH_ADDR,5_000_000,101),None);
+        a["balances"][1]["is_authorized"]=json!(false);
+        assert_eq!(send_fallback(&a,WATCH_ADDR,5_000_000,100),None);
+        a["balances"][1]["is_authorized"]=json!(true);
+        a["balances"][1]["selling_liabilities"]=json!("10");
+        assert_eq!(send_fallback(&a,WATCH_ADDR,5_000_000,100),None);
     }
 
     #[test]

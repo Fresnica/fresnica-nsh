@@ -577,7 +577,7 @@ export function SwapScreen() {
                 title={tr().title}
                 summary={tr().summary}
                 hash={tr().res.hash}
-                status={tr().res.status}
+                account={tr().res.account} status={tr().res.status}
                 ledger={tr().res.ledger}
                 network={tr().res.network??network()}
                 onDone={() => {

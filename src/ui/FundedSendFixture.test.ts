@@ -67,3 +67,38 @@ test("Send Max and Continue wait for exact native availability without overwriti
   await app.press("Continue");
   expect(app.texts()).toContain("Choose recipient");
 });
+
+test("Offline Send retires Max and ignores a late availability reply",async()=>{
+  const app=await open("./__fixtures__/FundedSendFixture.tsx",{clock:{},height:2400,width:390});
+  await app.press("Open funded Send");await app.clock!.fastForward(1000);
+  await app.type("Amount","1");
+  await app.press("Hold availability");await app.press("Max");
+  await app.setNetworkState({kind:"none"});
+  await app.press("Release availability");await app.clock!.fastForward(500);
+  expect(app.value("Amount")).toBe("1");
+  expect(app.texts()).not.toContain("Available: 48.99999");
+  await app.press("Continue").catch(()=>undefined);
+  expect(app.texts()).not.toContain("Choose recipient");
+  await app.setNetworkState({kind:"wifi"});await app.clock!.fastForward(1000);
+  expect(app.texts()).toContain("Available: 48.99999");
+});
+
+test("Send selects spendable credit only for an empty automatic draft",async()=>{
+  const app=await open("./__fixtures__/FundedSendFixture.tsx",{clock:{},height:2400,width:390});
+  await app.press("Open funded Send");await app.clock!.fastForward(1000);
+  await app.press("Only credit available");await app.press("Fixture switch node");
+  await app.clock!.fastForward(1000);
+  expect(app.texts()).toContain("USD");
+  expect(app.texts()).toContain("Available: 48.99999");
+});
+
+test("A late credit default never reinterprets an XLM amount",async()=>{
+  const app=await open("./__fixtures__/FundedSendFixture.tsx",{clock:{},height:2400,width:390});
+  await app.press("Open funded Send");await app.clock!.fastForward(1000);
+  await app.press("Only credit available");await app.press("Hold availability");
+  await app.press("Fixture switch node");await app.clock!.fastForward(500);
+  await app.type("Amount","2");await app.press("Release availability");await app.clock!.fastForward(500);
+  expect(app.value("Amount")).toBe("2");
+  expect(app.texts()).not.toContain("USD");
+  expect(app.texts()).toContain("Available: 0");
+});

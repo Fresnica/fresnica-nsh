@@ -27,6 +27,11 @@ export function setScreenCaptureProtected(enabled: boolean): boolean {
   }
 }
 
+export function clearSensitiveClipboard(): boolean {
+  try { return PrivacyShield.clearSensitiveClipboard(); }
+  catch { return false; }
+}
+
 export function copySensitiveText(text: string): boolean {
   try {
     return PrivacyShield.copySensitiveText(text);

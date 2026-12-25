@@ -15,7 +15,7 @@ const other="GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
 const phrase="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 function Fixture() {
   const showing=signal(false),checks=signal(0);
-  let heldAvailability=false;const availabilityResolvers:Array<()=>void>=[];
+  let creditOnly=false,heldAvailability=false;const availabilityResolvers:Array<()=>void>=[];
   let rejectRecheck=false;const candidateChecks=new Map<string,number>();
   const ok=(data:object)=>JSON.stringify({ok:true,...data});
   const transport:LedgerReadTransport={
@@ -26,7 +26,7 @@ function Fixture() {
     stopAccountEffects(){return true;},retireLedgerReads(){return true;},
     async fetchSendAvailability(net,wallet,source,asset){
       if(heldAvailability)await new Promise<void>(resolve=>availabilityResolvers.push(resolve));
-      return JSON.stringify({network:net,walletName:wallet,source,asset,maxAmount:wallet==="Alternate synthetic"?"78.99999":"48.99999",
+      return JSON.stringify({network:net,walletName:wallet,source,asset,fallback:creditOnly?"USD:"+other:null,maxAmount:creditOnly&&asset==="XLM"?"0":wallet==="Alternate synthetic"?"78.99999":"48.99999",
         canPayFee:true,feeStroops:100,baseReserveStroops:5_000_000,fetchedAtMs:Date.now()});
     },
     async checkRequestPayer(_net,wallet){
@@ -60,6 +60,7 @@ function Fixture() {
         <FresnicaButton label="Fixture switch account" compact={true} onPress={()=>{selectWallet("Alternate synthetic");syncDeepLinkLifecycle();}}/>
         <FresnicaButton label="Fixture switch node" compact={true} onPress={()=>{networkConfig.set({...networkConfig()!,horizonUrl:"https://fixture-new.example"});syncDeepLinkLifecycle();}}/>
       </View>
+      <FresnicaButton label="Only credit available" compact={true} onPress={()=>{creditOnly=true;}}/>
       <FresnicaButton label="Fixture reject recheck" compact={true} onPress={()=>{candidateChecks.clear();rejectRecheck=true;}}/>
       <View style={{flexDirection:"row"}}>
         <FresnicaButton label="Hold availability" compact={true} onPress={()=>{heldAvailability=true;}}/>

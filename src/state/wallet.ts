@@ -9,7 +9,7 @@ import type {HistoryOperationEffects} from "../core/history/HistoryGateway";
 import {createQuoteLifecycle} from "../core/quoteLifecycle";
 import {syncAccountAvatars,stopAccountAvatars} from "./accountAvatars";
 import { appendWalletOrder, chosenWallet, exactWallet, moveWalletOrder, orderedWallets, removeWalletDefault, walletIdentity, type WalletDefaults, type WalletTarget } from "../core/accountManagement";
-import { Clipboard, Storage, computed, lifecycle, network as systemNetwork, setColorScheme, setTheme, signal } from "nsh";
+import { Storage, computed, lifecycle, network as systemNetwork, setColorScheme, setTheme, signal } from "nsh";
 import { createWalletLedgerCoordinator } from "../core/ledgerRead/walletLedgerCoordinator";
 import { ledgerAccountId, ledgerScopeKey, type LedgerScope, type ReadTicket } from "../core/ledgerRead/readOwnership";
 import { NodeReadError } from "../core/ledgerRead/NodeReadError";
@@ -26,7 +26,7 @@ import type { PathPaymentQuoteRequest, PathPaymentQuote } from "../core/ref/path
 import type { StellarPaymentAsset } from "../core/ref/stellarTypes";
 import { activityRowsForScope, recordScopedSubmission, type ActivityScope, type ScopedSessionSubmission } from "../core/activityScope";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
-import { copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
+import { clearSensitiveClipboard, copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
 import { prefersActivityFexShortcut } from "../core/ref/generalPreferences";
 import { LocalAuth } from "nsh-biometrics";
 import { SecureStorage } from "nsh-secure-storage";
@@ -398,6 +398,11 @@ let lockState: SessionLockState = { status: "unlocked" };
 // One ledger-read owner for all routes. The scope includes the public account
 // address, local name, network and selected node; it is not a screen-local key.
 export const ledgerReadRevision = signal(0);
+export const ledgerRetirement = signal(0);
+export function sendLedgerReadable():boolean {
+  const connection=systemNetwork();
+  return (connection.online || connection.kind==="unknown") && ledgerCoordinator.canRead();
+}
 export const accountSyncMode = signal<AccountSyncMode>("paused");
 export const ledgerReadScopeKey = computed(() => ledgerScopeKey(currentLedgerScope()));
 const requestedResources = new Set<string>();
@@ -444,6 +449,7 @@ const ledgerCoordinator=createWalletLedgerCoordinator({
   native:ledgerTransport,
   onScopeChanged:clearScopedLedgerData,
   onRetired:()=>{
+    ledgerRetirement.set(ledgerRetirement()+1);
     lastRefreshAtMs=-Infinity;lastRefreshScopeKey="";horizonRefreshSerial++;
     historyOwner.retire();
     for(const state of [openOffersReadState,claimableReadState])state.set({...state(),status:state().fetchedAtMs!==undefined?"cached":"idle"});
@@ -538,41 +544,13 @@ function syncLockState(next: SessionLockState): void {
 /** Reactive alias exposing the app/Rust session-lock state. */
 export const sessionLocked = appLocked;
 
-let sensitiveClearTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** Copies sensitive secret material (IS_SENSITIVE on Android 13+) and clears clipboard after 30s or on background. */
-export async function copySecretWithAutoClear(text: string): Promise<void> {
-  if (!copySensitiveText(text)) {
-    try {
-      await Clipboard.writeText(text);
-    } catch {
-      // Ignore clipboard denial in headless test runs
-    }
-  }
-  if (sensitiveClearTimer) {
-    clearTimeout(sensitiveClearTimer);
-  }
-  sensitiveClearTimer = setTimeout(() => {
-    sensitiveClearTimer = null;
-    try {
-      void Clipboard.writeText("");
-    } catch {
-      // ignore
-    }
-  }, 30_000);
+// Expiry and ownership checks live with the platform clipboard.
+export function copySecretWithAutoClear(text: string): void {
+  if (!text || !copySensitiveText(text)) throw new Error(t("recovery.error"));
 }
 
-/** Immediately cancels any pending secret timer and wipes clipboard if secret material was copied. */
 export function clearSensitiveClipboardNow(): void {
-  if (sensitiveClearTimer) {
-    clearTimeout(sensitiveClearTimer);
-    sensitiveClearTimer = null;
-    try {
-      void Clipboard.writeText("");
-    } catch {
-      // ignore
-    }
-  }
+  clearSensitiveClipboard();
 }
 
 function currentLockPolicy() {
@@ -1207,9 +1185,10 @@ async function releaseBiometricUnlockKey(
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const net = network();
+  const epoch = scopeEpoch;
   const ensureReviewCurrent = () => {
     if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent() ||
-        appLocked() || !canUseBiometricTxSigning(w.name) || network() !== net ||
+        epoch !== scopeEpoch || lifecycle()==="background" || appLocked() || !canUseBiometricTxSigning(w.name) || network() !== net ||
         selectedWallet()?.name !== w.name || selectedWallet()?.address !== w.address)) {
       throw new Error(t("wallet.errBioCancelled"));
     }
@@ -1263,21 +1242,23 @@ async function releaseBiometricUnlockKey(
   }
   // Only after user authorization and native envelope binding.
   await store.write({ key: sysAuthKeyName(w.name), value: stored });
+  ensureReviewCurrent();
   await store.write({ key: sysAuthReceiptName(w.name), value: slotId });
   ensureReviewCurrent();
   return { walletName: w.name, unlockKeyB64 };
 }
 
-export async function signSep53WithBiometrics(message: string): Promise<Sep53SignatureResult> {
+export async function signSep53WithBiometrics(message: string, attempt: ReviewedBiometricAttempt): Promise<Sep53SignatureResult> {
   const activityScope = currentActivityScope();
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioSignSep53"));
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioSignSep53"),attempt);
+  if(attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
   const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
   const res = JSON.parse(raw) as Sep53SignatureResult;
   pushSessionSubmission(activityScope, {
     id: `sep53-bio-${Date.now()}`,
     kind: "sep53-biometric",
     status: "signed-local",
-    summary: `SEP-53 signed via biometrics (${message.slice(0, 24)})`,
+    summary: "SEP-53 signed",
     hash: res.signature.slice(0, 20),
   });
   return res;
@@ -2078,7 +2059,7 @@ export async function checkRequestPayer(wallet:WalletSummary,intent:ParsedSep7Ur
 }
 
 
-export type SendAvailability=Readonly<{maxAmount:string;canPayFee:boolean;feeStroops:number;baseReserveStroops:number;fetchedAtMs:number;network:NetworkId;source:string;asset:string}>;
+export type SendAvailability=Readonly<{fallback?:string|null;maxAmount:string;canPayFee:boolean;feeStroops:number;baseReserveStroops:number;fetchedAtMs:number;network:NetworkId;source:string;asset:string}>;
 /** Fresh exact payer/asset/node availability. Never advertise cached/estimated
  * fees or a balance returned after account, node or form selection changed. */
 export async function fetchSendAvailability(asset:string,isCurrent:()=>boolean=()=>true):Promise<SendAvailability>{
@@ -2408,7 +2389,7 @@ async function journaledSubmit(scope:ActivityScope|null,invoke:()=>Promise<strin
     const result=JSON.parse(await invoke()) as SubmitResult;
     if(prepId)preparationOwners.delete(prepId);
     void invalidateLedgerAfterSubmit(scope,result.hash).catch(()=>{});
-    return {...result,network:scope.network as NetworkId};
+    return {...result,account:scope.account,network:scope.network as NetworkId};
   }catch(error){
     // A thrown native submission may have reached Horizon. Its durable record
     // is the only authority; check original hashes, never infer rejection.
@@ -2424,9 +2405,9 @@ async function journaledSubmit(scope:ActivityScope|null,invoke:()=>Promise<strin
       let stored:SubmissionJournalRow|undefined;
       try{stored=journalRow(decodeJournal(ledgerTransport().listSubmissionJournal(scope.network),scope.network),scope.network,scope.account,hash);}
       catch{/* preserve uncertainty */}
-      if(stored?.state==="confirmed")return {hash,ledger:stored.ledger??undefined,network:scope.network as NetworkId};
+      if(stored?.state==="confirmed")return {hash,ledger:stored.ledger??undefined,account:scope.account,network:scope.network as NetworkId};
       if(stored?.state==="rejected")throw new Error(t("activity.detail.status.rejected")+": "+hash);
-      return {hash,status:"uncertain",network:scope.network as NetworkId};
+      return {hash,status:"uncertain",account:scope.account,network:scope.network as NetworkId};
     }
     throw error;
   }
@@ -2822,7 +2803,7 @@ export function signSep53Message(message: string, passcode: string): Sep53Signat
     id: `sep53-${Date.now()}`,
     kind: "sep53-message",
     status: "signed-local",
-    summary: `SEP-53 signed (${message.slice(0, 28)})`,
+    summary: "SEP-53 signed",
     hash: res.signature.slice(0, 20),
   });
   logEvent("tx", `Signed SEP-53 message for ${w.name}`);
@@ -3259,8 +3240,10 @@ export async function signReviewedAuthEntryWithBiometrics(
   reviewId: string,
   entryXdrBase64: string,
   summary: string,
+  attempt: ReviewedBiometricAttempt,
 ): Promise<AuthEntrySignatureResult> {
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
+  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }),attempt);
+  if(attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
   return JSON.parse(
     getBridge().signReviewedAuthEntryWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, entryXdrBase64),
   ) as AuthEntrySignatureResult;

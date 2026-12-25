@@ -363,6 +363,7 @@ export interface RevealedBackup {
 }
 
 export interface SubmitResult {
+  account?: string;
   status?: "uncertain";
   network?: NetworkId;
   hash: string;

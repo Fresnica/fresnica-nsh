@@ -274,7 +274,23 @@ export function MarketsScreen() {
     }
   };
 
+  let signing: AbortController | undefined;
+  const retireMessage = () => {
+    signing?.abort();
+    signing = undefined;
+    passcode.set("");
+    sep53Result.set(null);
+    outputMsg.set(null);
+  };
+  cleanup(retireMessage);
+  let previousScope: string | null = null;
+  effect(() => {
+    const scope = toolTab()==="sep53" && lifecycle()!=="background" ? signingReviewContext("markets") : null;
+    if (previousScope && previousScope!==scope) retireMessage();
+    previousScope=scope;
+  });
   const handleSignSep53 = () => {
+    if(signing || !signingReviewContext("markets") || lifecycle()!=="active") return;
     errMsg.set(null);
     outputMsg.set(null);
     try {
@@ -289,14 +305,23 @@ export function MarketsScreen() {
   };
 
   const handleSignSep53Bio = async () => {
+    const scope = signingReviewContext("markets"), message = sep53Message();
+    if (!scope || signing || busy() || lifecycle()!=="active" || toolTab()!=="sep53") return;
+    retireMessage();
+    const controller = signing = new AbortController();
+    const isCurrent = () => !disposed && signing===controller && !controller.signal.aborted &&
+      lifecycle()!=="background" && toolTab()==="sep53" && signingReviewContext("markets")===scope && message===sep53Message();
     errMsg.set(null);
     outputMsg.set(null);
     try {
-      const sig = await signSep53WithBiometrics(sep53Message());
+      const sig = await signSep53WithBiometrics(message, {signal:controller.signal,isCurrent});
+      if (!isCurrent()) return;
       sep53Result.set(sig);
       outputMsg.set(`SEP-53 signature: ${sig.signature}`);
     } catch (err) {
-      errMsg.set(authorizationErrorText(err,t,"market"));
+      if (isCurrent()) errMsg.set(authorizationErrorText(err,t,"market"));
+    } finally {
+      if (signing===controller) signing=undefined;
     }
   };
 
@@ -305,7 +330,7 @@ export function MarketsScreen() {
       <SubpageHeader
         title={t("markets.title")}
         subtitle={toolTab()==="sdex"?"SDEX":toolTab()==="soroban"?"Soroban":"SEP-53"}
-        onBack={() => {if(toolTab()!=="sdex"){toolTab.set("sdex");errMsg.set(null);outputMsg.set(null);}else homeStack.pop();}}
+        onBack={() => {if(toolTab()!=="sdex"){retireMessage();toolTab.set("sdex");errMsg.set(null);outputMsg.set(null);}else homeStack.pop();}}
         trailing={
           <If when={showNetworkBadge()}>
             <StatusPill
@@ -321,7 +346,7 @@ export function MarketsScreen() {
             <SegmentedControl<ToolTab>
               options={[{id:"soroban",label:"Soroban"},{id:"sep53",label:"SEP-53"}]}
               selected={toolTab()}
-              onSelect={next=>{invalidateOfferDraft();toolTab.set(next);errMsg.set(null);outputMsg.set(null);}}
+              onSelect={next=>{invalidateOfferDraft();retireMessage();toolTab.set(next);errMsg.set(null);outputMsg.set(null);}}
             />
           </If>
 
@@ -331,7 +356,7 @@ export function MarketsScreen() {
                 title={tr().title}
                 summary={tr().summary}
                 hash={tr().res.hash}
-                status={tr().res.status}
+                account={tr().res.account} status={tr().res.status}
                 ledger={tr().res.ledger}
                 network={tr().network}
                 onDone={() => txResult.set(null)}
@@ -550,7 +575,7 @@ export function MarketsScreen() {
                 )}
               </If>
               <FresnicaButton label={t("markets.sorobanTools")} variant="secondary"
-                disabled={busy()||!!offerPrep()} onPress={()=>{toolTab.set("soroban");errMsg.set(null);outputMsg.set(null);}}/>
+                disabled={busy()||!!offerPrep()} onPress={()=>{retireMessage();toolTab.set("soroban");errMsg.set(null);outputMsg.set(null);}}/>
             </View>
           </If>
 
@@ -618,7 +643,7 @@ export function MarketsScreen() {
                   label={t("markets.messageToSign")}
                   placeholder={t("markets.challengePlaceholder")}
                   value={sep53Message()}
-                  onChange={(v) => sep53Message.set(v)}
+                  onChange={(v) => {retireMessage();sep53Message.set(v);}}
                 />
                 <FieldInput
                   label={t("common.signingPasscode")}

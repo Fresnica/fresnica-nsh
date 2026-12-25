@@ -131,7 +131,7 @@ export function ManageAssetsScreen() {
               <TransactionResult
                 title={t("common.txSubmitted")}
                 hash={res().hash}
-            status={res().status}
+            account={res().account} status={res().status}
             network={res().network}
                 ledger={res().ledger ?? undefined}
                 onDone={() => txResult.set(null)}

@@ -253,6 +253,27 @@ pub fn copy_sensitive_text(text: &str) -> Result<bool, String> {
     })
 }
 
+pub fn clear_sensitive_clipboard() -> Result<bool, String> {
+    with_env(move |env| {
+        let app = current_application(env)?;
+        let cls = load_helper_class(env, &app)?;
+        let ok = env
+            .call_static_method(
+                &cls,
+                jni_str!("clearSensitiveClipboard"),
+                jni_sig!("(Landroid/content/Context;)Z"),
+                &[JValue::Object(&app)],
+            )
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                format!("helper clearSensitiveClipboard error: {e}")
+            })?
+            .z()
+            .map_err(|e| format!("clearSensitiveClipboard cast: {e}"))?;
+        Ok(ok)
+    })
+}
+
 // This API runs on NSH's UI thread after mount. Use its surface-scoped anchor rather
 // than assuming the topmost application window belongs to this particular sheet.
 pub fn protect_dialog_of(node: nsh_core::NodeId) -> bool {

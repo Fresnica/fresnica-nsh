@@ -16,7 +16,7 @@ import {
   appTheme,
   addContact,
   fetchSendAvailability,
-  ledgerReadRevision,
+  ledgerReadRevision, ledgerRetirement, sendLedgerReadable,
   type SendAvailability,
   ledgerReadScopeKey,
   refreshHorizon,
@@ -89,6 +89,15 @@ export function SendScreen() {
   let pickedRecipientAddress: string | undefined;
   let paymentRequestNetwork: ReturnType<typeof network> | undefined;
   const requestMessage = signal("");
+  let assetPinned=false;
+  const selectAsset=(identity:string)=>{
+    assetPinned=true;
+    if(identity!==paymentAsset()){
+      amount.set("");
+      requestMessage.set("");
+      paymentAsset.set(identity);
+    }
+  };
   const scannerOpen = signal(false);
   const busy = signal(false);
   const reviewError = signal<string | null>(null);
@@ -124,23 +133,28 @@ export function SendScreen() {
       !contacts().some(c => contactMatchesReview(c, candidate)) && !busy() ? candidate : null;
   };
   const availability = signal<{key:string;status:"loading"|"failed"|"ready";value?:SendAvailability}>({key:"",status:"loading"});
-  const readKey=()=>JSON.stringify([ledgerReadScopeKey(),walletSigningEpoch(),paymentAsset().trim(),ledgerReadRevision(),lifecycle(),selectedWallet()?.protected]);
+  const readKey=()=>JSON.stringify([ledgerReadScopeKey(),walletSigningEpoch(),paymentAsset().trim(),ledgerReadRevision(),ledgerRetirement(),sendLedgerReadable(),lifecycle(),selectedWallet()?.protected]);
   let availabilityAttempt=0, disposed=false;
   cleanup(()=>{disposed=true;++availabilityAttempt;});
   const freshAvailability=()=>{
     const value=availability();
-    return value.key===readKey()&&value.status==="ready"&&lifecycle()==="active"?value.value:undefined;
+    return sendLedgerReadable()&&value.key===readKey()&&value.status==="ready"&&lifecycle()==="active"?value.value:undefined;
   };
   const isChecking=()=>availability().key!==readKey()||availability().status==="loading";
   const refreshAvailability=async(fillMax=false)=>{
     const key=readKey(),asset=paymentAsset().trim(),startAmount=amount();
     const attempt=++availabilityAttempt;
-    const current=()=>!disposed&&attempt===availabilityAttempt&&key===readKey()&&lifecycle()==="active";
+    const current=()=>!disposed&&sendLedgerReadable()&&attempt===availabilityAttempt&&key===readKey()&&lifecycle()==="active";
     if(!current()||!selectedWallet()?.protected){availability.set({key,status:"failed"});return;}
     availability.set({key,status:"loading"});
     try{
       const value=await fetchSendAvailability(asset,current);
       if(!current())return;
+      if(!assetPinned && !fillMax && asset==="XLM" && !startAmount && !amount() &&
+          value.canPayFee && parseStroopsExact(value.maxAmount)===0n && value.fallback){
+        paymentAsset.set(value.fallback);
+        return;
+      }
       availability.set({key,status:"ready",value});
       if(fillMax&&amount()===startAmount&&value.canPayFee)amount.set(value.maxAmount);
     }catch{if(current())availability.set({key,status:"failed"});}
@@ -236,7 +250,7 @@ export function SendScreen() {
     }
     applyRecipient(prefill.destination, prefill.memoValue, prefill.memoType);
     amount.set(prefill.amount);
-    paymentAsset.set(prefill.asset);
+    assetPinned=true; paymentAsset.set(prefill.asset);
     requestMessage.set(prefill.message ?? "");
     paymentRequestNetwork = parsed.network;
     step.set("details");
@@ -261,13 +275,13 @@ export function SendScreen() {
         paymentPrep.set(null);txResult.set(null);closeParty();reviewError.set(null);
         const kind:PaymentMemoType=intent.memo?(intent.memoType==="id"||intent.memoType==="hash"||intent.memoType==="return"?intent.memoType:"text"):"none";
         applyRecipient(intent.destination,intent.memo??"",kind);
-        amount.set(intent.amount??"");paymentAsset.set(intent.asset);
+        amount.set(intent.amount??"");assetPinned=true; paymentAsset.set(intent.asset);
         requestMessage.set(intent.message??"");paymentRequestNetwork=intent.network;step.set("details");
         return;
       }
       if (preAsset) {
         sendPrefillAsset.set(null);
-        paymentAsset.set(preAsset);
+        assetPinned=true; paymentAsset.set(preAsset);
       }
       if (pre) {
         sendPrefillUri.set(null);
@@ -639,7 +653,7 @@ export function SendScreen() {
                 title={tr().title}
                 summary={tr().summary}
                 hash={tr().res.hash}
-                status={tr().res.status}
+                account={tr().res.account} status={tr().res.status}
                 uncertainDescription={t("send.result.uncertain.description")}
                 ledger={tr().res.ledger}
                 network={tr().res.network??network()}
@@ -765,7 +779,7 @@ export function SendScreen() {
             selected={paymentAsset().trim().toUpperCase() === "XLM"}
             last={(balanceSnapshot()?.assets.filter((a) => a.identity !== "XLM" && !a.identity.startsWith("LP:")).length ?? 0) === 0}
             onPress={() => {
-              paymentAsset.set("XLM");
+              selectAsset("XLM");
               assetPickerOpen.set(false);
             }}
           />
@@ -781,7 +795,7 @@ export function SendScreen() {
                 selected={paymentAsset() === a().identity}
                 last={idx() === (balanceSnapshot()?.assets ?? []).filter((x) => x.identity !== "XLM" && !x.identity.startsWith("LP:")).length - 1}
                 onPress={() => {
-                  paymentAsset.set(a().identity);
+                  selectAsset(a().identity);
                   assetPickerOpen.set(false);
                 }}
               />
@@ -799,7 +813,7 @@ export function SendScreen() {
           variant="secondary"
           disabled={!customAssetDraft().trim()}
           onPress={() => {
-            paymentAsset.set(customAssetDraft().trim());
+            selectAsset(customAssetDraft().trim());
             assetPickerOpen.set(false);
           }}
         />

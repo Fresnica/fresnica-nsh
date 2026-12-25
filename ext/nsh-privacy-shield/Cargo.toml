@@ -21,6 +21,9 @@ libc = "0.2"
 [package.metadata.nsh.android]
 libraries = ["android/nsh-privacy-shield.aar"]
 
+[build-dependencies]
+cc = "1"
+
 [profile.release]
 opt-level = "z"
 lto = "thin"

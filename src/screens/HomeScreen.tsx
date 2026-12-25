@@ -918,7 +918,7 @@ export function HomeScreen() {
                     <TransactionResult
                       title={t("common.txSubmitted")}
                       hash={h().hash}
-                      status={h().status}
+                      account={h().account} status={h().status}
                       network={h().network}
                       ledger={h().ledger}
                       onDone={() => actionHash.set(null)}
