@@ -4,16 +4,19 @@ import {
   bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
   TransactionAuthorizationSheet,
 } from "../ui/TransactionAuthorization";
-import { Clipboard, Scroll, Text, View, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, signal, effect, cleanup, lifecycle } from "nsh";
 import { offerDisplayPrice } from "../core/ref/offerDisplayPrice";
 import { rationalPrice } from "../core/ref/offerPolicy";
-import { homeStack } from "../state/navigation";
+import { homeStack, activeTab } from "../state/navigation";
 import {
   appTheme,
   canUseBiometricTxSigning,
   fetchPairTrades,
   inspectContractAbi,
   loadOrderBook,
+  ledgerReadRevision,
+  ledgerReadScopeKey,
+  isSupersededLedgerRead,
   network,
   prepareOfferOp,
   signSep53Message,
@@ -85,29 +88,52 @@ export function MarketsScreen() {
 
   const isMainnetLocked = () => false;
 
-  const handleLoadOrderBook = async () => {
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      orderBook.set(await loadOrderBook(baseAsset(), counterAsset()));
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const marketKey=()=>JSON.stringify([ledgerReadScopeKey(),baseAsset().trim(),counterAsset().trim()]);
+  let bookTicket=0,tradesTicket=0,bookManual=0,tradesManual=0,disposed=false,wantsBook=false,wantsTrades=false;
+  const handleLoadOrderBook=async(silent=false)=>{
+    wantsBook=true;
+    const key=marketKey(), ticket=++bookTicket;
+    if(!silent){bookManual=ticket;errMsg.set(null);busy.set(true);}
+    try{
+      const value=await loadOrderBook(baseAsset(),counterAsset());
+      if(!disposed && ticket===bookTicket && marketKey()===key) orderBook.set(value);
+    }catch(err){
+      if(!silent && !disposed && ticket===bookTicket && marketKey()===key && !isSupersededLedgerRead(err)) errMsg.set(err instanceof Error?err.message:String(err));
+    }finally{if(!silent && bookManual===ticket && !disposed){bookManual=0;busy.set(false);}}
   };
-
-  const handleLoadTrades = async () => {
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      pairTrades.set(await fetchPairTrades(baseAsset(), counterAsset()));
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const handleLoadTrades=async(silent=false)=>{
+    wantsTrades=true;
+    const key=marketKey(), ticket=++tradesTicket;
+    if(!silent){tradesManual=ticket;errMsg.set(null);busy.set(true);}
+    try{
+      const value=await fetchPairTrades(baseAsset(),counterAsset());
+      if(!disposed && ticket===tradesTicket && marketKey()===key) pairTrades.set(value);
+    }catch(err){
+      if(!silent && !disposed && ticket===tradesTicket && marketKey()===key && !isSupersededLedgerRead(err))errMsg.set(err instanceof Error?err.message:String(err));
+    }finally{if(!silent && tradesManual===ticket && !disposed){tradesManual=0;busy.set(false);}}
   };
+  let previousMarketKey="", previousRevision=-1, refreshPending=false;
+  effect(()=>{
+    const key=marketKey(), rev=ledgerReadRevision();
+    const visible=activeTab()==="home" && homeStack.routes().at(-1)==="markets" && toolTab()==="sdex" && lifecycle()==="active";
+    const scopeChanged=key!==previousMarketKey, dirty=rev!==previousRevision;
+    previousMarketKey=key;previousRevision=rev;
+    if(scopeChanged){
+      ++bookTicket;++tradesTicket;
+      refreshPending=false;
+      queueMicrotask(()=>{if(!disposed && marketKey()===key){orderBook.set(null);pairTrades.set(null);}});
+    }
+    if(dirty && !scopeChanged)refreshPending=true;
+    if(visible && refreshPending && !busy()){
+      refreshPending=false;
+      queueMicrotask(()=>{
+        if(disposed || marketKey()!==key)return;
+        if(wantsBook)void handleLoadOrderBook(true);
+        if(wantsTrades)void handleLoadTrades(true);
+      });
+    }
+  });
+  cleanup(()=>{disposed=true;++bookTicket;++tradesTicket;});
 
   const handlePrepareOffer = async () => {
     const scope = signingReviewContext("markets");

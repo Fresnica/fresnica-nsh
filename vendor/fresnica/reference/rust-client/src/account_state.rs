@@ -22,7 +22,7 @@ pub struct AccountState {
 }
 
 impl AccountState {
-    pub(crate) fn from_horizon(account: &JsonValue) -> Result<Self, String> {
+    pub fn from_horizon(account: &JsonValue) -> Result<Self, String> {
         let LedgerAccountAuthorization {
             account_id,
             low_threshold,

@@ -263,7 +263,7 @@ pub struct CandleSnapshot {
 }
 
 impl OpenOffer {
-    fn from_horizon(raw: Value) -> Result<Self, String> {
+    pub fn from_horizon(raw: Value) -> Result<Self, String> {
         let offer_id = integer(raw.get("id"))
             .filter(|value| *value > 0)
             .ok_or_else(|| "Horizon returned invalid offer id".to_owned())?;
@@ -310,6 +310,33 @@ pub struct OpenOffersSnapshot {
     pub offers: Vec<OpenOffer>,
 }
 
+/// Forms the exact same market query for callers with a scoped HTTP transport.
+pub fn market_read_path(base:&str,counter:&str,trade_limit:Option<usize>)->Result<String,String>{
+    let base=AssetId::parse(base)?;let counter=AssetId::parse(counter)?;
+    ensure_pair(&base,&counter)?;
+    if let Some(limit)=trade_limit{
+        validate_page_limit(limit,"trades")?;
+        Ok(format!("/trades?{}&{}&order=desc&limit={limit}",base.query("base"),counter.query("counter")))
+    }else{Ok(format!("/order_book?{}&{}",base.query("selling"),counter.query("buying")))}
+}
+impl OrderBookSnapshot{
+    pub fn from_horizon(base_text:&str,counter_text:&str,raw:&Value)->Result<Self,String>{
+        let base=AssetId::parse(base_text)?;let counter=AssetId::parse(counter_text)?;
+        ensure_pair(&base,&counter)?;
+        let bids=order_book_rows(raw,"bids")?.iter().map(order_book_bid).collect::<Result<Vec<_>,_>>()?;
+        let asks=order_book_rows(raw,"asks")?.iter().map(order_book_ask).collect::<Result<Vec<_>,_>>()?;
+        Ok(Self{base:base.display(),counter:counter.display(),bids,asks})
+    }
+}
+impl PairTradesSnapshot{
+    pub fn from_horizon(base_text:&str,counter_text:&str,raw:Vec<Value>)->Result<Self,String>{
+        let base=AssetId::parse(base_text)?;let counter=AssetId::parse(counter_text)?;
+        ensure_pair(&base,&counter)?;
+        let trades=raw.into_iter().map(pair_trade_from_horizon).collect::<Result<Vec<_>,_>>()?;
+        Ok(Self{base:base.display(),counter:counter.display(),trades})
+    }
+}
+
 impl FresnicaClient {
     pub fn order_book(
         &self,
@@ -322,20 +349,7 @@ impl FresnicaClient {
         let raw = self
             .gateway()
             .get_order_book(&base.query("selling"), &counter.query("buying"))?;
-        let bids = order_book_rows(&raw, "bids")?
-            .iter()
-            .map(order_book_bid)
-            .collect::<Result<Vec<_>, _>>()?;
-        let asks = order_book_rows(&raw, "asks")?
-            .iter()
-            .map(order_book_ask)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(OrderBookSnapshot {
-            base: base.display(),
-            counter: counter.display(),
-            bids,
-            asks,
-        })
+        OrderBookSnapshot::from_horizon(base_text,counter_text,&raw)
     }
 
     pub fn open_offers(
@@ -366,17 +380,8 @@ impl FresnicaClient {
         let base = AssetId::parse(base_text)?;
         let counter = AssetId::parse(counter_text)?;
         ensure_pair(&base, &counter)?;
-        let trades = self
-            .gateway()
-            .get_trades(&base.query("base"), &counter.query("counter"), limit)?
-            .into_iter()
-            .map(pair_trade_from_horizon)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(PairTradesSnapshot {
-            base: base.display(),
-            counter: counter.display(),
-            trades,
-        })
+        let raw=self.gateway().get_trades(&base.query("base"),&counter.query("counter"),limit)?;
+        PairTradesSnapshot::from_horizon(base_text,counter_text,raw)
     }
 
     pub fn account_fills(

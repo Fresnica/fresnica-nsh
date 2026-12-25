@@ -82,6 +82,16 @@ impl FresnicaClient {
     ) -> Result<AssetCatalogSnapshot, String> {
         self.asset_catalog_store().load(limit, refresh)
     }
+
+    /// Fetches as usual, but lets a scoped caller guard the durable cache commit.
+    /// The supplied closure must run the writer while holding its ownership lease.
+    pub fn asset_catalog_guarded<G>(
+        &self, limit: usize, refresh: bool, guard: G,
+    ) -> Result<AssetCatalogSnapshot, String>
+    where G: FnOnce(&dyn Fn() -> Result<(), String>) -> Result<(), String>,
+    {
+        self.asset_catalog_store().load_with_guard(limit, refresh, fetch_stellar_expert, guard)
+    }
 }
 
 impl AssetCatalog {
@@ -105,6 +115,15 @@ impl AssetCatalog {
     where
         F: FnOnce(usize) -> Result<Vec<AssetCatalogEntry>, String>,
     {
+        self.load_with_guard(limit, refresh, fetch, |write|write())
+    }
+
+    fn load_with_guard<F,G>(
+        &self,limit:usize,refresh:bool,fetch:F,guard:G,
+    )->Result<AssetCatalogSnapshot,String>
+    where F: FnOnce(usize)->Result<Vec<AssetCatalogEntry>,String>,
+          G: FnOnce(&dyn Fn()->Result<(),String>)->Result<(),String>,
+    {
         validate_limit(limit)?;
         let cached = self.read_cache(limit)?;
         if self.network != "mainnet" || !refresh {
@@ -124,7 +143,7 @@ impl AssetCatalog {
             });
         }
 
-        self.write_cache(&fresh[1..])?;
+        guard(&||self.write_cache(&fresh[1..]))?;
         Ok(AssetCatalogSnapshot {
             entries: fresh,
             refreshed: true,
@@ -372,6 +391,20 @@ mod tests {
         assert_eq!(snapshot.entries[1].identity, format!("USD:{ISSUER}"));
         assert!(!snapshot.refreshed);
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn rejected_catalog_commit_keeps_newer_durable_snapshot() {
+        let home=temp_home("stale-admission");
+        let catalog=AssetCatalog::new(&home,"mainnet");
+        catalog.write_cache(&[issued("NEW","current")]).unwrap();
+        let error=catalog.load_with_guard(10,true,
+            |_| Ok(vec![issued("OLD","late")]),
+            |_| Err("node-read-superseded".into())).unwrap_err();
+        assert_eq!(error,"node-read-superseded");
+        let cached=catalog.load_with(10,false,|_|unreachable!()).unwrap();
+        assert_eq!(cached.entries[1].identity,format!("NEW:{ISSUER}"));
+        let _=fs::remove_dir_all(home);
     }
 
     #[test]

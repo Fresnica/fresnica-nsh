@@ -56,7 +56,7 @@ pub use contract::{
 pub use dex::{
     AccountFillsSnapshot, CandleSnapshot, DexTradeSide, FillSegment, OfferAction, OfferOperation,
     OfferRequest, OfferReview, OfferReviewDetails, OfferSide, OpenOffer, OpenOffersSnapshot,
-    OrderBookLevel, OrderBookSnapshot, PairTrade, PairTradesSnapshot, PreparedOffer, TradeCandle,
+    market_read_path, OrderBookLevel, OrderBookSnapshot, PairTrade, PairTradesSnapshot, PreparedOffer, TradeCandle,
 };
 pub use history_state::{HistoryAsset, HistoryOperation, HistoryOperationKind, HistoryTrustAsset};
 pub use horizon_gateway::{

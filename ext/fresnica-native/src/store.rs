@@ -257,6 +257,16 @@ impl DappStore {
         Ok(())
     }
 
+    // Remove ledger-v2 observations before wallet identity can be deleted/reused.
+    pub fn clear_ledger_wallet(&self, network:&str, wallet_name:&str)->Result<(),String>{
+        let net=normalize_network(network)?;
+        use sha2::Digest;
+        let prefix=format!("ledger-v2:{net}:{}:",hex::encode(sha2::Sha256::digest(wallet_name.as_bytes())));
+        let txn=self.db.begin_write().map_err(|e|e.to_string())?;
+        delete_by_prefix(&txn,CACHE,&prefix)?;
+        txn.commit().map_err(|e|e.to_string())
+    }
+
     pub fn get_cache(&self, key: &str) -> Result<Option<String>, String> {
         let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
         let table = read_txn.open_table(CACHE).map_err(|e| e.to_string())?;
