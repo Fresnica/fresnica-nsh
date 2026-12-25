@@ -7,7 +7,11 @@
 
 ## 复刻硬门禁（全文见 `docs/REPLICATION_STANDARD.md`）
 - **禁止口径**：禁用整体百分比；禁止执行模型自行宣布“复刻完成 / 可发布”；只报客观分母、证据路径与未通过/阻塞项。
-- **源码复用机检**：原版 `ref-mobile/src/` 所有非测试源文件必须在 `docs/PARITY_LEDGER.json` 登记（`VERBATIM` / `ADAPTED` / `PORTED` / `RN_HOST_ONLY` / `BLOCKED`），`python3 scripts/check_parity_ledger.py` 必须 `exit 0`。
+- **源码复用反偷懒机检（schema v2）**：
+  - 原版 `ref-mobile/src/` 全部非测试文件初始必为 `auditStatus="UNAUDITED"`，严禁按目录批量标 `VERIFIED`。
+  - 每条 `VERIFIED` 必须绑定真实 `refBlobSha`、具体 NSH 目标文件的 `blobSha` + `lines` + 真实存在的 `symbols`，以及 `l2_tests.refs` 中真实存在的测试文件与测试名；源文件或目标文件改动自动触发 `STALE` 拦截。
+  - 严禁跨超过 3 个 `VERIFIED` 文件复写同一句模板 `l1_source.note`；`RN_HOST_ONLY` 必须逐条注明具体 RN 依赖与真实 NSH 替代文件。
+  - 批次交付必须通过 `python3 scripts/check_parity_ledger.py --module <batch> --strict` 并经独立只读抽检/外审复核，执行者不得自审自过。
 - **五层验收**：单模块须同时满足「源码对齐 → 逻辑对齐（含负向/故障回归）→ 跨页联动与后台静默刷新 → 体验与三语/深浅色 → 同哈希 APK 真机/设备系统中断验收」方可标 `PASS`。
 - **P1 阻塞红线**：任一 P1（安全边界、资金安全、dApp 原生可信来源/回执、权限中断崩溃）未关闭，整包保持 `BLOCKED`。
 - **原生缺口原则**：优先用独立 NSH 原生模块（如 `ext/nsh-privacy-shield`、`ext/nsh-trusted-webview`）补齐，不空等上游、不降级安全边界。

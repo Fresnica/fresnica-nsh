@@ -1883,6 +1883,7 @@ impl FresnicaBridge {
         name: String,
         passcode: String,
     ) -> Result<String, String> {
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
         self.inner.lock_gate.ensure_unlocked()?;
         let passcode = Zeroizing::new(passcode);
         let client = self.inner.build_client(&network)?;
@@ -1896,13 +1897,19 @@ impl FresnicaBridge {
                 mnemonic,
                 index,
                 language,
-                ..
-            } => json!({
-                "kind": "mnemonic",
-                "mnemonic": mnemonic.as_str(),
-                "index": index,
-                "language": language,
-            }),
+                mnemonic_passphrase,
+            } => {
+                let mut obj = json!({
+                    "kind": "mnemonic",
+                    "mnemonic": mnemonic.as_str(),
+                    "index": index,
+                    "language": language,
+                });
+                if !mnemonic_passphrase.is_empty() {
+                    obj["mnemonicPassphrase"] = json!(mnemonic_passphrase.as_str());
+                }
+                obj
+            }
         };
         Ok(payload.to_string())
     }
@@ -4779,6 +4786,14 @@ impl FresnicaBridge {
         self.inner.lock_gate.is_locked()
     }
 
+    /// Verifies the unified App Passphrase across all protected wallets WITHOUT mutating session lock state.
+    pub fn verify_app_passphrase(&self, passcode: String) -> Result<bool, String> {
+        let passcode = Zeroizing::new(passcode);
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let records = WalletStorage::new(&self.inner.home)?.list()?;
+        crate::app_protection::verify_all(&records, passcode.as_str())
+    }
+
     /// Unlocks the Rust session after verifying wallet passcode inside Rust.
     pub fn unlock_session_with_passcode(
         &self,
@@ -6849,6 +6864,44 @@ mod tests {
         assert!(b
             .reveal_wallet_backup("testnet".to_owned(), "LockW".to_owned(), "pass12345".to_owned())
             .is_ok());
+    }
+
+    #[test]
+    fn verify_app_passphrase_never_unlocks_session_and_reveal_includes_mnemonic_passphrase() {
+        let inner = Arc::new(BridgeInner::open(None).unwrap());
+        let b = FresnicaBridge { inner };
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let storage = WalletStorage::new(&b.inner.home).unwrap();
+        let rec = import_mnemonic_record(
+            "PassMnemonic",
+            "testnet",
+            phrase,
+            "bip39-extra-pass",
+            0,
+            None,
+            "strong-passphrase-123",
+        )
+        .unwrap();
+        storage.save(&rec, false).unwrap();
+        let revealed: serde_json::Value = serde_json::from_str(
+            &b.reveal_wallet_backup(
+                "testnet".to_owned(),
+                "PassMnemonic".to_owned(),
+                "strong-passphrase-123".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(revealed["kind"], "mnemonic");
+        assert_eq!(revealed["mnemonicPassphrase"], "bip39-extra-pass");
+
+        b.set_app_lock_enabled(true);
+        b.lock_session();
+        assert!(b.is_session_locked());
+        assert!(!b.verify_app_passphrase("wrong-pass".to_owned()).unwrap());
+        assert!(b.verify_app_passphrase("strong-passphrase-123".to_owned()).unwrap());
+        // Critical invariant: read-only verification MUST NOT unlock the session lock gate.
+        assert!(b.is_session_locked());
     }
 
     #[test]

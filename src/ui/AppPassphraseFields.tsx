@@ -22,6 +22,7 @@ export function createAppPassphraseFields() {
 export function AppPassphraseFields(props: {
   fields: ReturnType<typeof createAppPassphraseFields>;
   existing: boolean;
+  disabled?: boolean;
   /** Existing-only fields are used for an existing signer; new protection is always confirmed. */
 }) {
   const f = props.fields;
@@ -31,11 +32,11 @@ export function AppPassphraseFields(props: {
       <FieldInput
         label={t(props.existing ? "accounts.add.currentPassphrase" : "accounts.add.newPassphrase")}
         placeholder={t(props.existing ? "accounts.add.currentPassphrasePlaceholder" : "accounts.add.newPassphrasePlaceholder")}
-        value={f.value()} masked={true} onChange={f.setValue}
+        value={f.value()} masked={true} disabled={props.disabled} onChange={f.setValue}
       />
       <If when={!props.existing}>
         <FieldInput label={t("accounts.add.confirmPassphrase")} placeholder={t("accounts.add.confirmPassphrasePlaceholder")}
-          value={f.confirmation()} masked={true} onChange={(v) => f.confirmation.set(v)} />
+          value={f.confirmation()} masked={true} disabled={props.disabled} onChange={(v) => f.confirmation.set(v)} />
         <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>
           {t("passphrase.policy.recommendation")}
         </Text>
@@ -47,7 +48,7 @@ export function AppPassphraseFields(props: {
         </If>
         <If when={f.value() && !assessment().rejection && !assessment().meetsMinimum}>
           <AppSwitchRow title={t("passphrase.policy.acceptRisk")} subtitle={t("passphrase.policy.shortRisk")}
-            checked={f.shortRiskAccepted()} onChange={(v) => f.shortRiskAccepted.set(v)} />
+            checked={f.shortRiskAccepted()} disabled={props.disabled} onChange={(v) => f.shortRiskAccepted.set(v)} />
         </If>
         <If when={f.confirmation() && f.confirmation() !== f.value()}>
           <Text style={{ color: appTheme().colors.negative }}>{t("accounts.add.import.passphraseMismatch")}</Text>

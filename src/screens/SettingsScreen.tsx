@@ -808,6 +808,10 @@ export function SecuritySettingsPage() {
   const timeoutSheetOpen = signal(false);
   const captureConfirmOpen = signal(false);
   const reprotectOpen = signal(false);
+  const bioUnlockBusy = signal(false);
+  const bioTxDraft = signal<boolean | null>(null);
+  const bioTxPasscode = signal("");
+  const bioTxBusy = signal(false);
   const curPasscode = signal("");
   const newProtection = createAppPassphraseFields();
   const legacy = createLegacyPassphraseFields();
@@ -815,10 +819,15 @@ export function SecuritySettingsPage() {
   const rotationBusy = signal(false);
   const protectedWallets = () => wallets().filter(w => w.protected);
   const clearRotation = () => { curPasscode.set(""); newProtection.reset(); legacy.reset(); legacyMode.set(false); };
-  cleanup(clearRotation);
+  const clearBioTx = () => { bioTxPasscode.set(""); bioTxDraft.set(null); };
+  cleanup(() => { clearRotation(); clearBioTx(); });
   effect(() => {
-    if (lifecycle() === "background") queueMicrotask(() => {
-      if (lifecycle() === "background") { clearRotation(); reprotectOpen.set(false); }
+    const state = lifecycle();
+    if (state !== "active" && !(state === "inactive" && bioUnlockBusy())) queueMicrotask(() => {
+      const latest = lifecycle();
+      if (latest !== "active" && !(latest === "inactive" && bioUnlockBusy())) {
+        clearRotation(); clearBioTx(); reprotectOpen.set(false); captureConfirmOpen.set(false);
+      }
     });
   });
   const secErr = signal<string | null>(null);
@@ -871,8 +880,19 @@ export function SecuritySettingsPage() {
             <AppSwitchRow
               title={t("security.settings.biometric")}
               checked={biometricAppUnlockEnabled()}
+              disabled={bioUnlockBusy() || bioTxBusy() || rotationBusy()}
               last={true}
-              onChange={(checked) => void setBiometricAppUnlockEnabled(checked)}
+              onChange={(checked) => {
+                if (bioUnlockBusy()) return;
+                secErr.set(null);
+                bioUnlockBusy.set(true);
+                void setBiometricAppUnlockEnabled(checked)
+                  .catch((err) => {
+                    if (err && typeof err === "object" && "code" in err && err.code === "session-auth-cancelled") return;
+                    secErr.set(t("security.settings.preferenceError"));
+                  })
+                  .finally(() => bioUnlockBusy.set(false));
+              }}
             />
           </View>
         </View>
@@ -892,8 +912,18 @@ export function SecuritySettingsPage() {
               title={t("settings.bioTxSigning")}
               subtitle={t("settings.bioTxSubtitle")}
               checked={biometricTxSigningEnabled()}
+              disabled={bioTxBusy() || (protectedWallets().length === 0 && !biometricTxSigningEnabled())}
               last={true}
-              onChange={(checked) => void setBiometricTxSigningEnabled(checked)}
+              onChange={(checked) => {
+                if (bioTxBusy()) return;
+                secErr.set(null);
+                if (protectedWallets().length > 0) {
+                  bioTxPasscode.set("");
+                  bioTxDraft.set(checked);
+                } else if (!checked) {
+                  void setBiometricTxSigningEnabled(false).catch((err) => secErr.set(protectionErrorText(err)));
+                }
+              }}
             />
           </View>
         </View>
@@ -929,11 +959,13 @@ export function SecuritySettingsPage() {
                 title={t("privacy.screenCapture")}
                 subtitle={!developerMode() || screenCaptureProtectionEnabled() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
                 checked={!developerMode() || screenCaptureProtectionEnabled()}
+                disabled={!developerMode() || bioUnlockBusy() || bioTxBusy() || rotationBusy()}
                 last={true}
                 onChange={(checked) => {
                   if (!developerMode()) return;
+                  secErr.set(null);
                   if (checked) {
-                    void setScreenCaptureProtection(true);
+                    void setScreenCaptureProtection(true).catch((err) => secErr.set(protectionErrorText(err)));
                   } else {
                     captureConfirmOpen.set(true);
                   }
@@ -964,6 +996,46 @@ export function SecuritySettingsPage() {
         />
       </GroupedCard>
 
+      <If when={secErr() && !reprotectOpen() && bioTxDraft() === null}>
+        {(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}
+      </If>
+
+      <BottomSheet
+        sensitive={true}
+        open={bioTxDraft() !== null}
+        title={t("settings.bioTxSigning")}
+        onClose={() => {
+          if (bioTxBusy()) return;
+          clearBioTx();
+        }}
+      >
+        <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("settings.bioTxSubtitle")}</Text>
+        <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={bioTxPasscode()} masked={true} disabled={bioTxBusy()} onChange={(v) => bioTxPasscode.set(v)} />
+        <If when={secErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
+        <FresnicaButton
+          label={t("common.confirm")}
+          disabled={bioTxBusy() || !bioTxPasscode()}
+          onPress={async () => {
+            const target = bioTxDraft();
+            if (target === null || bioTxBusy() || !bioTxPasscode()) return;
+            secErr.set(null);
+            bioTxBusy.set(true);
+            try {
+              await setBiometricTxSigningEnabled(target, bioTxPasscode());
+              clearBioTx();
+            } catch (err) {
+              bioTxPasscode.set("");
+              if (!(err && typeof err === "object" && "code" in err && err.code === "user-cancel")) {
+                secErr.set(protectionErrorText(err));
+              }
+            } finally {
+              bioTxBusy.set(false);
+            }
+          }}
+        />
+        <FresnicaButton label={t("common.cancel")} variant="secondary" disabled={bioTxBusy()} onPress={clearBioTx} />
+      </BottomSheet>
+
       <BottomSheet
         open={captureConfirmOpen()}
         title={t("settings.captureDisableTitle")}
@@ -977,7 +1049,7 @@ export function SecuritySettingsPage() {
           variant="danger"
           onPress={() => {
             captureConfirmOpen.set(false);
-            void setScreenCaptureProtection(false);
+            void setScreenCaptureProtection(false).catch((err) => secErr.set(protectionErrorText(err)));
           }}
         />
         <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={() => captureConfirmOpen.set(false)} />
@@ -995,12 +1067,12 @@ export function SecuritySettingsPage() {
       >
         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("recovery.changeNote")}</Text>
         <If when={!legacyMode()}>
-          <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={curPasscode()} masked={true} onChange={(v) => curPasscode.set(v)} />
+          <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={curPasscode()} masked={true} disabled={rotationBusy()} onChange={(v) => curPasscode.set(v)} />
         </If>
         <If when={legacyMode()}>
           <LegacyPassphraseFields fields={legacy} wallets={protectedWallets()} />
         </If>
-        <AppPassphraseFields fields={newProtection} existing={false} />
+        <AppPassphraseFields fields={newProtection} existing={false} disabled={rotationBusy()} />
         <If when={protectedWallets().length > 1 && !rotationBusy()}>
           <FresnicaButton label={t(legacyMode() ? "common.cancel" : "security.legacyPassphrases")} variant="secondary" onPress={() => {
             curPasscode.set(""); legacy.reset(); legacyMode.set(!legacyMode());
@@ -1022,6 +1094,7 @@ export function SecuritySettingsPage() {
                 : await reprotectWalletPasscode(curPasscode(), next, confirm, risk);
               if (ok) { clearRotation(); reprotectOpen.set(false); }
             } catch (err) {
+              clearRotation();
               secErr.set(protectionErrorText(err));
             } finally { rotationBusy.set(false); }
           }}

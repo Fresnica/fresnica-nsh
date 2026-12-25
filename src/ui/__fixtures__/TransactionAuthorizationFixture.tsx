@@ -1,6 +1,6 @@
 import { Text, View, mount, signal } from "nsh";
 import { homeStack } from "../../state/navigation";
-import { biometricEnrolledNames, canUseBiometricTxSigning, network, wallets } from "../../state/wallet";
+import { biometricEnrolledNames, biometricTxSigningEnabled, canUseBiometricTxSigning, network, wallets } from "../../state/wallet";
 import { FresnicaButton } from "../components";
 import { bindReviewAuthorization, createTransactionAuthorization, signingReviewContext, TransactionAuthorizationSheet } from "../TransactionAuthorization";
 
@@ -47,7 +47,7 @@ function Fixture() {
       <Text>{outcome()}</Text>
       <Text>{error()}</Text>
       <FresnicaButton label="Confirm fixture" onPress={controls.confirm} />
-      <FresnicaButton label="Enable fixture biometric" onPress={() => biometricEnrolledNames.set([account.name])} />
+      <FresnicaButton label="Enable fixture biometric" onPress={() => { biometricEnrolledNames.set([account.name]); biometricTxSigningEnabled.set(true); }} />
       <FresnicaButton label="Make fixture biometrics unavailable" onPress={() => osBiometricsAvailable.set(false)} />
       <FresnicaButton label="Set fixture lockout" onPress={() => mode.set("lockout")} />
       <FresnicaButton label="Set fixture delay" onPress={() => mode.set("late")} />

@@ -682,6 +682,7 @@ export function AppSwitchRow(props: {
   title: string;
   subtitle?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (value: boolean) => void;
   last?: boolean;
 }) {
@@ -690,9 +691,11 @@ export function AppSwitchRow(props: {
       title={props.title}
       description={props.subtitle}
       checked={props.checked}
+      disabled={props.disabled}
       last={props.last}
       borderBottomColor={appTheme().colors.separatorSubtle}
       onChange={(next) => {
+        if (props.disabled) return;
         hapticLight();
         props.onChange(next);
       }}
@@ -1010,6 +1013,7 @@ export function FieldInput(props: {
   value: string;
   onChange: (value: string) => void;
   masked?: boolean;
+  disabled?: boolean;
   labelAction?: JSX.Element;
 }) {
   const revealed = signal(false);
@@ -1019,7 +1023,10 @@ export function FieldInput(props: {
       placeholder={props.placeholder}
       value={props.value}
       masked={Boolean(props.masked) && !revealed()}
-      onChange={props.onChange}
+      onChange={(v) => {
+        if (props.disabled) return;
+        props.onChange(v);
+      }}
       labelTrailing={
         props.masked || props.labelAction ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

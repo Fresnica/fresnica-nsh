@@ -357,6 +357,7 @@ export interface Sep53SignatureResult {
 export interface RevealedBackup {
   kind: "mnemonic" | "secret";
   mnemonic?: string;
+  mnemonicPassphrase?: string;
   secret?: string;
   index?: number;
   language?: string;

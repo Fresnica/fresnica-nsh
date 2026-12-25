@@ -1,6 +1,6 @@
 // RN -> NSH port of SessionUnlockScreen: opaque, themed fallback; do not
 // mount live wallet content behind the lock screen to imitate native blur.
-import { Image, Scroll, Text, View, effect, lifecycle, signal } from "nsh";
+import { Image, Scroll, Text, View, cleanup, effect, lifecycle, signal } from "nsh";
 import { Button } from "nsh/base";
 import { lockGlass } from "../core/ref/lockGlass";
 import { shouldOfferWalletPassphrase } from "../core/sessionBiometricFallback";
@@ -9,6 +9,7 @@ import {
   appLocked,
   appTheme,
   themeMode,
+  stopSessionBiometrics,
   unlockAppWithBiometrics,
   unlockAppWithPasscode,
   unlockAppWithLegacyPasscodes,
@@ -29,6 +30,8 @@ export function createSessionUnlockInteraction(onUnlocked: () => void) {
   let automaticClaimed = false;
   let epoch = 0;
   let inFlight = false;
+
+  cleanup(() => { stopSessionBiometrics(); });
 
   const closePassphrase = () => {
     passwordVisible.set(false);
@@ -63,6 +66,7 @@ export function createSessionUnlockInteraction(onUnlocked: () => void) {
     const state = lifecycle();
     if (!locked || state === "background") {
       if (!locked) automaticClaimed = false;
+      stopSessionBiometrics();
       epoch += 1;
       const ticket = epoch;
       queueMicrotask(() => {

@@ -1,6 +1,7 @@
 import { exactWallet, type WalletTarget } from "../core/accountManagement";
 import { Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
 import { t } from "../i18n";
+import { recoveryExportText } from "../core/securityPolicy";
 import { FresnicaQr } from "fresnica/native";
 import { MnemonicWordGrid } from "./GeneratedWalletBackup";
 import { activeTab, activatePrimaryTab, homeStack, inspectedWalletName, settingsStack } from "../state/navigation";
@@ -178,15 +179,17 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       materialInView = material;
       revealed.set(true);
       expiryTimer = setTimeout(() => clearRecovery(), 60_000);
-    } catch {
+    } catch (err) {
       revealPasscode.set("");
-      sheetMsg.set(t("passphrase.prompt.incorrect"));
+      const msg = String(err).toLowerCase();
+      const wrongPass = msg.includes("passcode") || msg.includes("passphrase") || msg.includes("decrypt") || msg.includes("incorrect");
+      sheetMsg.set(t(wrongPass ? "passphrase.prompt.incorrect" : "recovery.error"));
     }
   };
   const copyRecoveryMaterial = () => {
     const material = disclosureCurrent();
     if (!material) return;
-    const secret = material.kind === "mnemonic" ? material.mnemonic : material.secret;
+    const secret = recoveryExportText(material);
     if (!secret) return;
     try {
       recoveryCopyStatus.set(false);

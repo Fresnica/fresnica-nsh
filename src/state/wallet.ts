@@ -21,6 +21,7 @@ import type { SubmissionAccount, SubmissionJournalTransport } from "../core/subm
 import { decodeJournal, blockingSubmission, journalRow, type SubmissionJournalRow } from "../core/submission/journal";
 import type { LedgerObservation } from "../core/submission/startPostSubmitReadConvergence";
 import { assertNewProtectionPassphrase } from "../core/ref/newPassphrasePolicy";
+import { createProtectionMutex, DEFAULT_SECURITY_PREFERENCES, isAllowedAutoLockTimeoutSec, securityCodeError } from "../core/securityPolicy";
 import { derivePathPaymentProtection, selectBestPathPaymentQuote } from "../core/ref/quotePolicy";
 import type { PathPaymentQuoteRequest, PathPaymentQuote } from "../core/ref/pathPaymentTypes";
 import type { StellarPaymentAsset } from "../core/ref/stellarTypes";
@@ -287,7 +288,7 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
   return isQuoteFresh(q, fiatCurrency()) ? q : null;
 });
 
-export const biometricTxSigningEnabled = signal<boolean>(true);
+export const biometricTxSigningEnabled = signal<boolean>(DEFAULT_SECURITY_PREFERENCES.biometricTransactionSigning);
 export const remoteDappIconsEnabled = signal<boolean>(true);
 export const externalTokenImagesEnabled = signal<boolean>(true);
 export const externalAccountAvatarsEnabled = signal<boolean>(false);
@@ -1038,8 +1039,13 @@ export async function bootstrapWallet(): Promise<void> {
           hideZero: parsed.homeAssetFilters.hideZero === true,
         });
       }
-      if (typeof parsed.autoLockTimeoutSec === "number" && Number.isFinite(parsed.autoLockTimeoutSec) && parsed.autoLockTimeoutSec >= 0) {
+      if (typeof parsed.autoLockTimeoutSec === "number" && isAllowedAutoLockTimeoutSec(parsed.autoLockTimeoutSec)) {
         autoLockTimeoutSec.set(parsed.autoLockTimeoutSec);
+      }
+      if (typeof parsed.screenCaptureProtectionEnabled === "boolean") {
+        screenCaptureProtectionEnabled.set(developerMode() ? parsed.screenCaptureProtectionEnabled : true);
+      } else {
+        screenCaptureProtectionEnabled.set(true);
       }
       if(parsed.recentDappsByNetwork!==undefined)recentDappsByNetwork.set(normalizeRecents(parsed.recentDappsByNetwork));
       else if(Array.isArray(parsed.recentDappUrls)){
@@ -1058,7 +1064,7 @@ export async function bootstrapWallet(): Promise<void> {
   syncNshTheme();
   privacyShieldCaps.set(getPrivacyShieldCapabilities());
   if (privacyShieldCaps().screenCaptureSupported) {
-    setScreenCaptureProtected(screenCaptureProtectionEnabled());
+    setScreenCaptureProtected(!developerMode() || screenCaptureProtectionEnabled());
   }
   refreshNetworkConfig();
   contacts.set(JSON.parse(b.listContacts()) as ContactRecord[]);
@@ -1107,20 +1113,24 @@ export async function refreshBiometricEnrollments(): Promise<void> {
   if (network() === net && wallets() === list) biometricEnrolledNames.set(enrolled);
 }
 
+const protectionMutex = createProtectionMutex();
+
 export async function enrollWalletBiometrics(passcode: string): Promise<void> {
-  const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  const raw = getBridge().prepareSystemAuthKey(network(), w.name, passcode);
-  await getSecureStore().write({ key: sysAuthKeyName(w.name), value: raw });
-  await getSecureStore().write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
-  await refreshBiometricEnrollments();
-  statusBanner.set(t("wallet.statusBioEnabled", { name: w.name }));
-  logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
+  return protectionMutex.runRegister(async () => {
+    const w = selectedWallet();
+    if (!w) throw new Error(t("wallet.errNoWallet"));
+    const raw = getBridge().prepareSystemAuthKey(network(), w.name, passcode);
+    await getSecureStore().write({ key: sysAuthKeyName(w.name), value: raw });
+    await getSecureStore().write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
+    biometricTxSigningEnabled.set(true);
+    await savePrefs();
+    await refreshBiometricEnrollments();
+    statusBanner.set(t("wallet.statusBioEnabled", { name: w.name }));
+    logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
+  });
 }
 
-export async function revokeWalletBiometrics(walletName?: string): Promise<void> {
-  const target = walletName ?? selectedWallet()?.name;
-  if (!target) return;
+async function revokeWalletBiometricsUnlocked(target: string): Promise<void> {
   try {
     const store = getSecureStore();
     await store.delete({ key: sysAuthReceiptName(target) }).catch(() => {});
@@ -1134,10 +1144,39 @@ export async function revokeWalletBiometrics(walletName?: string): Promise<void>
   logEvent("security", `Revoked system_auth key for ${target}`);
 }
 
+export async function revokeWalletBiometrics(walletName?: string): Promise<void> {
+  const target = walletName ?? selectedWallet()?.name;
+  if (!target) return;
+  return protectionMutex.runRegister(async () => {
+    await revokeWalletBiometricsUnlocked(target);
+  });
+}
+
+async function revokeAllWalletBiometrics(): Promise<void> {
+  return protectionMutex.runRegister(async () => {
+    const names = Array.from(new Set([...wallets().filter(w => w.protected).map(w => w.name), ...biometricEnrolledNames()]));
+    for (const name of names) {
+      await revokeWalletBiometricsUnlocked(name);
+    }
+  });
+}
+
 export function isWalletBiometricEnrolled(walletName?: string): boolean {
   const target = walletName ?? selectedWallet()?.name;
   if (!target) return false;
   return biometricEnrolledNames().includes(target);
+}
+
+export function protectedSignerVerificationIdentity(): string {
+  return wallets()
+    .filter(w => w.protected)
+    .map(w => `${w.name}:${w.address}`)
+    .sort()
+    .join("|");
+}
+
+export function stopSessionBiometrics(): void {
+  void localAuth.stopAuthentication().catch(() => undefined);
 }
 
 export async function unlockAppWithBiometrics(
@@ -1161,14 +1200,105 @@ export async function unlockAppWithBiometrics(
   return "unlocked";
 }
 
+let bioUnlockSettingBusy = false;
 export async function setBiometricAppUnlockEnabled(next: boolean): Promise<void> {
-  biometricAppUnlockEnabled.set(next);
-  await savePrefs();
+  if (bioUnlockSettingBusy) throw securityCodeError("security-setting-busy");
+  if (appLocked() || lifecycle() !== "active") throw securityCodeError("security-setting-retired");
+  bioUnlockSettingBusy = true;
+  try {
+    if (next && !biometricAppUnlockEnabled()) {
+      if (!(await localAuth.canCheckBiometrics())) {
+        throw securityCodeError("session-auth-unavailable");
+      }
+      const ok = await localAuth.authenticate({
+        localizedReason: t("security.settings.biometric"),
+        options: {
+          biometricOnly: true,
+          biometricStrength: "strong",
+          cancelTitle: t("common.cancel"),
+          negativeButton: t("common.cancel"),
+        },
+      });
+      if (!ok) {
+        throw securityCodeError("session-auth-cancelled");
+      }
+      if (appLocked() || lifecycle() !== "active") {
+        throw securityCodeError("security-setting-retired");
+      }
+    }
+    biometricAppUnlockEnabled.set(next);
+    await savePrefs();
+  } finally {
+    bioUnlockSettingBusy = false;
+  }
 }
 
-export async function setBiometricTxSigningEnabled(next: boolean): Promise<void> {
-  biometricTxSigningEnabled.set(next);
-  logEvent("security", `Biometric tx signing -> ${next}`);
+export async function setBiometricTxSigningEnabled(next: boolean, passcode?: string): Promise<void> {
+  if (appLocked() || lifecycle() !== "active") {
+    throw securityCodeError("security-setting-retired");
+  }
+  const needsPass = requiresExistingAppPassphrase();
+  if (next && !needsPass) {
+    throw securityCodeError("protected-signer-required");
+  }
+  const beforeIdentity = protectedSignerVerificationIdentity();
+  if (needsPass) {
+    if (!passcode || !getBridge().verifyAppPassphrase(passcode)) {
+      throw securityCodeError("invalid-passcode");
+    }
+    if (appLocked() || lifecycle() !== "active") {
+      throw securityCodeError("security-setting-retired");
+    }
+    if (protectedSignerVerificationIdentity() !== beforeIdentity) {
+      throw securityCodeError("authorization-context-changed");
+    }
+  }
+  if (next) {
+    if (!(await localAuth.canCheckBiometrics())) {
+      throw securityCodeError("session-auth-unavailable");
+    }
+    const ok = await localAuth.authenticate({
+      localizedReason: t("settings.bioTxSigning"),
+      options: {
+        biometricOnly: true,
+        biometricStrength: "strong",
+        sensitiveTransaction: true,
+        cancelTitle: t("common.cancel"),
+        negativeButton: t("common.cancel"),
+      },
+    });
+    if (!ok) {
+      throw securityCodeError("user-cancel");
+    }
+    if (appLocked() || lifecycle() !== "active") {
+      throw securityCodeError("security-setting-retired");
+    }
+    if (protectedSignerVerificationIdentity() !== beforeIdentity) {
+      throw securityCodeError("authorization-context-changed");
+    }
+    const protectedList = wallets().filter(w => w.protected);
+    if (!protectedList.length || !passcode) {
+      throw securityCodeError("protected-signer-required");
+    }
+    await protectionMutex.runRegister(async () => {
+      const store = getSecureStore();
+      const net = network();
+      const bridge = getBridge();
+      for (const w of protectedList) {
+        const raw = bridge.prepareSystemAuthKey(net, w.name, passcode);
+        await store.write({ key: sysAuthKeyName(w.name), value: raw });
+        await store.write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
+      }
+      biometricTxSigningEnabled.set(true);
+      await savePrefs();
+      await refreshBiometricEnrollments();
+    });
+    logEvent("security", `Biometric tx signing -> true (${protectedList.length} signers enrolled)`);
+    return;
+  }
+  await revokeAllWalletBiometrics();
+  biometricTxSigningEnabled.set(false);
+  logEvent("security", "Biometric tx signing -> false");
   await savePrefs();
 }
 
@@ -1177,7 +1307,7 @@ interface ReviewedBiometricAttempt {
   readonly isCurrent: () => boolean;
 }
 
-async function releaseBiometricUnlockKey(
+async function releaseBiometricUnlockKeyUnlocked(
   reason: string,
   reviewAttempt?: ReviewedBiometricAttempt,
   strongBiometricsOnly = true,
@@ -1248,20 +1378,33 @@ async function releaseBiometricUnlockKey(
   return { walletName: w.name, unlockKeyB64 };
 }
 
+async function withBiometricUnlockKey<T>(
+  reason: string,
+  operation: (ctx: { walletName: string; unlockKeyB64: string }) => Promise<T> | T,
+  reviewAttempt?: ReviewedBiometricAttempt,
+  strongBiometricsOnly = true,
+): Promise<T> {
+  return protectionMutex.runBiometricSign(async () => {
+    const ctx = await releaseBiometricUnlockKeyUnlocked(reason, reviewAttempt, strongBiometricsOnly);
+    return await operation(ctx);
+  });
+}
+
 export async function signSep53WithBiometrics(message: string, attempt: ReviewedBiometricAttempt): Promise<Sep53SignatureResult> {
   const activityScope = currentActivityScope();
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioSignSep53"),attempt);
-  if(attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
-  const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
-  const res = JSON.parse(raw) as Sep53SignatureResult;
-  pushSessionSubmission(activityScope, {
-    id: `sep53-bio-${Date.now()}`,
-    kind: "sep53-biometric",
-    status: "signed-local",
-    summary: "SEP-53 signed",
-    hash: res.signature.slice(0, 20),
-  });
-  return res;
+  return withBiometricUnlockKey(t("wallet.bioSignSep53"), ({ walletName, unlockKeyB64 }) => {
+    if (attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
+    const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
+    const res = JSON.parse(raw) as Sep53SignatureResult;
+    pushSessionSubmission(activityScope, {
+      id: `sep53-bio-${Date.now()}`,
+      kind: "sep53-biometric",
+      status: "signed-local",
+      summary: "SEP-53 signed",
+      hash: res.signature.slice(0, 20),
+    });
+    return res;
+  }, attempt);
 }
 
 export async function submitPaymentWithBiometrics(
@@ -1271,26 +1414,27 @@ export async function submitPaymentWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthPayment"), reviewAttempt);
-  if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
-    throw new Error(t("wallet.errBioCancelled"));
-  }
-  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedPaymentWithSystemAuthKey(
-    network(),
-    prepId,
-    unlockKeyB64,
-  ),prepId);
-  pushSessionSubmission(activityScope, {
-    id: `pay-bio-${Date.now()}`,
-    kind: "payment-biometric",
-    status: res.status??"submitted",
-    summary,
-    hash: res.hash,
-    ledger: res.ledger,
-  });
-  logEvent("tx", `Biometric payment ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
-  reloadWalletScopedState();
-  return res;
+  return withBiometricUnlockKey(t("wallet.bioAuthPayment"), async ({ unlockKeyB64 }) => {
+    if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
+      throw new Error(t("wallet.errBioCancelled"));
+    }
+    const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedPaymentWithSystemAuthKey(
+      network(),
+      prepId,
+      unlockKeyB64,
+    ),prepId);
+    pushSessionSubmission(activityScope, {
+      id: `pay-bio-${Date.now()}`,
+      kind: "payment-biometric",
+      status: res.status??"submitted",
+      summary,
+      hash: res.hash,
+      ledger: res.ledger,
+    });
+    logEvent("tx", `Biometric payment ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
+    reloadWalletScopedState();
+    return res;
+  }, reviewAttempt);
 }
 
 export async function submitTrustlineWithBiometrics(
@@ -1300,24 +1444,25 @@ export async function submitTrustlineWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthTrustline"),reviewAttempt);
-  if(reviewAttempt&&(reviewAttempt.signal.aborted||!reviewAttempt.isCurrent()))throw new Error(t("wallet.errBioCancelled"));
-  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedTrustlineWithSystemAuthKey(
-    network(),
-    prepId,
-    unlockKeyB64,
-  ),prepId);
-  pushSessionSubmission(activityScope, {
-    id: `trust-bio-${Date.now()}`,
-    kind: "trustline-biometric",
-    status: res.status??"submitted",
-    summary,
-    hash: res.hash,
-    ledger: res.ledger,
-  });
-  logEvent("tx", `Biometric trustline ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
-  reloadWalletScopedState();
-  return res;
+  return withBiometricUnlockKey(t("wallet.bioAuthTrustline"), async ({ unlockKeyB64 }) => {
+    if(reviewAttempt&&(reviewAttempt.signal.aborted||!reviewAttempt.isCurrent()))throw new Error(t("wallet.errBioCancelled"));
+    const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedTrustlineWithSystemAuthKey(
+      network(),
+      prepId,
+      unlockKeyB64,
+    ),prepId);
+    pushSessionSubmission(activityScope, {
+      id: `trust-bio-${Date.now()}`,
+      kind: "trustline-biometric",
+      status: res.status??"submitted",
+      summary,
+      hash: res.hash,
+      ledger: res.ledger,
+    });
+    logEvent("tx", `Biometric trustline ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
+    reloadWalletScopedState();
+    return res;
+  }, reviewAttempt);
 }
 
 export async function submitOfferWithBiometrics(
@@ -1327,26 +1472,27 @@ export async function submitOfferWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthOffer"), reviewAttempt);
-  if (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent()) {
-    throw new Error(t("wallet.errBioCancelled"));
-  }
-  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedOfferWithSystemAuthKey(
-    network(),
-    prepId,
-    unlockKeyB64,
-  ),prepId);
-  pushSessionSubmission(activityScope, {
-    id: `offer-bio-${Date.now()}`,
-    kind: "offer-biometric",
-    status: res.status??"submitted",
-    summary,
-    hash: res.hash,
-    ledger: res.ledger,
-  });
-  logEvent("tx", `Biometric offer ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
-  reloadWalletScopedState();
-  return res;
+  return withBiometricUnlockKey(t("wallet.bioAuthOffer"), async ({ unlockKeyB64 }) => {
+    if (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent()) {
+      throw new Error(t("wallet.errBioCancelled"));
+    }
+    const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedOfferWithSystemAuthKey(
+      network(),
+      prepId,
+      unlockKeyB64,
+    ),prepId);
+    pushSessionSubmission(activityScope, {
+      id: `offer-bio-${Date.now()}`,
+      kind: "offer-biometric",
+      status: res.status??"submitted",
+      summary,
+      hash: res.hash,
+      ledger: res.ledger,
+    });
+    logEvent("tx", `Biometric offer ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
+    reloadWalletScopedState();
+    return res;
+  }, reviewAttempt);
 }
 
 export async function submitCustomTxWithBiometrics(
@@ -1357,26 +1503,27 @@ export async function submitCustomTxWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthKind", { kind }), reviewAttempt);
-  if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
-    throw new Error(t("wallet.errBioCancelled"));
-  }
-  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedCustomTxWithSystemAuthKey(
-    network(),
-    prepId,
-    unlockKeyB64,
-  ),prepId);
-  pushSessionSubmission(activityScope, {
-    id: `${kind}-bio-${Date.now()}`,
-    kind: `${kind}-biometric`,
-    status: res.status??"submitted",
-    summary,
-    hash: res.hash,
-    ledger: res.ledger,
-  });
-  logEvent("tx", `Biometric ${kind} ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
-  reloadWalletScopedState();
-  return res;
+  return withBiometricUnlockKey(t("wallet.bioAuthKind", { kind }), async ({ unlockKeyB64 }) => {
+    if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
+      throw new Error(t("wallet.errBioCancelled"));
+    }
+    const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedCustomTxWithSystemAuthKey(
+      network(),
+      prepId,
+      unlockKeyB64,
+    ),prepId);
+    pushSessionSubmission(activityScope, {
+      id: `${kind}-bio-${Date.now()}`,
+      kind: `${kind}-biometric`,
+      status: res.status??"submitted",
+      summary,
+      hash: res.hash,
+      ledger: res.ledger,
+    });
+    logEvent("tx", `Biometric ${kind} ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
+    reloadWalletScopedState();
+    return res;
+  }, reviewAttempt);
 }
 
 export async function signExternalXdrWithBiometrics(
@@ -1384,23 +1531,24 @@ export async function signExternalXdrWithBiometrics(
   summary: string,
 ): Promise<string> {
   const activityScope = currentActivityScope();
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthDapp"));
-  const raw = getBridge().signExternalXdrWithSystemAuthKey(
-    network(),
-    walletName,
-    unlockKeyB64,
-    txXdrB64,
-  );
-  const { signedXdr } = JSON.parse(raw) as { signedXdr: string };
-  pushSessionSubmission(activityScope, {
-    id: `dapp-bio-${Date.now()}`,
-    kind: "dapp-xdr-biometric",
-    status: "signed-local",
-    summary: `dApp XDR signed via biometrics (${summary.slice(0, 32)})`,
-    hash: signedXdr.slice(0, 20),
+  return withBiometricUnlockKey(t("wallet.bioAuthDapp"), ({ walletName, unlockKeyB64 }) => {
+    const raw = getBridge().signExternalXdrWithSystemAuthKey(
+      network(),
+      walletName,
+      unlockKeyB64,
+      txXdrB64,
+    );
+    const { signedXdr } = JSON.parse(raw) as { signedXdr: string };
+    pushSessionSubmission(activityScope, {
+      id: `dapp-bio-${Date.now()}`,
+      kind: "dapp-xdr-biometric",
+      status: "signed-local",
+      summary: `dApp XDR signed via biometrics (${summary.slice(0, 32)})`,
+      hash: signedXdr.slice(0, 20),
+    });
+    logEvent("dapp", "Biometric external XDR signed");
+    return signedXdr;
   });
-  logEvent("dapp", "Biometric external XDR signed");
-  return signedXdr;
 }
 
 export function clearHomeSubModes(): void {
@@ -1482,6 +1630,14 @@ export async function setDiscreet(next: boolean): Promise<void> {
 export async function setDeveloperMode(next: boolean): Promise<void> {
   developerMode.set(next);
   logEvent("settings", `Developer mode -> ${next}`);
+  if (!next) {
+    screenCaptureProtectionEnabled.set(true);
+    const caps = getPrivacyShieldCapabilities();
+    privacyShieldCaps.set(caps);
+    if (caps.screenCaptureSupported) {
+      setScreenCaptureProtected(true);
+    }
+  }
   if (!next && network() === "testnet") {
     await setNetwork("mainnet");
     return;
@@ -1536,7 +1692,10 @@ export async function setHomeAssetFilters(patch: Partial<HomeAssetFilters>): Pro
 }
 
 export async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
-  autoLockTimeoutSec.set(Math.max(0, Math.floor(seconds)));
+  if (!isAllowedAutoLockTimeoutSec(seconds)) {
+    throw securityCodeError("invalid-security-preferences");
+  }
+  autoLockTimeoutSec.set(seconds);
   await savePrefs();
 }
 
@@ -1904,20 +2063,23 @@ export function revealWalletBackup(passcode: string, target?: WalletTarget): Rev
   ) as RevealedBackup;
 }
 
-let appProtectionChanging = false;
 async function changeProtection(
   current: string | readonly (readonly [string, string])[],
   next: string, confirmation: string, shortRiskAccepted: boolean,
 ): Promise<boolean> {
-  if (appProtectionChanging || appLocked()) throw new Error(t("recovery.changeError"));
+  if (appLocked() || protectionMutex.isBusy() || protectionMutex.isAuthenticating()) {
+    throw new Error(t("recovery.changeError"));
+  }
   assertNewProtectionPassphrase(next, shortRiskAccepted);
   if (next !== confirmation) throw new Error(t("accounts.add.import.passphraseMismatch"));
+  if (typeof current === "string" && (!current || next === current)) {
+    throw new Error(t("recovery.changeError"));
+  }
   const inventory = wallets().filter(w => w.protected);
   const enrolled = inventory.filter(w => isWalletBiometricEnrolled(w.name));
   const net = network();
   const initialEpoch = scopeEpoch;
-  appProtectionChanging = true;
-  try {
+  return protectionMutex.runExclusive(async () => {
     const bridge = getBridge();
     // Existing installs may have a biometric entry predating receipt metadata.
     // Record only the non-secret old slot before the native journal is committed.
@@ -1958,7 +2120,7 @@ async function changeProtection(
           for (const old of ["testnet","mainnet"] as const) await store.delete({ key: legacySysAuthKeyName(old, w.name) }).catch(() => {});
         }
       } catch {
-        if (unchanged(w)) await revokeWalletBiometrics(w.name);
+        if (unchanged(w)) await revokeWalletBiometricsUnlocked(w.name);
       }
     }
     reloadWalletScopedState();
@@ -1966,7 +2128,7 @@ async function changeProtection(
     statusBanner.set(t("security.appPassphraseChanged"));
     logEvent("security", "Reprotected all protected signers");
     return true;
-  } finally { appProtectionChanging = false; }
+  });
 }
 export function reprotectWalletPasscode(
   current: string, next: string, confirmation: string, shortRiskAccepted = false,
@@ -2845,19 +3007,20 @@ export async function signAuthEntryWithBiometrics(
   summary: string,
 ): Promise<AuthEntrySignatureResult> {
   const activityScope = currentActivityScope();
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }));
-  const res = JSON.parse(
-    getBridge().signAuthEntryWithSystemAuthKey(network(), walletName, unlockKeyB64, entryXdrB64),
-  ) as AuthEntrySignatureResult;
-  pushSessionSubmission(activityScope, {
-    id: `dapp-auth-${Date.now()}`,
-    kind: "dapp-auth",
-    status: "signed-local",
-    summary,
-    hash: res.signature.slice(0, 20),
+  return withBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }), ({ walletName, unlockKeyB64 }) => {
+    const res = JSON.parse(
+      getBridge().signAuthEntryWithSystemAuthKey(network(), walletName, unlockKeyB64, entryXdrB64),
+    ) as AuthEntrySignatureResult;
+    pushSessionSubmission(activityScope, {
+      id: `dapp-auth-${Date.now()}`,
+      kind: "dapp-auth",
+      status: "signed-local",
+      summary,
+      hash: res.signature.slice(0, 20),
+    });
+    logEvent("dapp", `Biometrically signed Soroban auth entry for ${walletName}`);
+    return res;
   });
-  logEvent("dapp", `Biometrically signed Soroban auth entry for ${walletName}`);
-  return res;
 }
 
 export function signExternalXdr(
@@ -3126,15 +3289,26 @@ export async function clearRecentDappUrls(net:NetworkId=network()):Promise<void>
 export async function setScreenCaptureProtection(enabled: boolean): Promise<void> {
   if (!enabled && !developerMode()) {
     errorBanner.set(t("wallet.errCaptureDevMode"));
-    return;
+    throw securityCodeError("developer-mode-required");
   }
-  screenCaptureProtectionEnabled.set(enabled);
   const caps = getPrivacyShieldCapabilities();
   privacyShieldCaps.set(caps);
-  if (caps.screenCaptureSupported) {
-    setScreenCaptureProtected(enabled);
+  try {
+    if (caps.screenCaptureSupported) {
+      setScreenCaptureProtected(enabled || !developerMode());
+    }
+    if (!enabled && !developerMode()) {
+      throw securityCodeError("developer-mode-required");
+    }
+    screenCaptureProtectionEnabled.set(enabled);
+    await savePrefs();
+  } catch (err) {
+    screenCaptureProtectionEnabled.set(true);
+    if (caps.screenCaptureSupported) {
+      try { setScreenCaptureProtected(true); } catch { /* best-effort rollback */ }
+    }
+    throw err;
   }
-  await savePrefs();
 }
 
 
@@ -3204,16 +3378,20 @@ export async function signReviewedExternalXdrWithBiometrics(
 ): Promise<{ signedXdr: string }> {
   const w = externalSigningWallet(expected);
   // WalletConnect uses strong biometric-only authorization. Preserve the existing WebView policy.
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(
-    t("wallet.bioAuthSummary", { summary }), attempt, expected !== undefined,
+  return withBiometricUnlockKey(
+    t("wallet.bioAuthSummary", { summary }),
+    ({ walletName, unlockKeyB64 }) => {
+      if (!attempt.isCurrent() || attempt.signal.aborted || network() !== w.network ||
+          (expected && walletName !== w.name)) {
+        throw new Error(t("wallet.errBioCancelled"));
+      }
+      return JSON.parse(
+        getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, w.network, walletName, unlockKeyB64, txXdrBase64),
+      ) as { signedXdr: string };
+    },
+    attempt,
+    expected !== undefined,
   );
-  if (!attempt.isCurrent() || attempt.signal.aborted || network() !== w.network ||
-      (expected && walletName !== w.name)) {
-    throw new Error(t("wallet.errBioCancelled"));
-  }
-  return JSON.parse(
-    getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, w.network, walletName, unlockKeyB64, txXdrBase64),
-  ) as { signedXdr: string };
 }
 
 export function prepareAuthEntryReview(entryXdrBase64: string, origin: string): DappTxReviewPacket {
@@ -3242,11 +3420,12 @@ export async function signReviewedAuthEntryWithBiometrics(
   summary: string,
   attempt: ReviewedBiometricAttempt,
 ): Promise<AuthEntrySignatureResult> {
-  const { walletName, unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }),attempt);
-  if(attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
-  return JSON.parse(
-    getBridge().signReviewedAuthEntryWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, entryXdrBase64),
-  ) as AuthEntrySignatureResult;
+  return withBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }), ({ walletName, unlockKeyB64 }) => {
+    if(attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
+    return JSON.parse(
+      getBridge().signReviewedAuthEntryWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, entryXdrBase64),
+    ) as AuthEntrySignatureResult;
+  }, attempt);
 }
 
 export async function fetchRecommendedFee(): Promise<number> {
@@ -3306,14 +3485,17 @@ export async function submitFeeBump(
         net, prep.walletName, source, prep.prepId, auth.passphrase,
       ));
     }
-    const { unlockKeyB64 } = await releaseBiometricUnlockKey(
-      t("activity.feeBumpTitle"), auth.attempt,
+    return await withBiometricUnlockKey(
+      t("activity.feeBumpTitle"),
+      async ({ unlockKeyB64 }) => {
+        ensureScope();
+        if (!auth.attempt.isCurrent() || auth.attempt.signal.aborted) throw new Error(t("wallet.errBioCancelled"));
+        return await journaledSubmit({network:net,account:source},()=>getBridge().submitFeeBumpWithSystemAuthKey(
+          net, prep.walletName, source, prep.prepId, unlockKeyB64,
+        ));
+      },
+      auth.attempt,
     );
-    ensureScope();
-    if (!auth.attempt.isCurrent() || auth.attempt.signal.aborted) throw new Error(t("wallet.errBioCancelled"));
-    return await journaledSubmit({network:net,account:source},()=>getBridge().submitFeeBumpWithSystemAuthKey(
-      net, prep.walletName, source, prep.prepId, unlockKeyB64,
-    ));
   } finally {
     if (network() === net) reloadSubmissionJournal(net);
   }
