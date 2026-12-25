@@ -321,3 +321,28 @@ pub(crate) fn navigate(view_id: i64, action: &str, url: &str) {
         .map(drop)
     });
 }
+
+pub(crate) fn deliver_notification(origin: &str, title: &str, body: &str, expires_at_ms: i64) -> bool {
+    let ctx_raw = ndk_context::android_context().context() as jobject;
+    nsh::with_env(|env| {
+        let ctx = unsafe { JObject::from_raw(ctx_raw) };
+        let cls = load_class(env, &ctx)?;
+        let j_origin = env.new_string(origin)?;
+        let j_title = env.new_string(title)?;
+        let j_body = env.new_string(body)?;
+        env.call_static_method(
+            &cls,
+            "showNotification",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Z",
+            &[
+                JValue::Object(&ctx),
+                JValue::Object(&j_origin),
+                JValue::Object(&j_title),
+                JValue::Object(&j_body),
+                JValue::Long(expires_at_ms as jlong),
+            ],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}

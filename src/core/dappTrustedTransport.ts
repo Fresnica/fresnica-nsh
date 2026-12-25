@@ -54,6 +54,11 @@ export function getNativeTrustedDappTransport(): NativeTrustedDappTransport | un
   }
 
   return {
+    notification: {
+      now: () => TrustedWebViewNative.monotonicNowMs(),
+      show: (origin: string, title: string, body: string, expiresAt: number): boolean =>
+        TrustedWebViewNative.deliverNotification(origin, title, body, expiresAt),
+    },
     verifyNativeEvent(event: unknown): TrustedDappMessage | undefined {
       if (!event || typeof event !== "object") return undefined;
       const e = event as RawTrustedWebViewEvent;

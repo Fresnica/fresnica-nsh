@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [package.metadata.nsh.android]
 libraries = ["android/nsh-trusted-webview.aar", "android/webkit-1.14.0.aar"]
+permissions = ["android.permission.POST_NOTIFICATIONS"]
 
 [dependencies]
 log = "0.4"

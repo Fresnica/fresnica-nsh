@@ -1156,6 +1156,7 @@ test("32. dappBridgeScript extracts strict HTTPS origins and injects Freighter m
 
 test("33. DappDiscoverScreen never substitutes curated directory and custom HTTPS browser opens compact menu", async () => {
   const app = await open("./App.tsx");
+  await app.setNetworkState({ kind: "none" });
   await app.press("Watch an address");
   await app.type("Account label", "DappWallet");
   await app.type("Public address (G...)", WATCH_ADDRESS);

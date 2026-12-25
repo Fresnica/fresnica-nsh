@@ -20,6 +20,9 @@ struct Inner {
     available: bool,
     monotonic_ms: i64,
     tables: HashMap<i64, LeaseTable>,
+    notifications_enabled: bool,
+    next_notification_at_ms: i64,
+    delivered_notifications: Vec<(String, String, String, i64)>,
 }
 
 #[derive(Clone, Default)]
@@ -33,6 +36,9 @@ impl Default for Inner {
             available: false,
             monotonic_ms: 1000,
             tables: HashMap::new(),
+            notifications_enabled: true,
+            next_notification_at_ms: 0,
+            delivered_notifications: Vec::new(),
         }
     }
 }
@@ -79,6 +85,42 @@ impl FakeTransport {
             .tables
             .get_mut(&view_id)
             .is_some_and(|t| t.reply(lease_id, expected_gen as u64, expected_origin, payload))
+    }
+
+    pub(crate) fn deliver_notification(
+        &self,
+        origin: &str,
+        title: &str,
+        body: &str,
+        expires_at_ms: i64,
+    ) -> bool {
+        let Some(canonical) = crate::lease::canonical_https_origin(origin) else {
+            return false;
+        };
+        if title.trim().is_empty()
+            || title.len() > 64
+            || body.trim().is_empty()
+            || body.len() > 256
+        {
+            return false;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.available || !guard.notifications_enabled {
+            return false;
+        }
+        let now = guard.monotonic_ms;
+        let remaining = expires_at_ms - now;
+        if remaining <= 0 || remaining > 5_000 || now < guard.next_notification_at_ms {
+            return false;
+        }
+        guard.next_notification_at_ms = now + 10_000;
+        guard.delivered_notifications.push((
+            canonical,
+            title.to_owned(),
+            body.to_owned(),
+            expires_at_ms,
+        ));
+        true
     }
 
     pub(crate) fn retire(&self, view_id: i64) {
@@ -154,6 +196,20 @@ impl Fake for FakeTransport {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
+                Ok(JsonValue::Array(list))
+            }
+            "setNotificationsEnabled" => {
+                guard.notifications_enabled = args.first().and_then(JsonValue::as_bool).unwrap_or(true);
+                Ok(JsonValue::Bool(guard.notifications_enabled))
+            }
+            "deliveredNotifications" => {
+                let list = guard
+                    .delivered_notifications
+                    .iter()
+                    .map(|(o, t, b, e)| {
+                        serde_json::json!({ "origin": o, "title": t, "body": b, "expiresAt": e })
+                    })
+                    .collect::<Vec<_>>();
                 Ok(JsonValue::Array(list))
             }
             _ => Err(format!("unknown fake method: {method}")),

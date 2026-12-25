@@ -1,15 +1,22 @@
 package nsh.webview;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -54,8 +61,20 @@ import java.util.function.BiConsumer;
 public final class TrustedWebViewBox {
     private static final String TAG = "FresnicaTrustedWebView";
     private static final String JS_OBJECT_NAME = "__fresnicaTrusted";
+    private static final String NOTIFICATION_CHANNEL_ID = "dapp_local";
+    private static final String NOTIFICATION_TAG = "dapp-local";
     private static final int MAX_LEASES = 128;
     private static final int MAX_MESSAGE_BYTES = 65536;
+    private static final Object NOTIFY_LOCK = new Object();
+    private static long nextNotificationAtMs = 0L;
+
+    /** Read-only monotonic clock metadata matching ref-mobile RNCWebView$FresnicaNotificationClock. Never a message bridge. */
+    public static final class FresnicaNotificationClock {
+        @JavascriptInterface
+        public double now() {
+            return (double) SystemClock.elapsedRealtime();
+        }
+    }
 
     private static final class Lease {
         final String leaseId;
@@ -100,6 +119,7 @@ public final class TrustedWebViewBox {
         this.webView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        this.webView.addJavascriptInterface(new FresnicaNotificationClock(), "FresnicaNotificationClock");
         this.container.addView(this.webView);
 
         WebSettings settings = this.webView.getSettings();
@@ -216,6 +236,90 @@ public final class TrustedWebViewBox {
 
     public static long monotonicNowMs() {
         return SystemClock.elapsedRealtime();
+    }
+
+    private static Activity unwrapActivity(Context ctx) {
+        Context cur = ctx;
+        int depth = 0;
+        while (cur instanceof ContextWrapper && depth < 8) {
+            if (cur instanceof Activity) return (Activity) cur;
+            cur = ((ContextWrapper) cur).getBaseContext();
+            depth++;
+        }
+        return (cur instanceof Activity) ? (Activity) cur : null;
+    }
+
+    /**
+     * Delivers a local OS notification for a verified, user-approved dApp request,
+     * mirroring ref-mobile DappNotificationModule.kt (5s monotonic window, 10s rate limit,
+     * foreground/focus gate, VISIBILITY_SECRET, exact re-check before notify).
+     */
+    public static boolean showNotification(
+            Context context,
+            String origin,
+            String title,
+            String body,
+            long expiresAtMs) {
+        if (context == null || origin == null || title == null || body == null) return false;
+        String canonicalOrigin = canonicalHttpsOrigin(Uri.parse(origin));
+        if (canonicalOrigin == null) return false;
+        String trimmedTitle = title.trim();
+        String trimmedBody = body.trim();
+        if (trimmedTitle.isEmpty() || title.length() > 64 || trimmedBody.isEmpty() || body.length() > 256) {
+            return false;
+        }
+        Activity activity = unwrapActivity(context);
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !activity.hasWindowFocus()) {
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long remainingMs = expiresAtMs - now;
+        if (remainingMs <= 0L || remainingMs > 5_000L) {
+            return false;
+        }
+        synchronized (NOTIFY_LOCK) {
+            if (now < nextNotificationAtMs) {
+                return false;
+            }
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return false;
+            try {
+                if (!manager.areNotificationsEnabled()) return false;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                            NOTIFICATION_CHANNEL_ID,
+                            "dApp Notifications",
+                            NotificationManager.IMPORTANCE_DEFAULT);
+                    manager.createNotificationChannel(ch);
+                    NotificationChannel live = manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID);
+                    if (live != null && live.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                        return false;
+                    }
+                }
+                Notification.Builder builder = new Notification.Builder(context, NOTIFICATION_CHANNEL_ID);
+                Notification notification = builder
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setSubText(canonicalOrigin)
+                        .setVisibility(Notification.VISIBILITY_SECRET)
+                        .setOnlyAlertOnce(true)
+                        .build();
+                if (activity.isFinishing() || activity.isDestroyed() || !activity.hasWindowFocus()) {
+                    return false;
+                }
+                if (SystemClock.elapsedRealtime() >= expiresAtMs) {
+                    return false;
+                }
+                manager.notify(NOTIFICATION_TAG, 1, notification);
+                nextNotificationAtMs = SystemClock.elapsedRealtime() + 10_000L;
+                Log.i(TAG, "dappNotification delivered origin=" + canonicalOrigin);
+                return true;
+            } catch (RuntimeException e) {
+                Log.w(TAG, "dappNotification failed: " + e.getMessage());
+                return false;
+            }
+        }
     }
 
     public View view() {

@@ -23,6 +23,12 @@ import { createDappBackNavigation } from "../core/dappBackNavigation";
 import { createDappSigningLifetime } from "../core/dappSigningLifetime";
 import { createDappNotificationOwner, type NotificationReview } from "../core/dappNotificationOwner";
 import { getNativeTrustedDappTransport, readTrustedDappMessage, replyTrustedDappMessage, type TrustedDappMessage } from "../core/dappTrustedTransport";
+import {
+  mapTrustlineSubmitToDappCompletion,
+  reviewMatchesRequestedTrustline,
+  validateDappClassicAsset,
+  validateDappContractId,
+} from "../core/dappAssetAdapter";
 import { TrustedWebView, TrustedWebViewNative } from "nsh-trusted-webview";
 import {
   DAPP_BROWSER_BACKGROUND_SAMPLE,
@@ -84,7 +90,11 @@ import {
   inspectExternalXdr,
   prepareAuthEntryReview,
   prepareDappTxReview,
+  prepareTrustlineOp,
   preflightDappTx,
+  submitTrustlineOp,
+  submitTrustlineWithBiometrics,
+  trackContractToken,
   signReviewedAuthEntry,
   signReviewedAuthEntryWithBiometrics,
   signReviewedExternalXdr,
@@ -913,7 +923,7 @@ interface PendingPermissionUi {
 }
 
 interface PendingSignUi {
-  kind: "transaction" | "message" | "authorization";
+  kind: "transaction" | "message" | "authorization" | "track-contract" | "add-asset";
   target: TrustedDappMessage;
   deadline: number;
   origin: string;
@@ -938,6 +948,18 @@ interface PendingSignUi {
   };
   message?: string;
   encoding?: "base64" | "hex";
+  contractId?: string;
+  assetRequest?: {
+    code: string;
+    issuer: string;
+    canonicalAsset: string;
+    resultContractId: string;
+    prepId?: string;
+    feeXlm?: string;
+    limit?: string | null;
+    clawbackEnabled?: boolean | null;
+    loading: boolean;
+  };
 }
 
 export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserChrome | null) => void }) {
@@ -1295,11 +1317,86 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
       }
       return;
     }
-    // No mutation for advanced requests lacking the reviewed domain adapter.
-    // A native-proven document gets the reference typed asset error; legacy
-    // untrusted WebView messages cannot reach this branch or receive a reply.
+    if (decision.kind === "track-contract") {
+      signError.set(null);
+      dappPasscode.set("");
+      txPreflightWarnings.set([]);
+      txPreflightNote.set("");
+      txReviewPacket.set(null);
+      const cid = validateDappContractId(decision.contractId);
+      if (!cid || !selectedWallet()) {
+        const reply = session?.finishSign({ status: "failed", error: "asset-failed" });
+        if (reply) sendReply(reply, target);
+        return;
+      }
+      startSign({
+        kind: "track-contract",
+        target,
+        deadline: Math.min(target.deadlineMonotonicMs, performance.now() + 120_000),
+        origin: decision.origin,
+        contractId: cid,
+      });
+      return;
+    }
+    if (decision.kind === "add-asset") {
+      signError.set(null);
+      dappPasscode.set("");
+      txPreflightWarnings.set([]);
+      txPreflightNote.set("");
+      txReviewPacket.set(null);
+      const w = selectedWallet();
+      const validated = validateDappClassicAsset(decision.code, decision.issuer, decision.contractId);
+      if (!w || isReadOnlyWallet(w) || !validated) {
+        const reply = session?.finishSign({ status: "failed", error: "asset-failed" });
+        if (reply) sendReply(reply, target);
+        return;
+      }
+      const request: PendingSignUi = {
+        kind: "add-asset",
+        target,
+        deadline: Math.min(target.deadlineMonotonicMs, performance.now() + 120_000),
+        origin: decision.origin,
+        assetRequest: {
+          code: validated.code,
+          issuer: validated.issuer,
+          canonicalAsset: validated.canonicalAsset,
+          resultContractId: validated.resultContractId,
+          loading: true,
+        },
+      };
+      startSign(request);
+      const { stillCurrent, sendCompletion } = captureSigning(request);
+      void prepareTrustlineOp(validated.canonicalAsset, "add", "").then((prepared) => {
+        if (!stillCurrent()) return;
+        if (!prepared.prepId || !reviewMatchesRequestedTrustline(prepared.review, validated)) {
+          sendCompletion({ status: "failed", error: "asset-failed" });
+          retirePendingSign();
+          return;
+        }
+        const updated: PendingSignUi = {
+          ...request,
+          assetRequest: {
+            code: validated.code,
+            issuer: validated.issuer,
+            canonicalAsset: validated.canonicalAsset,
+            resultContractId: validated.resultContractId,
+            prepId: prepared.prepId,
+            feeXlm: prepared.review.feeXlm,
+            limit: prepared.review.limit,
+            clawbackEnabled: prepared.review.clawbackEnabled,
+            loading: false,
+          },
+        };
+        pendingSign.set(updated);
+      }).catch(() => {
+        if (!stillCurrent()) return;
+        sendCompletion({ status: "failed", error: "asset-failed" });
+        retirePendingSign();
+      });
+      return;
+    }
     const reply = session?.finishSign({ status: "failed", error: "asset-failed" });
-    if (reply) sendReply(reply,target);
+    if (reply) sendReply(reply, target);
   };
 
   const handleWebViewMessage = (event: unknown) => {
@@ -1432,12 +1529,33 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     if (session) connectedFlag.set(session.isReadConnected());
   };
 
-  const handleApproveSign = () => {
+  const handleApproveSign = async () => {
     const req = pendingSign();
     const w = selectedWallet();
     if (!req || !w || signBusy()) return;
     const { stillCurrent, sendCompletion } = captureSigning(req);
     if (!stillCurrent()) return;
+    if (req.kind === "track-contract" && req.contractId) {
+      signBusy.set(true);
+      signError.set(null);
+      try {
+        const rec = await trackContractToken(req.contractId);
+        if (!stillCurrent()) return;
+        if (rec.contractId === req.contractId) {
+          sendCompletion({ status: "asset-added", contractId: rec.contractId });
+        } else {
+          sendCompletion({ status: "failed", error: "asset-failed" });
+        }
+        retirePendingSign();
+      } catch (err) {
+        if (stillCurrent()) {
+          signError.set(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (stillCurrent()) signBusy.set(false);
+      }
+      return;
+    }
     if (isReadOnlyWallet(w)) {
       signError.set(t("dapps.sign.readOnlyBlocked"));
       return;
@@ -1470,6 +1588,18 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         }
         const res = signReviewedAuthEntry(pkt.reviewId, pass, req.authEntryXdr);
         sendCompletion({ status: "authorization-signed", signature: res.signature, signerAddress: res.signerAddress });
+      } else if (req.kind === "add-asset" && req.assetRequest) {
+        if (req.assetRequest.loading || !req.assetRequest.prepId) {
+          signError.set(t("dapps.sign.reviewExpired"));
+          return;
+        }
+        const res = await submitTrustlineOp(
+          req.assetRequest.prepId,
+          pass,
+          `Add ${req.assetRequest.code}`,
+        );
+        if (!stillCurrent()) return;
+        sendCompletion(mapTrustlineSubmitToDappCompletion(res, req.assetRequest.resultContractId));
       }
       if (stillCurrent()) retirePendingSign();
     } catch (err) {
@@ -1514,6 +1644,18 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         const summary = req.authDecoded?.functionName ? `Auth ${req.authDecoded.functionName}` : req.origin;
         const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary, attempt);
         sendCompletion({ status: "authorization-signed", signature: res.signature, signerAddress: res.signerAddress });
+      } else if (req.kind === "add-asset" && req.assetRequest) {
+        if (req.assetRequest.loading || !req.assetRequest.prepId) {
+          signError.set(t("dapps.sign.reviewExpired"));
+          return;
+        }
+        const res = await submitTrustlineWithBiometrics(
+          req.assetRequest.prepId,
+          `Add ${req.assetRequest.code}`,
+          attempt,
+        );
+        if (!attempt.isCurrent()) return;
+        sendCompletion(mapTrustlineSubmitToDappCompletion(res, req.assetRequest.resultContractId));
       }
       if (attempt.isCurrent()) retirePendingSign();
     } catch (err) {
@@ -2100,7 +2242,11 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
             ? t("dapps.sign.txTitle")
             : pendingSign()?.kind === "authorization"
               ? t("dapps.sign.authTitle")
-              : t("dapps.sign.msgTitle")
+              : pendingSign()?.kind === "track-contract"
+                ? t("dapps.contract.title")
+                : pendingSign()?.kind === "add-asset"
+                  ? t("home.addAsset")
+                  : t("dapps.sign.msgTitle")
         }
         onClose={handleRejectSign}
       >
@@ -2115,7 +2261,11 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
                       : t("dapps.sign.txDetails")
                     : req().kind === "authorization"
                       ? t("dapps.sign.authDetails")
-                      : t("dapps.sign.msgDetails")
+                      : req().kind === "track-contract"
+                        ? t("dapps.contract.title")
+                        : req().kind === "add-asset"
+                          ? t("home.addAsset")
+                          : t("dapps.sign.msgDetails")
                 }
                 rows={
                   req().kind === "transaction"
@@ -2166,25 +2316,52 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
                             ? [{ label: t("dapps.sign.expiresLedger"), value: String(req().authDecoded!.signatureExpirationLedger) }]
                             : []),
                         ]
-                      : [
-                          { label: t("dapps.sign.origin"), value: req().origin },
-                          { label: t("dapps.network"), value: networkDisplayLabel(network()) },
-                          {
-                            label: t("dapps.account"),
-                            value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
-                          },
-                          { label: t("dapps.sign.message"), value: req().message ?? "" },
-                        ]
+                      : req().kind === "track-contract"
+                        ? [
+                            { label: t("dapps.sign.origin"), value: req().origin },
+                            { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                            {
+                              label: t("dapps.account"),
+                              value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
+                            },
+                            { label: t("dapps.sign.contract"), value: shortAddress(req().contractId ?? "") },
+                          ]
+                        : req().kind === "add-asset"
+                          ? [
+                              { label: t("dapps.sign.origin"), value: req().origin },
+                              { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                              {
+                                label: t("dapps.account"),
+                                value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
+                              },
+                              { label: t("assets.code"), value: req().assetRequest?.code ?? "" },
+                              { label: t("assets.issuer"), value: shortAddress(req().assetRequest?.issuer ?? "") },
+                              {
+                                label: t("common.fee"),
+                                value: req().assetRequest?.loading
+                                  ? t("common.loading")
+                                  : `${req().assetRequest?.feeXlm ?? "0.00001"} XLM`,
+                              },
+                            ]
+                          : [
+                              { label: t("dapps.sign.origin"), value: req().origin },
+                              { label: t("dapps.network"), value: networkDisplayLabel(network()) },
+                              {
+                                label: t("dapps.account"),
+                                value: `${walletDisplayName(selectedWallet())} (${shortAddress(selectedWallet()?.address ?? "")})`,
+                              },
+                              { label: t("dapps.sign.message"), value: req().message ?? "" },
+                            ]
                 }
               />
 
-              <If when={isReadOnlyWallet(selectedWallet())}>
+              <If when={req().kind !== "track-contract" && isReadOnlyWallet(selectedWallet())}>
                 <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
                   {t("dapps.sign.readOnlyBlocked")}
                 </Text>
               </If>
 
-              <If when={!isReadOnlyWallet(selectedWallet())}>
+              <If when={req().kind !== "track-contract" && !isReadOnlyWallet(selectedWallet())}>
                 <FieldInput
                   label={t("dapps.sign.passcode")}
                   placeholder={t("common.enterWalletPasscode")}
@@ -2213,15 +2390,22 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
 
               <View style={{ gap: 8 }}>
                 <FresnicaButton
-                  label={t("dapps.sign.approve")}
-                  disabled={signBusy() || isReadOnlyWallet(selectedWallet())}
-                  onPress={handleApproveSign}
+                  label={req().kind === "track-contract" ? t("dapps.contract.confirm") : t("dapps.sign.approve")}
+                  disabled={
+                    signBusy() ||
+                    (req().kind !== "track-contract" && isReadOnlyWallet(selectedWallet())) ||
+                    (req().kind === "add-asset" && Boolean(req().assetRequest?.loading || !req().assetRequest?.prepId))
+                  }
+                  onPress={() => void handleApproveSign()}
                 />
-                <If when={canUseBiometricTxSigning() && !isReadOnlyWallet(selectedWallet())}>
+                <If when={req().kind !== "track-contract" && canUseBiometricTxSigning() && !isReadOnlyWallet(selectedWallet())}>
                   <FresnicaButton
                     label={t("dapps.sign.biometric")}
                     variant="secondary"
-                    disabled={signBusy()}
+                    disabled={
+                      signBusy() ||
+                      (req().kind === "add-asset" && Boolean(req().assetRequest?.loading || !req().assetRequest?.prepId))
+                    }
                     onPress={() => void handleApproveSignBio()}
                   />
                 </If>

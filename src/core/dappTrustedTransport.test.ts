@@ -125,3 +125,52 @@ test("TrustedWebViewNative fake enforces main-frame, canonical HTTPS, one-shot r
     await app.fake("nsh-trusted-webview/transport", "setAvailable", [false]);
   }
 });
+
+test("TrustedWebViewNative notification port enforces 5s monotonic window, 10s cooldown, strict HTTPS, and enabled gate", async () => {
+  const app = await open("../../App.tsx");
+  try {
+    await app.fake("nsh-trusted-webview/transport", "setAvailable", [true]);
+    await app.fake("nsh-trusted-webview/transport", "setMonotonicMs", [20_000]);
+    await app.fake("nsh-trusted-webview/transport", "setNotificationsEnabled", [true]);
+
+    const transport = getNativeTrustedDappTransport();
+    expect(transport?.notification).toBeDefined();
+    const notif = transport!.notification!;
+    expect(notif.now()).toBe(20_000);
+
+    // Reject expired, >5s window, non-HTTPS, blank/overlong text
+    expect(notif.show("https://mainnet.blend.capital", "Title", "Body", 20_000)).toBe(false);
+    expect(notif.show("https://mainnet.blend.capital", "Title", "Body", 25_001)).toBe(false);
+    expect(notif.show("http://mainnet.blend.capital", "Title", "Body", 24_000)).toBe(false);
+    expect(notif.show("https://mainnet.blend.capital", "   ", "Body", 24_000)).toBe(false);
+    expect(notif.show("https://mainnet.blend.capital", "A".repeat(65), "Body", 24_000)).toBe(false);
+
+    // Valid delivery inside 5s monotonic window succeeds
+    expect(notif.show("https://Mainnet.Blend.Capital:443", "Order filled", "10 USDC swapped", 24_500)).toBe(true);
+
+    // 10s cooldown rejects immediate second notification
+    await app.fake("nsh-trusted-webview/transport", "setMonotonicMs", [25_000]);
+    expect(notif.show("https://mainnet.blend.capital", "Second", "Too soon", 29_000)).toBe(false);
+
+    // After 10s cooldown, disabled OS notifications fail closed
+    await app.fake("nsh-trusted-webview/transport", "setMonotonicMs", [31_000]);
+    await app.fake("nsh-trusted-webview/transport", "setNotificationsEnabled", [false]);
+    expect(notif.show("https://mainnet.blend.capital", "Blocked", "OS disabled", 35_000)).toBe(false);
+
+    // Re-enabled after cooldown delivers second notification
+    await app.fake("nsh-trusted-webview/transport", "setNotificationsEnabled", [true]);
+    expect(notif.show("https://mainnet.blend.capital", "Ready", "Position updated", 35_000)).toBe(true);
+
+    const delivered = (await app.fake("nsh-trusted-webview/transport", "deliveredNotifications", [])) as Array<{
+      origin: string;
+      title: string;
+      body: string;
+    }>;
+    expect(delivered.length).toBe(2);
+    expect(delivered[0].origin).toBe("https://mainnet.blend.capital");
+    expect(delivered[0].title).toBe("Order filled");
+    expect(delivered[1].title).toBe("Ready");
+  } finally {
+    await app.fake("nsh-trusted-webview/transport", "setAvailable", [false]);
+  }
+});

@@ -198,8 +198,8 @@
     {
       "ref": "src/app/navigation/createDappAssetRequest.ts",
       "status": "ADAPTED",
-      "target": "App.tsx",
-      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+      "target": "src/core/dappAssetAdapter.ts",
+      "note": "Wired into DappScreen via ext/nsh-trusted-webview with explicit native review, trustline preparation, and one-shot reply delivery"
     },
     {
       "ref": "src/app/navigation/createDappAuthorizationSigner.ts",
@@ -210,8 +210,8 @@
     {
       "ref": "src/app/navigation/createDappContractTracking.ts",
       "status": "ADAPTED",
-      "target": "App.tsx",
-      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+      "target": "src/core/dappAssetAdapter.ts",
+      "note": "Wired into DappScreen via ext/nsh-trusted-webview with explicit native review, trustline preparation, and one-shot reply delivery"
     },
     {
       "ref": "src/app/navigation/createDappTransactionSigner.ts",
@@ -696,8 +696,8 @@
     {
       "ref": "src/capabilities/dapp-interaction/dappAssetRequest.ts",
       "status": "ADAPTED",
-      "target": "src/state/wallet.ts",
-      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+      "target": "src/core/dappAssetAdapter.ts",
+      "note": "Wired into DappScreen via ext/nsh-trusted-webview with explicit native review, trustline preparation, and one-shot reply delivery"
     },
     {
       "ref": "src/capabilities/dapp-interaction/dappAuthorizationSigner.ts",
@@ -720,8 +720,8 @@
     {
       "ref": "src/capabilities/dapp-interaction/dappContractTracking.ts",
       "status": "ADAPTED",
-      "target": "src/state/wallet.ts",
-      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+      "target": "src/core/dappAssetAdapter.ts",
+      "note": "Wired into DappScreen via ext/nsh-trusted-webview with explicit native review, trustline preparation, and one-shot reply delivery"
     },
     {
       "ref": "src/capabilities/dapp-interaction/dappFeeBumpReview.ts",
@@ -2539,7 +2539,7 @@
       "ref": "src/platform/dapp-browser/dappNotification.ts",
       "status": "ADAPTED",
       "target": "ext/nsh-trusted-webview/src/lib.rs",
-      "note": "Android implemented via ext/nsh-trusted-webview (androidx.webkit 1.14.0 WebMessageListener + one-shot JavaScriptReplyProxy + SystemClock.elapsedRealtime()); iOS WKScriptMessageHandlerWithReply remains Pending iOS device acceptance"
+      "note": "Android OS delivery implemented via ext/nsh-trusted-webview TrustedWebViewBox.showNotification (5s monotonic window, 10s rate limit, VISIBILITY_SECRET); iOS pending"
     },
     {
       "ref": "src/platform/dapp-browser/freighterInjection.ts",

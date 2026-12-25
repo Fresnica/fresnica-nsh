@@ -24,6 +24,9 @@ mod platform {
     }
     pub(crate) fn retire(_: i64) {}
     pub(crate) fn navigate(_: i64, _: &str, _: &str) {}
+    pub(crate) fn deliver_notification(_: &str, _: &str, _: &str, _: i64) -> bool {
+        false
+    }
 }
 
 /// Trusted native WebView transport controls and document lease verification.
@@ -83,6 +86,20 @@ impl TrustedWebViewNative {
     pub fn navigate(view_id: i64, action: String, url: String) {
         if fake::installed().is_none() {
             platform::navigate(view_id, &action, &url);
+        }
+    }
+
+    /// Delivers a local OS notification for a verified dApp request within its 5s monotonic
+    /// deadline and 10s rate limit. Returns false on expiry, cooldown, background, or denial.
+    pub fn deliver_notification(
+        origin: String,
+        title: String,
+        body: String,
+        expires_at_ms: i64,
+    ) -> bool {
+        match fake::installed() {
+            Some(f) => f.deliver_notification(&origin, &title, &body, expires_at_ms),
+            None => platform::deliver_notification(&origin, &title, &body, expires_at_ms),
         }
     }
 }

@@ -85,6 +85,8 @@ export function buildNshFreighterInjectionScript(): string {
     '  stellar.platform = "desktop";',
     '  stellar.wallet = "fresnica";',
     '  stellar.bridgeVersion = "1";',
+    "  var clock = window.FresnicaNotificationClock;",
+    '  if (clock && typeof clock.now === "function") stellar.notificationNow = function() { return clock.now(); };',
     "  window.stellar = stellar;",
     // Forward Freighter postMessage envelopes to NSH native host
     '  window.addEventListener("message", function(event) {',
