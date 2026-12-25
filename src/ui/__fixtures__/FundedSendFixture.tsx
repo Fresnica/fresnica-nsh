@@ -26,7 +26,8 @@ function Fixture() {
     stopAccountEffects(){return true;},retireLedgerReads(){return true;},
     async fetchSendAvailability(net,wallet,source,asset){
       if(heldAvailability)await new Promise<void>(resolve=>availabilityResolvers.push(resolve));
-      return JSON.stringify({network:net,walletName:wallet,source,asset,fallback:creditOnly?"USD:"+other:null,maxAmount:creditOnly&&asset==="XLM"?"0":wallet==="Alternate synthetic"?"78.99999":"48.99999",
+      const fallback=creditOnly && wallet!=="Alternate synthetic" && asset==="XLM";
+      return JSON.stringify({network:net,walletName:wallet,source,asset,fallback:fallback?"USD:"+other:null,maxAmount:fallback?"0":wallet==="Alternate synthetic"?"78.99999":"48.99999",
         canPayFee:true,feeStroops:100,baseReserveStroops:5_000_000,fetchedAtMs:Date.now()});
     },
     async checkRequestPayer(_net,wallet){

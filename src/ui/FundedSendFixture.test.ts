@@ -102,3 +102,26 @@ test("A late credit default never reinterprets an XLM amount",async()=>{
   expect(app.texts()).not.toContain("USD");
   expect(app.texts()).toContain("Available: 0");
 });
+
+for(const draft of ["automatic","typed","pinned"]){
+  test("Send payer switch respects "+draft+" credit selection",async()=>{
+    const app=await open("./__fixtures__/FundedSendFixture.tsx",{clock:{},height:2400,width:390});
+    await app.press("Open funded Send");await app.clock!.fastForward(1000);
+    await app.press("Only credit available");await app.press("Fixture switch node");
+    await app.clock!.fastForward(1000);
+    expect(app.texts()).toContain("USD");
+    if(draft==="typed")await app.type("Amount","2");
+    if(draft==="pinned"){
+      await app.press("Select asset");
+      await app.press("Done");
+    }
+    await app.press("Fixture switch account");await app.clock!.fastForward(1000);
+    expect(app.texts()).toContain("Fixture selected Alternate synthetic");
+    expect(app.texts()).toContain("Available: 78.99999");
+    expect(app.value("Amount")).toBe(draft==="typed"?"2":"");
+    if(draft==="automatic"){
+      expect(app.texts()).not.toContain("USD");
+      expect(app.texts()).toContain("XLM");
+    }else expect(app.texts()).toContain("USD");
+  });
+}

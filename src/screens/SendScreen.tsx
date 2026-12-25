@@ -141,7 +141,18 @@ export function SendScreen() {
     return sendLedgerReadable()&&value.key===readKey()&&value.status==="ready"&&lifecycle()==="active"?value.value:undefined;
   };
   const isChecking=()=>availability().key!==readKey()||availability().status==="loading";
+  // A fallback belongs to the payer that supplied it. Restart at native
+  // only for a blank automatic draft, never for a request or manual choice.
+  let automaticPayer="";
   const refreshAvailability=async(fillMax=false)=>{
+    const payer=JSON.stringify([network(),selectedWallet()?.address]);
+    if(!assetPinned && !fillMax && !amount() && selectedWallet() && payer!==automaticPayer){
+      automaticPayer=payer;
+      if(paymentAsset()!=="XLM"){
+        paymentAsset.set("XLM");
+        return;
+      }
+    }
     const key=readKey(),asset=paymentAsset().trim(),startAmount=amount();
     const attempt=++availabilityAttempt;
     const current=()=>!disposed&&sendLedgerReadable()&&attempt===availabilityAttempt&&key===readKey()&&lifecycle()==="active";

@@ -23,6 +23,7 @@ public final class PrivacyShieldHelper {
                 try {
                     Window w = activity.getWindow();
                     if (w == null) return;
+                    watchClipboardFocus(w.getDecorView());
                     if (enabled) {
                         w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                     } else {
@@ -37,6 +38,23 @@ public final class PrivacyShieldHelper {
     }
 
     private static String owned;
+    // Only retain the application context. A failed read while unfocused
+    // cannot tell an empty clipboard from a still-owned sensitive clip.
+    private static Context pendingClear;
+    private static final android.view.ViewTreeObserver.OnWindowFocusChangeListener focusListener =
+            focused -> { if (focused) retryPendingClear(); };
+
+    static void watchClipboardFocus(android.view.View view) {
+        android.view.ViewTreeObserver observer = view.getViewTreeObserver();
+        if (!observer.isAlive()) return;
+        observer.removeOnWindowFocusChangeListener(focusListener);
+        observer.addOnWindowFocusChangeListener(focusListener);
+    }
+
+    private static synchronized void retryPendingClear() {
+        if (pendingClear != null) clearSensitiveClipboard(pendingClear);
+    }
+
     private static final android.os.Handler timer = new android.os.Handler(android.os.Looper.getMainLooper());
 
     public static synchronized boolean copySensitiveText(final Context context, final String text) {
@@ -49,6 +67,7 @@ public final class PrivacyShieldHelper {
         extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
         clip.getDescription().setExtras(extras);
         cm.setPrimaryClip(clip);
+        pendingClear = null;
         owned = token;
         timer.postDelayed(() -> expire(context, token), 30000);
         return true;
@@ -60,6 +79,7 @@ public final class PrivacyShieldHelper {
 
     public static synchronized boolean clearSensitiveClipboard(Context context) {
         if (owned == null) return false;
+        pendingClear = context.getApplicationContext();
         try {
             ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) return false;
@@ -69,6 +89,7 @@ public final class PrivacyShieldHelper {
                 if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
                 else cm.setPrimaryClip(ClipData.newPlainText("", ""));
             }
+            pendingClear = null;
             owned = null;
             return true;
         } catch (RuntimeException denied) {
