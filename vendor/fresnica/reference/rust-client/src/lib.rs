@@ -58,7 +58,7 @@ pub use dex::{
     OfferRequest, OfferReview, OfferReviewDetails, OfferSide, OpenOffer, OpenOffersSnapshot,
     market_read_path, OrderBookLevel, OrderBookSnapshot, PairTrade, PairTradesSnapshot, PreparedOffer, TradeCandle,
 };
-pub use history_state::{HistoryAsset, HistoryOperation, HistoryOperationKind, HistoryTrustAsset};
+pub use history_state::{parse_horizon_timestamp,HistoryAsset, HistoryOperation, HistoryOperationKind, HistoryTrustAsset};
 pub use horizon_gateway::{
     balance_asset_label, operation_summary, HorizonGateway, LedgerParameters, SubmissionError,
     MAINNET_HORIZON_URL, TESTNET_HORIZON_URL,

@@ -172,6 +172,7 @@ export interface PaymentReview {
   feeXlm: string;
   network: string;
   memo?: string | null;
+  memoType?:PaymentMemoType;memoValue?:string|null;
 }
 
 export interface TrustlineReview {
@@ -183,6 +184,7 @@ export interface TrustlineReview {
 }
 
 export interface OfferReview {
+  openOffer?:OpenOfferRecord;
   source: string;
   expiresAtUnixSeconds: number | null;
   action: string;
@@ -193,6 +195,7 @@ export interface OfferReview {
 }
 
 export interface OpenOfferRecord {
+  seller?:string;price_n?:number;price_d?:number;lastModifiedLedger?:number;
   offerId: string;
   selling: string;
   buying: string;
@@ -264,6 +267,7 @@ export interface ContractInterfaceInfo {
 }
 
 export interface ContactRecord {
+  memo_type?:PaymentMemoType;
   name: string;
   address: string;
   memo?: string | null;
@@ -380,6 +384,8 @@ export interface SwapQuoteResult {
 }
 
 export interface ClaimableBalanceRecord {
+  claimant?:string;ledgerTime?:string;
+  risk?: "SAFE"|"SUSPECT"|"SPAM";riskFlags?: import("./core/ref/claimableRecords").ClaimableRecord["riskFlags"];
   id: string;
   asset: string;
   amount: string;
@@ -414,6 +420,7 @@ export interface DappTxPreflightResult {
 }
 
 export interface CustomTxReview {
+  balanceId?:string;id?:string;asset?:string;amount?:string;sponsor?:string|null;predicate?:unknown;
   source?: string;
   expiresAtUnixSeconds?: number | null;
   operation: string;

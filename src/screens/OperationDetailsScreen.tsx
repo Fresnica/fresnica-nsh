@@ -1,15 +1,19 @@
 // Full-page OperationDetailsScreen aligned 1:1 with ref-mobile/src/features/activity/OperationDetailsScreen.tsx
-import { Clipboard, Scroll, Text, View, type JSX } from "nsh";
+import { Clipboard, Scroll, Text, View, computed, effect, cleanup, lifecycle, signal, type JSX } from "nsh";
 import { t } from "../i18n";
-import { activityStack, openDappInBrowser, selectedOperation } from "../state/navigation";
+import { activeTab, activityStack, openDappInBrowser, selectedOperation } from "../state/navigation";
+import {selectionScope} from "../core/history/operationSelection";
+import type {HistoryDetailResult} from "../core/history/historyWindow";
+import {toHistoryEntry} from "../core/historyDisplayVisibility";
+import {activityEntryPresentation} from "../core/ref/activityList";
+import {historyDetailRows,historyDetailWarnings} from "../core/history/detailRows";
 import { transactionExplorerUrl } from "../core/ref/transactionExplorer";
 import {
   appTheme,
-  balanceLoading,
+  ledgerReadScopeKey,ledgerReadRevision,loadHistoryOperationDetails,selectedWallet,
   contacts,
   formatDisplayAmount,
   network,
-  refreshHorizon,
   shortAddress,
   statusBanner,
   wallets,
@@ -23,7 +27,7 @@ import {
   StatusPill,
   StickyBottomBar,
   SubpageHeader,
-  TokenAvatar,
+  StateView,
 } from "../ui/components";
 
 function resolveParticipant(addr?: string | null): string {
@@ -70,126 +74,72 @@ function OpRow(props: { label: string; value: string; mono?: boolean; trailing?:
 }
 
 export function OperationDetailsScreen() {
-  return (
-    <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
-      <SubpageHeader
-        title={t("activity.details")}
-        onBack={() => {
-          selectedOperation.set(null);
-          activityStack.pop();
-        }}
-        trailing={
-          <IconButton
-            icon="refreshCw"
-            size={18}
-            color={balanceLoading() ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary}
-            accessibilityLabel={t("common.refresh")}
-            onPress={() => void refreshHorizon({ force: true })}
-          />
-        }
-      />
-
-      <If when={selectedOperation()}>
-        {(op) => {
-          const assetId = () => op().asset || "XLM";
-          const assetCode = () => assetId().split(":")[0] || "XLM";
-          const explorerUrl = () => {
-            const netId = network() === "mainnet" ? "stellar-mainnet" : "stellar-testnet";
-            return transactionExplorerUrl(netId, op().txHash);
-          };
-
-          return (
-            <View style={{ flex: 1 }}>
-              <Scroll style={{ flex: 1 }}>
-                <View style={{ padding: 16, paddingBottom: 24, gap: 18 }}>
-                  {/* Centered Operation Hero */}
-                  <View style={{ alignItems: "center", paddingTop: 14, paddingBottom: 10, gap: 8 }}>
-                    <If
-                      when={Boolean(op().amount)}
-                      else={
-                        <View
-                          style={{
-                            width: 56,
-                            height: 56,
-                            borderRadius: 16,
-                            backgroundColor: appTheme().colors.surfaceMuted,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <AppIcon name="arrowLeftRight" size={26} color={appTheme().colors.actionPrimary} />
-                        </View>
-                      }
-                    >
-                      <TokenAvatar identity={assetId()} size={56} />
-                    </If>
-                    <If when={op().amount}>
-                      {(amt) => (
-                        <Text style={{ fontSize: 28, lineHeight: 34, fontWeight: "800", color: appTheme().colors.textPrimary }}>
-                          {formatDisplayAmount(amt())} {assetCode()}
-                        </Text>
-                      )}
-                    </If>
-                    <Text style={{ fontSize: 15, fontWeight: "600", color: appTheme().colors.textSecondary }}>
-                      {op().summary}
-                    </Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <StatusPill label={op().type} tone="primary" />
-                      <Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>
-                        {op().createdAt}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <GroupedCard>
-                    <OpRow label={t("activity.type")} value={op().type} />
-                    <If when={Boolean(op().from)}>
-                      <OpRow label={t("activity.from")} value={resolveParticipant(op().from)} />
-                    </If>
-                    <If when={Boolean(op().to)}>
-                      <OpRow label={t("activity.to")} value={resolveParticipant(op().to)} />
-                    </If>
-                    <If when={Boolean(op().amount)}>
-                      <OpRow label={t("common.amount")} value={`${formatDisplayAmount(op().amount!)} ${assetCode()}`} />
-                    </If>
-                    <OpRow label={t("activity.timestamp")} value={op().createdAt} />
-                    <OpRow label={t("activity.opId")} value={op().operationId} mono={true} />
-                    <OpRow
-                      label={t("activity.txHash")}
-                      value={shortAddress(op().txHash)}
-                      mono={true}
-                      trailing={<CopyAddressButton address={op().txHash} label={t("activity.copyTxHash")} />}
-                      last={true}
-                    />
-                  </GroupedCard>
-                </View>
-              </Scroll>
-
-              <StickyBottomBar>
-                <If when={Boolean(explorerUrl())}>
-                  <FresnicaButton
-                    label={t("activity.viewExplorer")}
-                    icon="globe"
-                    onPress={() => {
-                      const url = explorerUrl();
-                      if (url) openDappInBrowser(url);
-                    }}
-                  />
-                </If>
-                <FresnicaButton
-                  label={t("activity.copyTxHash")}
-                  variant="secondary"
-                  icon="copy"
-                  onPress={() => {
-                    void Clipboard.writeText(op().txHash);
-                    statusBanner.set(t("activity.copiedTxHash"));
-                  }}
-                />
-              </StickyBottomBar>
+  const detail=signal<HistoryDetailResult|null>(null);
+  const loading=signal(false),failed=signal(false);
+  let generation=0;
+  const scoped=()=>selectionScope()===ledgerReadScopeKey()&&Boolean(selectedWallet());
+  const current=()=>scoped()&&activeTab()==="activity"&&lifecycle()==="active"&&activityStack.routes().at(-1)==="operation-details";
+  const refresh=async()=>{
+    const op=selectedOperation(),scope=selectionScope();
+    if(!op||!current())return;
+    const version=++generation;
+    loading.set(true);failed.set(false);
+    const valid=()=>generation===version&&current()&&selectedOperation()?.operationId===op.operationId&&selectionScope()===scope;
+    try{const result=await loadHistoryOperationDetails(op.operationId);if(valid())detail.set(result);}
+    catch{if(valid())failed.set(true);}
+    finally{if(valid())loading.set(false);}
+  };
+  let key="";
+  effect(()=>{
+    const scope=ledgerReadScopeKey(),op=selectedOperation();ledgerReadRevision();lifecycle();activeTab();activityStack.routes();
+    const next=scope+":"+op?.operationId;
+    if(next!==key){generation++;key=next;detail.set(op&&scoped()?{status:"ready",operation:op,fromCache:true}:null);failed.set(false);loading.set(false);}
+    if(current())queueMicrotask(()=>void refresh());
+    else {generation++;loading.set(false);}
+  });
+  cleanup(()=>{generation++;});
+  const visible=computed(()=>scoped()?detail():null);
+  const op=computed(()=>{const d=visible();return d?.status==="ready"?d.operation:null;});
+  const entry=computed(()=>op()?toHistoryEntry(op()!,selectedWallet()?.address??""):null);
+  const rows=computed(()=>entry()?historyDetailRows(entry()!,t,formatDisplayAmount).map((r,i)=>({...r,id:String(i)})):[]);
+  const warnings=computed(()=>entry()?historyDetailWarnings(entry()!,t):[]);
+  const status=()=>op()?.entry?.successful===true?"successful":op()?.entry?.successful===false?"failed":"unknown";
+  const explorer=()=>op()?transactionExplorerUrl(network()==="mainnet"?"stellar-mainnet":"stellar-testnet",op()!.txHash):null;
+  return <View style={{flex:1,backgroundColor:appTheme().colors.background}}>
+    <SubpageHeader title={t("activity.details")} onBack={()=>{generation++;selectionScope.set(null);selectedOperation.set(null);activityStack.pop();}}
+      trailing={<IconButton icon="refreshCw" size={18} color={loading()?appTheme().colors.actionPrimary:appTheme().colors.textSecondary}
+        accessibilityLabel={t("activity.detail.refresh")} onPress={()=>void refresh()}/>}/>
+    <If when={entry()} else={<View style={{padding:16,gap:12}}>
+      <StateView title={t(!scoped()||visible()?.status==="not-associated"?"activity.detail.notAssociatedTitle":visible()?.status==="not-found"?"activity.detail.notFoundTitle":visible()?.status==="unsupported-account"?"activity.detail.unsupportedAccountTitle":failed()?"activity.detail.errorTitle":"activity.state.loadingTitle")} message={t(!scoped()||visible()?.status==="not-associated"?"activity.detail.notAssociatedMessage":visible()?.status==="not-found"?"activity.detail.notFoundMessage":visible()?.status==="unsupported-account"?"activity.detail.unsupportedAccountMessage":failed()?"activity.detail.errorMessage":"activity.detail.loadingMessage")}/>
+      <If when={failed()&&scoped()}><FresnicaButton label={t("common.refresh")} onPress={()=>void refresh()}/></If>
+    </View>}>
+      {e=><View style={{flex:1}}>
+        <Scroll style={{flex:1}}>
+          <View style={{padding:16,paddingBottom:24,gap:14}}>
+            <View style={{alignItems:"center",gap:8,paddingVertical:14}}>
+              <AppIcon name={status()==="failed"?"circleAlert":"arrowLeftRight"} size={34} color={appTheme().colors.actionPrimary}/>
+              <Text style={{fontSize:20,fontWeight:"700",textAlign:"center",color:appTheme().colors.textPrimary}}>{activityEntryPresentation(e(),t,formatDisplayAmount).title}</Text>
+              <If when={e().kind!=="failed"&&activityEntryPresentation(e(),t,formatDisplayAmount).primary}><Text style={{fontSize:16,textAlign:"center",fontWeight:"600",color:appTheme().colors.textPrimary}}>{activityEntryPresentation(e(),t,formatDisplayAmount).primary}</Text></If>
+              <StatusPill label={t(`activity.detail.status.${status()}`)} tone="primary"/>
+              <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{new Date(e().occurredAt).toLocaleString()}</Text>
             </View>
-          );
-        }}
-      </If>
-    </View>
-  );
+            <If when={failed()||loading()||visible()?.status==="ready"&&(visible() as {fromCache?:boolean}).fromCache}>
+              <Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{t(failed()?"activity.detail.cache.degraded":loading()?"activity.detail.cache.revalidating":"activity.detail.cache.cachedTitle")}</Text>
+            </If>
+            <GroupedCard>
+              <Each of={rows()} key={row=>row.id}>
+                {row=><OpRow label={row().label} value={row().identifier?shortAddress(row().value):row().value} mono={row().identifier} trailing={row().identifier?<CopyAddressButton address={row().value} label={t("common.copy")}/>:undefined}/>}
+              </Each>
+              <OpRow label={t("activity.txHash")} value={shortAddress(e().transactionHash)} mono={true} trailing={<CopyAddressButton address={e().transactionHash} label={t("activity.copyTxHash")}/>} last={true}/>
+            </GroupedCard>
+            <Each of={warnings()} key={w=>w}>{warning=><Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{warning()}</Text>}</Each>
+          </View>
+        </Scroll>
+        <StickyBottomBar>
+          <If when={Boolean(explorer())}><FresnicaButton label={t("activity.viewExplorer")} icon="globe" onPress={()=>{const url=explorer();if(url)openDappInBrowser(url);}}/></If>
+          <FresnicaButton label={t("activity.copyTxHash")} variant="secondary" icon="copy" onPress={()=>{const h=op()?.txHash;if(h){void Clipboard.writeText(h);statusBanner.set(t("activity.copiedTxHash"));}}}/>
+        </StickyBottomBar>
+      </View>}
+    </If>
+  </View>;
 }

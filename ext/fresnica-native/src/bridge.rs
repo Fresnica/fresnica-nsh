@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use fresnica_client::contacts::ContactStore;
+use fresnica_client::contacts::{ContactStore,resolve_destination_typed};
 use fresnica_client::wallet::{
     attach_mnemonic_record, attach_secret_record, create_mnemonic_record, detach_signer_record,
     import_mnemonic_record, import_secret_record, import_watch_record, reveal_record,
@@ -13,7 +13,7 @@ use fresnica_client::wallet::{
 };
 use fresnica_client::{
     build_single_operation_envelope, classic_transaction_expiry, format_stroops, prepare_system_auth_enrollment, system_auth_slot,
-    resolve_destination, sign_sep53_message_with_system_auth, FresnicaClient, HistoryOperation,
+    sign_sep53_message_with_system_auth, FresnicaClient, HistoryOperation,
     HistoryOperationKind, HorizonGateway, NetworkProfile, OfferRequest, OfferReviewDetails,
     OfferSide, PaymentMemo, PreparedOffer, PreparedPayment, PreparedTrustline,
     SystemAuthRelease, SystemAuthUnlockProvider, TrustlineAction, TrustlineRequest, WalletRecord,
@@ -57,6 +57,7 @@ enum PreparedOp {
         wallet_name: String,
         unsigned_xdr: Vec<u8>,
         swap_deadline: Option<SwapDeadline>,
+        claim_review:Option<serde_json::Value>,
     },
 }
 
@@ -295,6 +296,21 @@ impl BridgeInner {
         if let Some(payload)=cache {self.dapp_store.set_cache(&lease.key(),payload)?;}
         Ok(())
     }
+    fn cached_market_snapshot(&self,network:&str,name:&str,resource:&str)->Result<Option<serde_json::Value>,String>{
+        let _reads=self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.lock_gate.ensure_unlocked()?;
+        let wallet=WalletStorage::new(&self.home)?.load(name.trim())?;
+        if wallet.metadata.get("hidden").and_then(|v|v.as_bool())==Some(true){return Err("node-read-request".into());}
+        let lease=crate::ledger_read::Lease{network:network.into(),name:wallet.name,address:wallet.address,
+            endpoint:self.active_ledger_endpoint(network)?,resource:resource.into(),generation:0,request:0};
+        let mut value=self.dapp_store.get_cache(&lease.key())?.and_then(|v|serde_json::from_str::<serde_json::Value>(&v).ok())
+            .filter(|v|v["fetchedAtMs"].as_u64().is_some());
+        if let Some(v)=&mut value{
+            v["fromCache"]=json!(true);
+            if resource=="claimable"&&self.dapp_store.get_cache(&claimable_discovery_key(&lease))?.as_deref()==Some("true"){v["everSeen"]=json!(true);}
+        }
+        Ok(value)
+    }
     fn retire_reads(&self)->Result<(),String>{
         self.ledger_reads.lock().map_err(|_|"node-read-unavailable")?.retire();Ok(())
     }
@@ -428,6 +444,30 @@ impl BridgeInner {
 
 struct SubmissionScope{
     protection:u64,ledger:u64,network:String,name:String,address:String,endpoint:String,
+}
+fn set_wallet_hidden_checked(inner:&BridgeInner,network:Option<&str>,name:&str,expected:Option<&str>,hidden:bool)->Result<String,String>{
+    let _protection=inner.protection_gate.lock().map_err(|_|"protection-busy")?;
+    let mut reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+    inner.lock_gate.ensure_unlocked()?;
+    let storage=WalletStorage::new(&inner.home)?;
+    let mut record=storage.load(name.trim())?;
+    let available=|w:&WalletRecord,net:&str|w.address.starts_with('G')||w.network==net;
+    if expected.is_some_and(|addr|addr!=record.address)||network.is_some_and(|net|!["mainnet","testnet"].contains(&net)||!available(&record,net)){
+        return Err("account-hide-target-changed".into());
+    }
+    let visible=|w:&WalletRecord|w.metadata.get("hidden").and_then(|v|v.as_bool())!=Some(true);
+    if hidden==!visible(&record){return serde_json::to_string(&wallet_to_json(&record)).map_err(|e|e.to_string());}
+    if hidden{
+        let others=storage.list()?;
+        for net in ["mainnet","testnet"]{
+            if available(&record,net)&&!others.iter().any(|w|w.name!=record.name&&visible(w)&&available(w,net)){
+                return Err("account-hide-requires-visible-account".into());
+            }
+        }
+    }
+    record.metadata.insert("hidden".into(),json!(hidden));
+    storage.save(&record,true)?;reads.retire();
+    serde_json::to_string(&wallet_to_json(&record)).map_err(|e|e.to_string())
 }
 struct ActiveSubmit<'a> { inner: &'a BridgeInner, address: String }
 impl Drop for ActiveSubmit<'_> {
@@ -973,6 +1013,89 @@ fn history_entry_json(op: &HistoryOperation, account_address: &str) -> serde_jso
     obj
 }
 
+fn claimable_discovery_key(lease:&crate::ledger_read::Lease)->String{
+    // Discovery is account/network scoped as in RN; it is only a sticky
+    // boolean, never a substitute for a node-scoped balance snapshot.
+    let mut marker=lease.clone();marker.endpoint="claimable-discovery".into();marker.resource="claimable-ever-seen".into();marker.key()
+}
+fn fetch_market_snapshot(inner:&BridgeInner,lease:&crate::ledger_read::Lease,claimable:bool)->Result<serde_json::Value,String>{
+    let rows=crate::market_read::fetch_complete(lease,claimable,||inner.finish_ledger_read(lease,None))?;
+    let fetched=crate::store::now_unix_ms();
+    let reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+    inner.validate_ledger_lease(&reads,lease)?;
+    let payload=if claimable{
+        let prior=inner.dapp_store.get_cache(&lease.key())?.and_then(|v|serde_json::from_str::<serde_json::Value>(&v).ok());
+        let marker=claimable_discovery_key(lease);
+        let seen=inner.dapp_store.get_cache(&marker)?.as_deref()==Some("true")||!rows.is_empty()||
+            prior.as_ref().is_some_and(|v|v["everSeen"]==true||v["balances"].as_array().is_some_and(|a|!a.is_empty()));
+        if seen{inner.dapp_store.set_cache(&marker,"true")?;}
+        json!({"balances":rows,"fromCache":false,"fetchedAtMs":fetched,"everSeen":seen})
+    }else{json!({"offers":rows,"fromCache":false,"fetchedAtMs":fetched})};
+    inner.dapp_store.set_cache(&lease.key(),&payload.to_string())?;Ok(payload)
+}
+fn history_payload(lease:&crate::ledger_read::Lease,exists:bool,raw:&[serde_json::Value],fetched:u64)->serde_json::Value{
+    let ops=raw.iter().map(HistoryOperation::from_horizon).map(|op|format_history_op(&op,&lease.address)).collect::<Vec<_>>();
+    json!({"exists":exists,"fromCache":false,"operations":ops,"rawRecords":raw,
+      "primaryEndpoint":lease.endpoint,"servedEndpoint":lease.endpoint,"failoverUsed":false,"fetchedAtMs":fetched})
+}
+fn begin_history_page(inner:&BridgeInner,network:&str,name:&str,cursor:&str)->Result<crate::ledger_read::Lease,String>{
+    if !cursor.is_empty()&&!crate::history_read::safe_cursor(cursor){return Err("node-read-request".into());}
+    let lease=inner.begin_ledger_read(network,name,"history")?;
+    let mut reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+    inner.validate_ledger_lease(&reads,&lease)?;
+    if cursor.is_empty(){
+        // Legacy head-only cache is still displayable but cannot prove an
+        // overlap or donate a persisted cursor to this new native window.
+        let base=inner.dapp_store.get_cache(&lease.key())?
+            .and_then(|v|serde_json::from_str::<serde_json::Value>(&v).ok())
+            .and_then(|v|v["rawRecords"].as_array().filter(|v|v.len()<=crate::history_read::HISTORY_CACHE_LIMIT).cloned())
+            .unwrap_or_default();
+        let previous=reads.history.remove(&lease.key());
+        reads.history.insert(lease.key(),crate::history_read::HistoryWindow::new(lease.request,base).with_previous(previous));
+    }else if !reads.history.get(&lease.key()).is_some_and(|w|w.allows(cursor)){return Err("history-repeated-or-retired-cursor".into());}
+    Ok(lease)
+}
+fn fetch_history_page_inner(inner:&BridgeInner,lease:&crate::ledger_read::Lease,limit:u32,cursor:&str)->Result<String,String>{
+    if !(1..=200).contains(&limit){return Err("node-read-request".into());}
+    let limit=limit as usize;
+    let query=format!("/accounts/{}/operations?include_failed=true&join=transactions&order=desc&limit={limit}{}",lease.address,
+        if cursor.is_empty(){String::new()}else{format!("&cursor={}",crate::history_read::encode(cursor))});
+    let value=crate::ledger_read::read_json(&lease.endpoint,&query,std::time::Duration::from_secs(10)).map_err(|e|e.bridge_error())?;
+    let (exists,raw)=match value{
+        Some(v)=>(true,crate::ledger_read::records(&v,limit).map_err(|e|e.bridge_error())?.iter().map(crate::history_read::project).collect::<Result<Vec<_>,_>>()?),
+        None=>{
+            // Horizon operations 404 alone cannot classify an account inactive.
+            inner.finish_ledger_read(lease,None)?;
+            let account=crate::ledger_read::read_json(&lease.endpoint,&format!("/accounts/{}",lease.address),std::time::Duration::from_secs(10)).map_err(|e|e.bridge_error())?;
+            match account{
+                None=>(false,vec![]),
+                Some(v) if v["account_id"].as_str()==Some(lease.address.as_str())=>return Err("node-read-request".into()),
+                _=>return Err("node-read-protocol".into()),
+            }
+        }
+    };
+    let next=if raw.len()==limit{Some(raw.last().and_then(|r|r["paging_token"].as_str()).ok_or("node-read-protocol")?.to_owned())}else{None};
+    let fetched=crate::store::now_unix_ms();
+    let mut reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+    inner.validate_ledger_lease(&reads,lease)?;
+    let window=reads.history.get_mut(&lease.key()).ok_or("node-read-superseded")?;
+    window.accept(cursor,raw.clone(),next.clone(),exists,fetched)?;
+    if let Some((active,head_time,rows))=window.cache_rows(){
+        let snapshot=history_payload(lease,active,&rows,head_time).to_string();
+        inner.dapp_store.set_cache(&lease.key(),&snapshot)?;
+    }
+    let mut page=history_payload(lease,exists,&raw,fetched);page["nextCursor"]=json!(next);
+    if let Some(continuation)=window.continuation_cursor(){page["continuationCursor"]=json!(continuation);}
+    Ok(page.to_string())
+}
+fn read_history_detail(lease:&crate::ledger_read::Lease,id:&str)->Result<Option<serde_json::Value>,String>{
+    let value=crate::ledger_read::read_json(&lease.endpoint,&format!("/operations/{}?join=transactions",crate::history_read::encode(id)),std::time::Duration::from_secs(10)).map_err(|e|e.bridge_error())?;
+    let Some(raw)=value else{return Ok(None);};
+    let row=crate::history_read::project(&raw)?;
+    if row["id"].as_str()!=Some(id){return Err("node-read-protocol".into());}
+    Ok(Some(row))
+}
+
 fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json::Value {
     let summary = match &op.kind {
         HistoryOperationKind::Payment {
@@ -990,8 +1113,8 @@ fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json
                 "Payment {} {} ({} -> {})",
                 amt,
                 code,
-                from.as_deref().map(|s| &s[..s.len().min(6)]).unwrap_or("?"),
-                to.as_deref().map(|s| &s[..s.len().min(6)]).unwrap_or("?")
+                from.as_deref().map(|s| s.get(..s.len().min(6)).unwrap_or("?")).unwrap_or("?"),
+                to.as_deref().map(|s| s.get(..s.len().min(6)).unwrap_or("?")).unwrap_or("?")
             )
         }
         HistoryOperationKind::CreateAccount {
@@ -1003,14 +1126,14 @@ fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json
             starting_balance.as_deref().unwrap_or("?"),
             account
                 .as_deref()
-                .map(|s| &s[..s.len().min(8)])
+                .map(|s| s.get(..s.len().min(8)).unwrap_or("?"))
                 .unwrap_or("?")
         ),
         HistoryOperationKind::ChangeTrust { asset, limit } => {
             let label = match asset {
                 fresnica_client::HistoryTrustAsset::Classic(a) => a.identity(),
                 fresnica_client::HistoryTrustAsset::LiquidityPool { liquidity_pool_id } => {
-                    format!("LP:{}..", &liquidity_pool_id[..liquidity_pool_id.len().min(8)])
+                    format!("LP:{}..", liquidity_pool_id.get(..liquidity_pool_id.len().min(8)).unwrap_or("?"))
                 }
                 fresnica_client::HistoryTrustAsset::Unknown => "asset".to_owned(),
             };
@@ -1070,7 +1193,7 @@ fn format_history_op(op: &HistoryOperation, account_address: &str) -> serde_json
         ),
         HistoryOperationKind::ClaimClaimableBalance { balance_id, .. } => format!(
             "ClaimBalance {}",
-            balance_id.as_deref().map(|s| &s[..s.len().min(10)]).unwrap_or("?"),
+            balance_id.as_deref().map(|s| s.get(..s.len().min(10)).unwrap_or("?")).unwrap_or("?"),
         ),
         HistoryOperationKind::Clawback { amount, asset, .. } => format!(
             "Clawback {} {}",
@@ -1706,17 +1829,13 @@ impl FresnicaBridge {
         serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
     }
 
-    /// Marks a wallet as hidden or visible in `WalletRecord.metadata`.
-    pub fn set_wallet_hidden(&self, name: String, hidden: bool) -> Result<String, String> {
-        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
-        let storage = WalletStorage::new(&self.inner.home)?;
-        let mut record = storage.load(name.trim())?;
-        record
-            .metadata
-            .insert("hidden".to_owned(), serde_json::Value::Bool(hidden));
-        storage.save(&record, true)?;
-        self.inner.retire_reads()?;
-        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+    /// Marks a wallet hidden/visible, preserving compatibility with legacy callers.
+    pub fn set_wallet_hidden(&self,name:String,hidden:bool)->Result<String,String>{
+        set_wallet_hidden_checked(&self.inner,None,&name,None,hidden)
+    }
+    /// Scope and exact address admission for the current settings account.
+    pub fn set_wallet_hidden_for_account(&self,network:String,name:String,expected_address:String,hidden:bool)->Result<String,String>{
+        set_wallet_hidden_checked(&self.inner,Some(&network),&name,Some(&expected_address),hidden)
     }
 
     /// Called only after the existing backup reducer verifies the offline answers.
@@ -1836,33 +1955,29 @@ impl FresnicaBridge {
         serde_json::to_string(&saved).map_err(|e| e.to_string())
     }
 
-    /// Updates an existing contact (supports renaming, address update, and memo update).
-    pub fn update_contact(
-        &self,
-        old_name: String,
-        new_name: String,
-        address: String,
-        memo: String,
-    ) -> Result<String, String> {
-        let store = ContactStore::for_home(&self.inner.home);
-        let old_trimmed = old_name.trim();
-        let existing = store
-            .find(old_trimmed)?
-            .ok_or_else(|| format!("Contact not found: {old_trimmed}"))?;
-        let memo_opt = (!memo.trim().is_empty()).then(|| memo.trim());
-        store.remove(&existing.name)?;
-        match store.add(new_name.trim(), address.trim(), memo_opt) {
-            Ok(saved) => serde_json::to_string(&saved).map_err(|e| e.to_string()),
-            Err(err) => {
-                // Restore original contact if replacement validation/uniqueness fails.
-                let _ = store.add(
-                    &existing.name,
-                    &existing.address,
-                    existing.memo.as_deref(),
-                );
-                Err(err)
-            }
-        }
+    /// Explicitly typed contact memo; preserves exact text bytes.
+    pub fn add_contact_typed(&self,name:String,address:String,memo_type:String,memo:String)->Result<String,String>{
+        let store=ContactStore::for_home(&self.inner.home);
+        let kind=(!memo_type.is_empty()).then_some(memo_type.as_str());
+        let value=(!memo.is_empty()).then_some(memo.as_str());
+        let saved=store.add_typed(name.trim(),address.trim(),value,kind)?;
+        serde_json::to_string(&saved).map_err(|e|e.to_string())
+    }
+
+    /// Legacy update is atomic and cannot implicitly convert typed memo to text.
+    pub fn update_contact(&self,old_name:String,new_name:String,address:String,memo:String)->Result<String,String>{
+        let store=ContactStore::for_home(&self.inner.home);
+        let saved=store.update_typed(old_name.trim(),new_name.trim(),address.trim(),(!memo.is_empty()).then_some(memo.as_str()),None)?;
+        serde_json::to_string(&saved).map_err(|e|e.to_string())
+    }
+
+    /// Explicit typed atomic update (including explicit none to clear).
+    pub fn update_contact_typed(&self,old_name:String,new_name:String,address:String,memo_type:String,memo:String)->Result<String,String>{
+        let store=ContactStore::for_home(&self.inner.home);
+        let kind=(!memo_type.is_empty()).then_some(memo_type.as_str());
+        let value=(!memo.is_empty()).then_some(memo.as_str());
+        let saved=store.update_typed(old_name.trim(),new_name.trim(),address.trim(),value,kind)?;
+        serde_json::to_string(&saved).map_err(|e|e.to_string())
     }
 
     /// Removes a contact by name via `ContactStore`.
@@ -2159,6 +2274,7 @@ impl FresnicaBridge {
                 wallet_name,
                 unsigned_xdr,
                 swap_deadline,
+                claim_review,
             } = inner.take_prepared(&prep_id)?
             else {
                 return Err("prepared handle is not a custom transaction".to_owned());
@@ -2175,6 +2291,10 @@ impl FresnicaBridge {
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
             client.validate_submission_intent(&record.address,&unsigned_xdr)?;
+            if let Some(review)=&claim_review{
+                let id=review["id"].as_str().ok_or("claimable-review-xdr-mismatch")?;
+                crate::market_read::verify_claim(client.network_profile().horizon_url(),&record.address,id,Some(review))?;
+            }
             let signed_bytes = match sign_transaction_xdr_with_unlock_key(
                 &record,
                 &network,
@@ -2191,6 +2311,7 @@ impl FresnicaBridge {
                                 wallet_name,
                                 unsigned_xdr,
                                 swap_deadline,
+                                claim_review,
                             },
                         );
                     }
@@ -2198,6 +2319,10 @@ impl FresnicaBridge {
                 }
             };
             if let Some(deadline) = &swap_deadline { deadline.ensure_fresh()?; }
+            if let Some(review)=&claim_review{
+                let id=review["id"].as_str().ok_or("claimable-review-xdr-mismatch")?;
+                crate::market_read::verify_claim(client.network_profile().horizon_url(),&record.address,id,Some(review))?;
+            }
             inner.lock_gate.ensure_unlocked()?;
             let gw=HorizonGateway::new(client.network_profile().horizon_url());
             let sub=client.submit_signed_submission_guarded(&record.address,&signed_bytes,&claim_gate,|encoded|gw.submit_transaction(encoded))?;
@@ -2510,29 +2635,79 @@ impl FresnicaBridge {
         }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
-    /// Fetches confirmed operations via `FresnicaClient::history` off the UI thread (with `redb` cache).
-    pub async fn fetch_history(
-        this: Instance<FresnicaBridge>,
-        network: String,
-        wallet_name: String,
-        limit: u32,
-    ) -> Result<String, String> {
-        let inner = this.with(|b| Arc::clone(&b.inner));
-        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),"history")?;
-        blocking(move || {
-            let limit=(limit as usize).clamp(1,50);
-            let raw=crate::ledger_read::read_json(&lease.endpoint,&format!("/accounts/{}/operations?order=desc&limit={limit}",lease.address),std::time::Duration::from_secs(10))
-                .map_err(|e|e.bridge_error())?;
-            let exists=raw.is_some();
-            let ops:Vec<serde_json::Value>=match raw{
-                Some(value)=>crate::ledger_read::records(&value,limit).map_err(|e|e.bridge_error())?.iter()
-                    .map(fresnica_client::HistoryOperation::from_horizon).map(|op|format_history_op(&op,&lease.address)).collect(),
-                None=>vec![],
-            };
-            let payload=json!({"exists":exists,"fromCache":false,"operations":ops,
-                "primaryEndpoint":lease.endpoint,"servedEndpoint":lease.endpoint,"failoverUsed":false,"fetchedAtMs":crate::store::now_unix_ms()}).to_string();
-            inner.finish_ledger_read(&lease,Some(&payload))?;
-            Ok(payload)
+    /// Compatibility head read; same native cursor and cache owner as the paged API.
+    pub async fn fetch_history(this:Instance<FresnicaBridge>,network:String,wallet_name:String,limit:u32)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=begin_history_page(&inner,&network,wallet_name.trim(),"")?;
+        blocking(move||fetch_history_page_inner(&inner,&lease,limit,"")).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Account-scoped operations, including failed operations and joined memo
+    /// metadata. Empty cursor starts a new head; only current native cursor continues.
+    pub async fn fetch_history_page(this:Instance<FresnicaBridge>,network:String,wallet_name:String,limit:u32,cursor:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=begin_history_page(&inner,&network,wallet_name.trim(),&cursor)?;
+        blocking(move||fetch_history_page_inner(&inner,&lease,limit,&cursor)).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Exact public operation detail. The selected wallet must be associated
+    /// with the record, not merely know its identifier.
+    pub async fn fetch_history_operation(this:Instance<FresnicaBridge>,network:String,wallet_name:String,operation_id:String)->Result<String,String>{
+        let id=operation_id.trim().to_owned();
+        if !crate::history_read::safe_cursor(&id){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),&format!("history-detail:{id}"))?;
+        if crate::ledger_read::validate_address(&lease.address).is_err(){return Ok(json!({"status":"unsupported-account"}).to_string());}
+        blocking(move||{
+            let row=read_history_detail(&lease,&id)?;
+            inner.finish_ledger_read(&lease,None)?;
+            match row{
+                None=>Ok(json!({"status":"not-found"}).to_string()),
+                Some(row) if !crate::history_read::associated(&row,&lease.address)=>Ok(json!({"status":"not-associated"}).to_string()),
+                Some(row)=>Ok(json!({"status":"ready","operation":format_history_op(&HistoryOperation::from_horizon(&row),&lease.address),"rawRecord":row}).to_string()),
+            }
+        }).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Original complete operation effect proof (bounded two pages; never
+    /// return partial evidence or follow arbitrary provider hyperlinks).
+    pub async fn fetch_history_operation_effects(this:Instance<FresnicaBridge>,network:String,wallet_name:String,operation_id:String)->Result<String,String>{
+        let id=operation_id.trim().to_owned();
+        if !crate::history_read::safe_cursor(&id){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),&format!("history-effect:{id}"))?;
+        let mut cache_lease=lease.clone();cache_lease.resource="history".into();
+        let (head,known)={
+            let reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+            inner.validate_ledger_lease(&reads,&lease)?;
+            reads.history.get(&cache_lease.key()).map_or((None,false),|w|(Some(w.head_request),w.contains(&id)))
+        };
+        blocking(move||{
+            if !known{
+                let row=read_history_detail(&lease,&id)?.ok_or("node-read-request")?;
+                if !crate::history_read::associated(&row,&lease.address){return Err("node-read-request".into());}
+            }
+            let mut cursor=String::new();let mut effects=Vec::new();let mut complete=false;
+            for _ in 0..2{
+                inner.finish_ledger_read(&lease,None)?;
+                let path=format!("/operations/{}/effects?order=asc&limit=200{}",crate::history_read::encode(&id),
+                    if cursor.is_empty(){String::new()}else{format!("&cursor={}",crate::history_read::encode(&cursor))});
+                let raw=crate::ledger_read::read_json(&lease.endpoint,&path,std::time::Duration::from_secs(10)).map_err(|e|e.bridge_error())?.ok_or("node-read-protocol")?;
+                let page=crate::ledger_read::records(&raw,200).map_err(|e|e.bridge_error())?;
+                for row in page{effects.push(crate::history_read::effect_projection(row,&id)?);}
+                if page.len()<200{complete=true;break;}
+                let next=page.last().and_then(|r|r["paging_token"].as_str()).filter(|v|crate::history_read::safe_cursor(v)&&*v!=cursor).ok_or("node-read-protocol")?;
+                cursor=next.to_owned();
+            }
+            if !complete{effects.clear();}
+            let proof=json!({"operationId":id,"complete":complete,"records":effects});
+            let mut reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+            inner.validate_ledger_lease(&reads,&lease)?;
+            if reads.history.get(&cache_lease.key()).map(|w|w.head_request)!=head{return Err("node-read-superseded".into());}
+            if complete{
+                if let Some(w)=reads.history.get_mut(&cache_lease.key()).filter(|w|Some(w.head_request)==head){
+                    w.attach_effects(&id,&proof);
+                    if let Some((active,time,rows))=w.cache_rows(){inner.dapp_store.set_cache(&cache_lease.key(),&history_payload(&cache_lease,active,&rows,time).to_string())?;}
+                }
+            }
+            Ok(proof.to_string())
         }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
@@ -2575,28 +2750,15 @@ impl FresnicaBridge {
             };
             let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
             inner.ensure_prepare_write_clear(&client,&wallet.address)?;
-            let kind_lc = memo_type.trim().to_ascii_lowercase();
-            let resolved = resolve_destination(
-                &ContactStore::for_home(&inner.home),
-                destination.trim(),
-                if kind_lc == "none" || kind_lc.is_empty() {
-                    None
-                } else {
-                    (!memo.trim().is_empty()).then(|| memo.trim())
-                },
-            )?;
-            let payment_memo = if kind_lc == "none" || kind_lc.is_empty() {
-                if let Some(contact_memo) = resolved.memo.as_deref() {
-                    PaymentMemo::from_text(Some(contact_memo))
-                } else {
-                    PaymentMemo::None
-                }
-            } else if kind_lc == "text" {
-                // requestUri validates UTF-8 byte count without altering a text memo.
-                if memo.len() > 28 { return Err("payment-memo-too-long".to_owned()); }
-                PaymentMemo::from_text(Some(memo.as_str()))
-            } else {
-                PaymentMemo::from_user_fields(&kind_lc, memo.trim())?
+            let kind_lc=memo_type.trim().to_ascii_lowercase();
+            let resolved=resolve_destination_typed(&ContactStore::for_home(&inner.home),destination.trim(),
+                if memo.is_empty(){None}else{Some(memo.as_str())},
+                (!kind_lc.is_empty()).then_some(kind_lc.as_str()))?;
+            let payment_memo=match (resolved.memo_type.as_deref(),resolved.memo.as_deref()){
+                (None,None)=>PaymentMemo::None,
+                (Some("text"),Some(value))=>PaymentMemo::from_text(Some(value)),
+                (Some(kind),Some(value))=>PaymentMemo::from_user_fields(kind,value)?,
+                _=>return Err("payment-memo-invalid".into()),
             };
             let prepared = client.prepare_payment_to_address(
                 &wallet,
@@ -2618,6 +2780,8 @@ impl FresnicaBridge {
                 "network": prepared.review.network,
                 "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
                 "memo": prepared.review.memo.as_ref().map(|m| format!("{}:{}", m.memo_type, m.value)),
+                "memoType":prepared.review.memo.as_ref().map(|m|m.memo_type.clone()),
+                "memoValue":prepared.review.memo.as_ref().map(|m|m.value.clone()),
             });
             let prep_id = inner.store_prepared(
                 generation,
@@ -2947,38 +3111,38 @@ impl FresnicaBridge {
         .map_err(|e| format!("task failed: {e}"))?
     }
 
-    /// Lists open SDEX offers for `wallet_name` via `FresnicaClient::open_offers`.
-    pub async fn fetch_open_offers(
-        this: Instance<FresnicaBridge>,
-        network: String,
-        wallet_name: String,
-        limit: u32,
-    ) -> Result<String, String> {
-        let inner = this.with(|b| Arc::clone(&b.inner));
+    /// Exhausts current-scope open offers (original 200×20 pages); never
+    /// publishes or overwrites a cache with a partial listing.
+    pub async fn fetch_open_offers(this:Instance<FresnicaBridge>,network:String,wallet_name:String,limit:u32)->Result<String,String>{
+        if !(1..=200).contains(&limit){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
         let lease=inner.begin_ledger_read(&network,wallet_name.trim(),"offers")?;
-        blocking(move || {
-            let limit=(limit as usize).clamp(1,50);
-            let raw=crate::ledger_read::read_json(&lease.endpoint,&format!("/accounts/{}/offers?order=desc&limit={limit}",lease.address),std::time::Duration::from_secs(10))
-                .map_err(|e|e.bridge_error())?;
-            let offers=match raw{Some(v)=>crate::ledger_read::records(&v,limit).map_err(|e|e.bridge_error())?.iter().cloned()
-                    .map(fresnica_client::OpenOffer::from_horizon).collect::<Result<Vec<_>,_>>().map_err(|_|"node-read-protocol")?,None=>vec![]};
-            let rows: Vec<serde_json::Value> = offers.iter()
-                .map(|o| {
-                    json!({
-                        "offerId": o.offer_id.to_string(),
-                        "selling": o.selling,
-                        "buying": o.buying,
-                        "amount": o.amount,
-                        "price": o.price,
-                        "lastModifiedTime": o.last_modified_time,
-                    })
-                })
-                .collect();
-            inner.finish_ledger_read(&lease,None)?;
-            serde_json::to_string(&rows).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| format!("task failed: {e}"))?
+        blocking(move||fetch_market_snapshot(&inner,&lease,false).map(|v|v["offers"].to_string())).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Same complete active-node offers with native completion timestamp.
+    pub async fn fetch_open_offers_snapshot(this:Instance<FresnicaBridge>,network:String,wallet_name:String,limit:u32)->Result<String,String>{
+        if !(1..=200).contains(&limit){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),"offers")?;
+        blocking(move||fetch_market_snapshot(&inner,&lease,false).map(|v|v.to_string())).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Independent exact network/account/node open-offer display cache.
+    pub fn get_cached_open_offers(&self,network:String,wallet_name:String)->Result<String,String>{
+        Ok(self.inner.cached_market_snapshot(&network,&wallet_name,"offers")?.unwrap_or(serde_json::Value::Null).to_string())
+    }
+    /// Exact fresh offer identity owned by the selected wallet.
+    pub async fn fetch_open_offer_by_id(this:Instance<FresnicaBridge>,network:String,wallet_name:String,offer_id:String)->Result<String,String>{
+        if offer_id.parse::<i64>().ok().filter(|i|*i>0&&i.to_string()==offer_id).is_none(){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),&format!("offer:{offer_id}"))?;
+        blocking(move||{
+            let raw=crate::ledger_read::read_json(&lease.endpoint,&format!("/offers/{offer_id}"),std::time::Duration::from_secs(10)).map_err(|e|e.bridge_error())?;
+            let row=match raw{None=>serde_json::Value::Null,Some(v)=>{
+                let r=crate::market_read::offer_from_horizon(&v,&lease.address)?;
+                if r["offerId"].as_str()!=Some(offer_id.as_str()){return Err("node-read-protocol".into());}r
+            }};
+            inner.finish_ledger_read(&lease,None)?;Ok(row.to_string())
+        }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
     /// Prepares cancellation of an existing SDEX offer via `FresnicaClient::prepare_offer`.
@@ -3018,6 +3182,7 @@ impl FresnicaBridge {
                 "network": prepared.review.network,
                 "source": prepared.review.source,
                 "expiresAtUnixSeconds": prepared.expires_at_unix_seconds(),
+                "openOffer":prepared.reviewed_open_offer().map(crate::market_read::offer_json),
             });
             let prep_id = inner.store_prepared(
                 generation,
@@ -3516,6 +3681,7 @@ impl FresnicaBridge {
                     wallet_name: wallet.name,
                     unsigned_xdr: xdr,
                     swap_deadline: Some(lease.deadline),
+                    claim_review:None,
                 },
             )?;
             Ok(json!({
@@ -3697,30 +3863,45 @@ impl FresnicaBridge {
             .remove_contract_asset(&network, &wallet.address, contract_id.trim())
     }
 
-    /// Fetches claimable balances for `wallet_name` from Horizon.
-    pub async fn fetch_claimable_balances(
-        this: Instance<FresnicaBridge>,
-        network: String,
-        wallet_name: String,
-        limit: u32,
-    ) -> Result<String, String> {
-        let inner = this.with(|b| Arc::clone(&b.inner));
+    /// Exhausts original claimant pages (50×20) and writes one complete,
+    /// independent scoped snapshot; a sponsor-only row never authorizes claim.
+    pub async fn fetch_claimable_balances(this:Instance<FresnicaBridge>,network:String,wallet_name:String,limit:u32)->Result<String,String>{
+        if !(1..=200).contains(&limit){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
         let lease=inner.begin_ledger_read(&network,wallet_name.trim(),"claimable")?;
-        blocking(move || {
-            let limit=(limit as usize).clamp(1,50);
-            let raw=crate::ledger_read::read_json(&lease.endpoint,&format!("/claimable_balances?claimant={}&limit={limit}",lease.address),std::time::Duration::from_secs(10))
-                .map_err(|e|e.bridge_error())?;
-            let rows=match raw{
-                Some(v)=>crate::ledger_read::records(&v,limit).map_err(|e|e.bridge_error())?.iter()
-                    .map(|v|ops::parse_claimable_balance_record(v,&lease.address).ok_or("node-read-protocol"))
-                    .collect::<Result<Vec<_>,_>>()?,
-                None=>vec![],
-            };
+        blocking(move||fetch_market_snapshot(&inner,&lease,true).map(|v|v["balances"].to_string())).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Same complete claimant rows with native timestamp/discovery metadata.
+    pub async fn fetch_claimable_balances_snapshot(this:Instance<FresnicaBridge>,network:String,wallet_name:String,limit:u32)->Result<String,String>{
+        if !(1..=200).contains(&limit){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),"claimable")?;
+        blocking(move||fetch_market_snapshot(&inner,&lease,true).map(|v|v.to_string())).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    /// Sticky discovery-only boolean; no balance or claim authority.
+    pub fn get_claimable_ever_seen(&self,network:String,wallet_name:String)->Result<bool,String>{
+        let _reads=self.inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        let wallet=WalletStorage::new(&self.inner.home)?.load(wallet_name.trim())?;
+        if wallet.metadata.get("hidden").and_then(|v|v.as_bool())==Some(true){return Err("node-read-request".into());}
+        let lease=crate::ledger_read::Lease{network:network.clone(),name:wallet.name,address:wallet.address,
+            endpoint:self.inner.active_ledger_endpoint(&network)?,resource:"claimable".into(),generation:0,request:0};
+        Ok(self.inner.dapp_store.get_cache(&claimable_discovery_key(&lease))?.as_deref()==Some("true"))
+    }
+    /// Independent claimable cache, never a signing authority.
+    pub fn get_cached_claimable_balances(&self,network:String,wallet_name:String)->Result<String,String>{
+        Ok(self.inner.cached_market_snapshot(&network,&wallet_name,"claimable")?.unwrap_or(serde_json::Value::Null).to_string())
+    }
+    /// Exact currently available claimant record for the selected account.
+    pub async fn fetch_claimable_balance_by_id(this:Instance<FresnicaBridge>,network:String,wallet_name:String,id:String)->Result<String,String>{
+        if !crate::market_read::claim_id(&id){return Err("node-read-request".into());}
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let lease=inner.begin_ledger_read(&network,wallet_name.trim(),&format!("claimable:{id}"))?;
+        blocking(move||{
+            let row=crate::market_read::claimable_by_id(&lease.endpoint,&lease.address,&id)?;
             inner.finish_ledger_read(&lease,None)?;
-            serde_json::to_string(&rows).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| format!("task failed: {e}"))?
+            Ok(row.unwrap_or(serde_json::Value::Null).to_string())
+        }).await.map_err(|e|format!("task failed: {e}"))?
     }
 
     /// Prepares a `ClaimClaimableBalance` transaction envelope.
@@ -3735,7 +3916,10 @@ impl FresnicaBridge {
         blocking(move || {
             let client = inner.build_client(&network)?;
             let wallet = client.resolve_wallet(Some(wallet_name.trim()))?;
+            if wallet.watch_only()||wallet.metadata.get("hidden").and_then(|v|v.as_bool())==Some(true){return Err("claimable-network-account-mismatch".into());}
             inner.ensure_prepare_write_clear(&client,&wallet.address)?;
+            let endpoint=client.network_profile().horizon_url().to_owned();
+            let claim=crate::market_read::verify_claim(&endpoint,&wallet.address,&balance_id,None)?;
             let acct = client.account(Some(wallet_name.trim()))?;
             let gw = HorizonGateway::new(client.network_profile().horizon_url());
             let params = gw.get_ledger_parameters()?;
@@ -3752,7 +3936,10 @@ impl FresnicaBridge {
             client.validate_submission_intent(&wallet.address,&xdr)?;
             let short_id = &balance_id.trim()[..balance_id.trim().len().min(12)];
             let summary = format!("Claim balance {short_id}...");
-            let fee_xlm = format_stroops(params.base_fee_in_stroops as i64);
+            let fee_xlm = format_stroops(dyn_fee as i64);
+            let expires=classic_transaction_expiry(&env).ok_or("claimable-build-xdr-mismatch")?;
+            if inner.active_ledger_endpoint(&network)?!=endpoint{return Err("claimable-session-retired".into());}
+            let source=wallet.address.clone();
             let prep_id = inner.store_prepared(
                 generation,
                 "custom",
@@ -3761,6 +3948,7 @@ impl FresnicaBridge {
                     wallet_name: wallet.name,
                     unsigned_xdr: xdr,
                     swap_deadline: None,
+                    claim_review:Some(claim.clone()),
                 },
             )?;
             Ok(json!({
@@ -3770,6 +3958,9 @@ impl FresnicaBridge {
                     "summary": summary,
                     "feeXlm": fee_xlm,
                     "network": network,
+                    "source":source,"expiresAtUnixSeconds":expires,
+                    "id":claim["id"],"amount":claim["amount"],"asset":claim["asset"],
+                    "sponsor":claim["sponsor"],"predicate":claim["predicate"],"risk":claim["risk"],
                 },
             })
             .to_string())
@@ -3860,6 +4051,7 @@ impl FresnicaBridge {
                     wallet_name: wallet.name,
                     unsigned_xdr: xdr,
                     swap_deadline: None,
+                    claim_review:None,
                 },
             )?;
             Ok(json!({
@@ -3895,6 +4087,7 @@ impl FresnicaBridge {
                 wallet_name,
                 unsigned_xdr,
                 swap_deadline,
+                claim_review,
             } = inner.take_prepared(&prep_id)?
             else {
                 return Err("prepared handle is not a custom transaction".to_owned());
@@ -3911,6 +4104,10 @@ impl FresnicaBridge {
             let client = inner.build_client(&network)?;
             let record = client.resolve_wallet(Some(&wallet_name))?;
             client.validate_submission_intent(&record.address,&unsigned_xdr)?;
+            if let Some(review)=&claim_review{
+                let id=review["id"].as_str().ok_or("claimable-review-xdr-mismatch")?;
+                crate::market_read::verify_claim(client.network_profile().horizon_url(),&record.address,id,Some(review))?;
+            }
             let signed_bytes = match sign_transaction_xdr_with_passcode(
                 &record,
                 &network,
@@ -3927,6 +4124,7 @@ impl FresnicaBridge {
                                 wallet_name,
                                 unsigned_xdr,
                                 swap_deadline,
+                                claim_review,
                             },
                         );
                     }
@@ -3934,6 +4132,10 @@ impl FresnicaBridge {
                 }
             };
             if let Some(deadline) = &swap_deadline { deadline.ensure_fresh()?; }
+            if let Some(review)=&claim_review{
+                let id=review["id"].as_str().ok_or("claimable-review-xdr-mismatch")?;
+                crate::market_read::verify_claim(client.network_profile().horizon_url(),&record.address,id,Some(review))?;
+            }
             inner.lock_gate.ensure_unlocked()?;
             let gw=HorizonGateway::new(client.network_profile().horizon_url());
             let sub=client.submit_signed_submission_guarded(&record.address,&signed_bytes,&claim_gate,|encoded|gw.submit_transaction(encoded))?;
@@ -4300,6 +4502,28 @@ impl FresnicaBridge {
     // Phase 2: Rust Session Lock Hard Gate (P2-5)
     // -----------------------------------------------------------------------
 
+    /// Public-avatar preference and session admission; disabling synchronously
+    /// revokes and interrupts native pending image requests.
+    pub fn set_account_avatar_enabled(&self,enabled:bool)->Result<bool,String>{
+        let _reads=self.inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+        if enabled{self.inner.lock_gate.ensure_unlocked()?;}
+        crate::account_avatar::set_enabled(enabled)?;Ok(enabled)
+    }
+    /// Fixed-origin public raster only; request registration is synchronous
+    /// and cancellable before spawning the I/O worker.
+    pub async fn fetch_account_avatar(this:Instance<FresnicaBridge>,request_id:String,address:String)->Result<String,String>{
+        let inner=this.with(|b|Arc::clone(&b.inner));
+        let job={
+            let _reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
+            inner.lock_gate.ensure_unlocked()?;
+            crate::account_avatar::begin(&request_id,&address)?
+        };
+        blocking(move||job.run().map(|v|v.to_string())).await.map_err(|e|format!("task failed: {e}"))?
+    }
+    pub fn cancel_account_avatar_fetch(&self,request_id:String)->Result<bool,String>{
+        crate::account_avatar::cancel(&request_id)?;Ok(true)
+    }
+
     /// Configures whether the Rust hard session-lock gate is enabled.
     pub fn set_app_lock_enabled(&self, enabled: bool) -> bool {
         self.inner.lock_gate.set_enabled(enabled);
@@ -4310,8 +4534,8 @@ impl FresnicaBridge {
     pub fn lock_session(&self) -> bool {
         let draft = self.inner.mnemonic_draft.lock();
         match self.inner.ledger_reads.lock(){
-            Ok(mut reads)=>{self.inner.lock_gate.lock();reads.retire();},
-            Err(_)=>self.inner.lock_gate.lock(),
+            Ok(mut reads)=>{self.inner.lock_gate.lock();reads.retire();let _=crate::account_avatar::set_enabled(false);},
+            Err(_)=>{self.inner.lock_gate.lock();let _=crate::account_avatar::set_enabled(false);},
         }
         if let Ok(mut reviews) = self.inner.fee_bump_reviews.lock() { reviews.clear(); }
         if let Ok(mut quotes) = self.inner.swap_quotes.lock() { quotes.clear(); }
@@ -4923,6 +5147,30 @@ mod tests {
     const CONTACT_ADDR: &str = "GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY";
 
     #[test]
+    fn complete_market_cache_is_node_scoped_but_claimable_discovery_is_not(){
+        let bridge=FresnicaBridge{inner:Arc::new(BridgeInner::open(None).unwrap())};
+        bridge.add_watch_wallet("testnet".into(),"MarketA".into(),WATCH_ADDR.into()).unwrap();
+        bridge.add_watch_wallet("testnet".into(),"MarketB".into(),CONTACT_ADDR.into()).unwrap();
+        let offers=bridge.inner.begin_ledger_read("testnet","MarketA","offers").unwrap();
+        bridge.inner.finish_ledger_read(&offers,Some(&json!({"offers":[{"offerId":"42"}],"fromCache":false,"fetchedAtMs":123}).to_string())).unwrap();
+        let claimable=bridge.inner.begin_ledger_read("testnet","MarketA","claimable").unwrap();
+        bridge.inner.finish_ledger_read(&claimable,Some(&json!({"balances":[{"id":"claim"}],"everSeen":true,"fromCache":false,"fetchedAtMs":456}).to_string())).unwrap();
+        bridge.inner.dapp_store.set_cache(&claimable_discovery_key(&claimable),"true").unwrap();
+        let cached:serde_json::Value=serde_json::from_str(&bridge.get_cached_open_offers("testnet".into(),"MarketA".into()).unwrap()).unwrap();
+        assert_eq!(cached["fetchedAtMs"],123);assert_eq!(cached["fromCache"],true);
+        assert_eq!(bridge.get_cached_open_offers("testnet".into(),"MarketB".into()).unwrap(),"null");
+        assert!(!bridge.get_claimable_ever_seen("testnet".into(),"MarketB".into()).unwrap());
+        let node="https://market-fixture.invalid";
+        bridge.inner.network_nodes.lock().unwrap().add_custom_node("testnet",node).unwrap();
+        bridge.select_horizon_node("testnet".into(),node.into()).unwrap();
+        assert_eq!(bridge.get_cached_open_offers("testnet".into(),"MarketA".into()).unwrap(),"null");
+        assert_eq!(bridge.get_cached_claimable_balances("testnet".into(),"MarketA".into()).unwrap(),"null");
+        assert!(bridge.get_claimable_ever_seen("testnet".into(),"MarketA".into()).unwrap());
+        assert!(!bridge.get_claimable_ever_seen("mainnet".into(),"MarketA".into()).unwrap());
+        assert!(bridge.inner.finish_ledger_read(&offers,Some("{}")).is_err());
+    }
+
+    #[test]
     fn ledger_cache_keeps_true_timestamp_and_rejects_old_scope() {
         let bridge=FresnicaBridge{inner:Arc::new(BridgeInner::open(None).unwrap())};
         bridge.add_watch_wallet("testnet".into(),"ledger-fixture".into(),WATCH_ADDR.into()).unwrap();
@@ -5005,7 +5253,7 @@ mod tests {
         drop(rotation);
         assert!(inner.review_commit_guard(generation).is_err());
         assert!(inner.review_commit_guard(inner.protection_generation().unwrap()).is_ok());
-        let old = PreparedOp::CustomTx { network:"testnet".into(),wallet_name:"fixture".into(),unsigned_xdr:vec![],swap_deadline:None };
+        let old = PreparedOp::CustomTx { network:"testnet".into(),wallet_name:"fixture".into(),unsigned_xdr:vec![],swap_deadline:None,claim_review:None };
         assert!(inner.store_prepared(generation,"custom",old).is_err());
     }
 
@@ -5047,7 +5295,7 @@ mod tests {
         assert_eq!(storage.load("Legacy B").unwrap(), other);
         let generation = b.inner.protection_generation().unwrap();
         let old_prep = b.inner.store_prepared(generation, "custom", PreparedOp::CustomTx {
-            network:"mainnet".into(),wallet_name:"Legacy A".into(),unsigned_xdr:vec![],swap_deadline:None,
+            network:"mainnet".into(),wallet_name:"Legacy A".into(),unsigned_xdr:vec![],swap_deadline:None,claim_review:None,
         }).unwrap();
         let old_ticket = b.inner.blind_sign.issue(ReviewKind::Transaction,"mainnet","Legacy A","AAAA","test-hash").unwrap();
         assert!(b.migrate_legacy_app_passphrase(json!([["Legacy A","amber river"],["Legacy B","violet cloud"]]).to_string(),"cedar lake blue moon".into(),"cedar lake blue moon".into(),false).unwrap());
@@ -5227,7 +5475,10 @@ mod tests {
         drop(active);
         client.claim_signed_submission(source,&signed,None).unwrap();
         assert!(client.validate_submission_intent(source,&signed).is_err());
-        bridge.set_wallet_hidden(wallet.name.clone(),true).unwrap();
+        assert!(bridge.set_wallet_hidden_for_account("testnet".into(),wallet.name.clone(),source.clone(),true).is_err());
+        bridge.add_watch_wallet("testnet".into(),"VisibleFixture".into(),CONTACT_ADDR.into()).unwrap();
+        assert!(bridge.set_wallet_hidden_for_account("testnet".into(),wallet.name.clone(),WATCH_ADDR.into(),true).is_err());
+        bridge.set_wallet_hidden_for_account("testnet".into(),wallet.name.clone(),source.clone(),true).unwrap();
         assert!(bridge.inner.begin_ledger_read("testnet",&wallet.name,"balances").is_err());
         let lease=bridge.inner.begin_ledger_read("testnet",&wallet.name,&format!("submission:{hash}")).unwrap();
         {
@@ -5925,6 +6176,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(renamed["label"].as_str().unwrap(), "Daily Spending");
+        // New authoritative guard prevents hiding the final visible account.
+        assert!(b.set_wallet_hidden("Primary".into(),true).is_err());
+        b.add_watch_wallet("mainnet".into(),"ZZ Visible".into(),CONTACT_ADDR.into()).unwrap();
         let hidden: serde_json::Value = serde_json::from_str(
             &b.set_wallet_hidden("Primary".to_owned(), true).unwrap(),
         )
@@ -5933,8 +6187,9 @@ mod tests {
 
         let testnet_after: Vec<serde_json::Value> =
             serde_json::from_str(&b.list_wallets("testnet".to_owned()).unwrap()).unwrap();
-        assert_eq!(testnet_after[0]["label"].as_str().unwrap(), "Daily Spending");
-        assert_eq!(testnet_after[0]["hidden"].as_bool().unwrap(), true);
+        let primary=testnet_after.iter().find(|row|row["name"]=="Primary").unwrap();
+        assert_eq!(primary["label"].as_str().unwrap(), "Daily Spending");
+        assert_eq!(primary["hidden"].as_bool().unwrap(), true);
 
         // Contact update
         b.add_contact("Alice".to_owned(), WATCH_ADDR.to_owned(), "hello".to_owned()).unwrap();

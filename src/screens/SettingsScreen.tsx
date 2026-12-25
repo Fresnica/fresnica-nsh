@@ -6,7 +6,7 @@ import { cleanup, effect, lifecycle } from "nsh";
 import { supportsActivityFexShortcut } from "../core/ref/generalPreferences";
 import { Button } from "nsh/base";
 import { Share } from "nsh-extra";
-import { locale, t, tAccountCount } from "../i18n";
+import { locale, t, tFmt, tAccountCount } from "../i18n";
 import { clearSessionLogs, exportSessionLogsText, sessionId, sessionLogs } from "../state/logger";
 import { globalScannerOpen, inspectedWalletName, settingsStack } from "../state/navigation";
 import { showWalletConnectApprovalRoute } from "../state/deepLink";
@@ -59,7 +59,7 @@ import {
   revokeDapp,
   sdkVersion,
   selectHorizonNode,
-  selectWallet,
+  moveWallet,
   setAccentTheme,
   setAppLockEnabled,
   setAutoLockTimeoutSec,
@@ -86,7 +86,8 @@ import {
   xlmQuoteBusy,
   xlmQuoteError,
 } from "../state/wallet";
-import type { NetworkId } from "../types";
+import { contactMemoType, memoLabel } from "../ui/SendAccountPicker";
+import type { NetworkId, PaymentMemoType } from "../types";
 import type { FiatCurrency } from "../state/valuation";
 import type { ThemeAccentId } from "../ui/theme";
 import {
@@ -240,15 +241,28 @@ export function SettingsHomeScreen() {
 
 export function AccountsSettingsPage() {
   const showHidden = signal(false);
+  const sorting = signal(false);
+  const sortError = signal(false);
+  const move = (w: import("../types").WalletSummary, direction: -1 | 1) => {
+    sortError.set(false);
+    try { moveWallet(w.name, w.address, direction); } catch { sortError.set(true); }
+  };
+  const inspect = (w: import("../types").WalletSummary) => {
+    inspectedWalletName.set({ name: w.name, address: w.address, network: w.network });
+    settingsStack.push("account-details");
+  };
   return (
     <SettingsPageShell
       title={t("settings.accounts")}
       trailing={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+        <IconButton icon="arrowDownUp" accessibilityLabel={t(sorting() ? "accounts.sort.done" : "accounts.sort.open")} onPress={() => { sorting.set(!sorting()); sortError.set(false); }} />
         <IconButton
           icon="plus"
           accessibilityLabel={t("home.addWallet")}
           onPress={() => settingsStack.push("add-account")}
         />
+        </View>
       }
     >
       <If
@@ -256,9 +270,9 @@ export function AccountsSettingsPage() {
         else={<StateView icon="wallet" title={t("settings.noAccountsTitle")} message={t("settings.noAccountsMsg")} />}
       >
         <View style={{ gap: 14 }}>
-          <If when={visibleWallets().length > 0}>
+          <If when={sorting() ? wallets().length > 0 : visibleWallets().length > 0}>
             <GroupedCard>
-              <Each of={visibleWallets()} key={(w) => w.name}>
+              <Each of={sorting() ? wallets() : visibleWallets()} key={(w) => JSON.stringify([w.name,w.address])}>
                 {(w) => (
                   <View
                     style={{
@@ -275,9 +289,7 @@ export function AccountsSettingsPage() {
                     <Button
                       accessibilityLabel={walletDisplayName(w())}
                       onPress={() => {
-                        inspectedWalletName.set(w().name);
-                        selectWallet(w().name);
-                        settingsStack.push("account-details");
+                        if (!sorting()) inspect(w());
                       }}
                       style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12 }}
                     >
@@ -287,6 +299,7 @@ export function AccountsSettingsPage() {
                           <Text style={{ fontSize: 15, fontWeight: "700", color: appTheme().colors.textPrimary }}>
                             {walletDisplayName(w())}
                           </Text>
+                          <If when={w().hidden}><StatusPill label={t("account.hidden")} tone="neutral" /></If>
                           <StatusPill
                             label={w().protected ? t("common.protected") : t("common.readOnly")}
                             tone={w().protected ? "primary" : "neutral"}
@@ -298,14 +311,20 @@ export function AccountsSettingsPage() {
                       </View>
                       <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
                     </Button>
-                    <CopyAddressButton address={w().address} label={`Copy ${walletDisplayName(w())}`} />
+                    <If when={sorting()} else={<CopyAddressButton address={w().address} label={`Copy ${walletDisplayName(w())}`} />}>
+                      <IconButton icon="chevronUp" accessibilityLabel={t("accounts.sort.moveUp")}
+                        disabled={wallets()[0]?.name === w().name} onPress={() => move(w(), -1)} />
+                      <IconButton icon="chevronDown" accessibilityLabel={t("accounts.sort.moveDown")}
+                        disabled={wallets()[wallets().length-1]?.name === w().name} onPress={() => move(w(), 1)} />
+                    </If>
                   </View>
                 )}
               </Each>
             </GroupedCard>
           </If>
 
-          <If when={hiddenWallets().length > 0}>
+          <If when={sortError()}><Text style={{ color: appTheme().colors.textPrimary }}>{t("accounts.sort.error")}</Text></If>
+          <If when={!sorting() && hiddenWallets().length > 0}>
             <View style={{ gap: 8 }}>
               <FresnicaButton
                 label={`${t("account.hiddenSection")} (${hiddenWallets().length})`}
@@ -323,8 +342,7 @@ export function AccountsSettingsPage() {
                         subtitle={`${shortAddress(w().address)} · ${t("account.hidden")}`}
                         navigation={true}
                         onPress={() => {
-                          selectWallet(w().name);
-                          settingsStack.push("account-details");
+                          inspect(w());
                         }}
                       />
                     )}
@@ -343,6 +361,7 @@ export function AddressBookPage() {
   const cName = signal("");
   const cAddr = signal("");
   const cMemo = signal("");
+  const cMemoType = signal<PaymentMemoType>("none");
   const editingName = signal<string | null>(null);
   const search = signal("");
   const addOpen = signal(false);
@@ -370,6 +389,7 @@ export function AddressBookPage() {
             cName.set("");
             cAddr.set("");
             cMemo.set("");
+            cMemoType.set("none");
             addOpen.set(true);
           }}
         />
@@ -421,7 +441,7 @@ export function AddressBookPage() {
               <ListRow
                 leading={<AccountAvatar address={c().address} size={38} />}
                 title={c().name}
-                subtitle={`${shortAddress(c().address)}${c().memo ? ` · Memo: ${c().memo}` : ""}`}
+                subtitle={`${shortAddress(c().address)}${c().memo ? ` · ${memoLabel(contactMemoType(c()), c().memo!)}` : ""}`}
                 trailing={
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                     <IconButton
@@ -433,6 +453,7 @@ export function AddressBookPage() {
                         cName.set(c().name);
                         cAddr.set(c().address);
                         cMemo.set(c().memo ?? "");
+                        cMemoType.set(contactMemoType(c()));
                         addOpen.set(true);
                       }}
                     />
@@ -458,19 +479,30 @@ export function AddressBookPage() {
       >
         <FieldInput label={t("settings.contactName")} placeholder="Alice" value={cName()} onChange={(v) => cName.set(v)} />
         <FieldInput label={t("settings.contactAddress")} placeholder="G..." value={cAddr()} onChange={(v) => cAddr.set(v)} />
-        <FieldInput label={t("settings.contactMemo")} placeholder="Memo" value={cMemo()} onChange={(v) => cMemo.set(v)} />
+        <Text style={{ color: appTheme().colors.textSecondary }}>{t("settings.contactMemo")}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <Each of={["none", "text", "id", "hash", "return"] as PaymentMemoType[]} key={kind => kind}>
+            {(kind) => <SelectableChip label={tFmt(`send.memo.type.${kind()}`)} selected={cMemoType() === kind()} onPress={() => {
+              if (kind() !== cMemoType()) { cMemoType.set(kind()); cMemo.set(""); }
+            }} />}
+          </Each>
+        </View>
+        <If when={cMemoType() !== "none"}>
+          <FieldInput label={tFmt(`send.memo.input.${cMemoType()}`)} placeholder={tFmt(`send.memo.placeholder.${cMemoType()}`)} value={cMemo()} onChange={(v) => cMemo.set(v)} />
+        </If>
         <FresnicaButton
           label={t("settings.saveContact")}
           onPress={() => {
             const old = editingName();
             const ok = old
-              ? updateContact(old, cName(), cAddr(), cMemo())
-              : addContact(cName(), cAddr(), cMemo());
+              ? updateContact(old, cName(), cAddr(), cMemo(), cMemoType())
+              : addContact(cName(), cAddr(), cMemo(), cMemoType());
             if (ok) {
               editingName.set(null);
               cName.set("");
               cAddr.set("");
               cMemo.set("");
+              cMemoType.set("none");
               addOpen.set(false);
             }
           }}
@@ -644,7 +676,6 @@ export function GeneralSettingsPage() {
                 trailing={<If when={fiatCurrency() === cur()}><AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} /></If>}
                 onPress={() => {
                   void setFiatCurrency(cur());
-                  void refreshXlmQuote(true);
                   currencySheetOpen.set(false);
                 }}
               />

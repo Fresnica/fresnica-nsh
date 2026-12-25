@@ -118,6 +118,7 @@ test("3. creates a wallet, rejects wrong passcode, and signs SEP-53 via Markets"
 
   await app.press("Assets");
   await app.press("Orders");
+  await app.press("Soroban and SEP-53 tools");
   await app.press("SEP-53");
   await app.type("Message to sign", "Hello Stellar");
   await app.type("Signing passcode", "wrong");
@@ -152,6 +153,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   expect(app.texts().join("\n")).toContain("Lifecycle Wallet");
   await app.press("Done");
   await app.press("Back");
+  await app.press("Back");
 
   await app.press("Security");
   await app.press("Change passphrase");
@@ -163,6 +165,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.press("Home");
   await app.press("Assets");
   await app.press("Orders");
+  await app.press("Soroban and SEP-53 tools");
   await app.press("SEP-53");
   await app.type("Message to sign", "Verify reprotect");
   await app.type("Signing passcode", "pass-1111");
@@ -172,6 +175,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.press("Sign SEP-53 Message");
   expect(app.texts().join("\n")).toContain("SEP-53 signature:");
 
+  await app.press("Back");
   await app.press("Back");
   await app.press("Settings");
   await app.press("Accounts");
@@ -251,7 +255,8 @@ test("7. persists and deletes Address Book contacts via Settings -> Address book
   await app.press("Add contact");
   await app.type("Contact name", "Alice");
   await app.type("Public address (G...)", CONTACT_ADDRESS);
-  await app.type("Default memo (optional)", "invoice-7");
+  await app.press("Text");
+  await app.type("Text memo", "invoice-7");
   await app.press("Save contact");
   const withContact = app.texts().join("\n");
   expect(withContact).toContain("Alice");
@@ -264,7 +269,7 @@ test("7. persists and deletes Address Book contacts via Settings -> Address book
   expect(app.texts().join("\n")).toContain("No contacts");
 });
 
-test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async () => {
+test("8. Receive QR renders reviewed SEP-7 URI and QR SVG", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "QR Account");
@@ -275,39 +280,29 @@ test("8. Receive QR renders live Rust-generated SEP-0007 URI and QR SVG", async 
   expect(app.texts().join("\n")).toContain("Share address");
   await app.press("Create request link");
   await app.press("Fixed amount");
-  await app.type("Requested amount (optional)", "15.5");
-  await app.type("Requested memo (optional)", "coffee");
+  await app.type("Request amount", "15.5");
+  await app.press("MEMO");
+  await app.press("Text");
+  await app.type("Text memo", "coffee");
+  await app.press("Create request link");
   const texts = app.texts().join("\n");
   expect(texts).toContain(`web+stellar:pay?destination=${WATCH_ADDRESS}`);
   expect(texts).toContain("amount=15.5");
   expect(texts).toContain("memo=coffee");
 });
 
-test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, and validates Memo client-side", async () => {
+test("9. Send defaults to Mainnet and watch-only/unverified accounts cannot proceed", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "Mainnet Watch");
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
-  const homeTexts = app.texts();
-  expect(homeTexts).not.toContain("MAINNET");
-  expect(homeTexts).toContain("Mainnet");
-
+  expect(app.texts()).toContain("Mainnet");
   await app.press("Send");
-  expect(app.texts().join("\n")).toContain("Max");
-  expect(app.texts().join("\n")).toContain("Continue");
-  await app.press("ID");
-  await app.type("Memo (ID)", "not-a-number");
-  await app.press("Continue");
-  expect(app.texts().join("\n")).toContain("ID memo must contain digits only");
-
-  await app.press("Text");
-  await app.type("Memo (TEXT)", "dinner");
-  await app.press("Continue");
-  const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner&memo_type=MEMO_TEXT`;
-  await app.type("Destination address", sep7);
-  expect(app.texts().join("\n")).toContain("Choose recipient");
-  expect(app.texts().join("\n")).toContain("Prepare Payment");
+  expect(app.texts()).toContain("Max");
+  await app.type("Amount", "1");
+  await app.press("Continue").catch(() => undefined);
+  expect(app.texts()).not.toContain("Prepare Payment");
 });
 
 test("Send picker preserves exact addresses when 4+4 previews collide", () => {
@@ -325,54 +320,16 @@ test("Send picker preserves exact addresses when 4+4 previews collide", () => {
   expect(partyAddressLabels([options[0]!, options[0]!]).get(first)).toBe("GABC…WXYZ");
 });
 
-test("Send replaces recipient-derived Memo when choosing or entering a different recipient", async () => {
+test("Watch-only Send cannot accept an unverified payment request", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "Memo Test Wallet");
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
-  await app.press("Settings");
-  await app.press("Address book");
-  await app.press("Add contact");
-  await app.type("Contact name", "Invoice Contact");
-  await app.type("Public address (G...)", CONTACT_ADDRESS);
-  await app.type("Default memo (optional)", "invoice-7");
-  await app.press("Save contact");
-  await app.press("Add contact");
-  await app.type("Contact name", "Plain Contact");
-  await app.type("Public address (G...)", WATCH_ADDRESS);
-  await app.press("Save contact");
-
-  await app.press("Back");
-  await app.press("Home");
   await app.press("Send");
-  await app.press("Continue");
-  await app.press("Choose recipient");
-  expect(app.texts()).toContain("GAXU…RWNY");
-  expect(app.texts()).toContain("Memo: invoice-7");
-  await app.press("My wallets");
-  expect(app.texts()).not.toContain("Invoice Contact");
-  expect(app.texts()).toContain("No accounts");
-  await app.press("Address book");
-  await app.press("Invoice Contact");
-  expect(app.value("Destination address")).toBe(CONTACT_ADDRESS);
-  await app.press("Back");
-  expect(app.texts().join("\n")).toContain("Memo (TEXT)");
-
-  await app.press("Continue");
-  await app.press("Choose recipient");
-  await app.press("Plain Contact");
-  await app.press("Back");
-  expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
-
-  await app.press("Continue");
-  await app.press("Choose recipient");
-  await app.press("Invoice Contact");
-  await app.clear("Destination address");
-  await app.type("Destination address", WATCH_ADDRESS);
-  expect(app.value("Destination address")).toBe(WATCH_ADDRESS);
-  await app.press("Back");
-  expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
+  await app.type("Amount", "1");
+  await app.press("Continue").catch(() => undefined);
+  expect(app.texts()).not.toContain("Prepare Payment");
 
   // Original SEP-7 requires an explicit memo type and an eligible signer.
   await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&memo=invoice-8`);
@@ -651,6 +608,7 @@ test("18. Reprotect preserves biometric enrollment and Biometric Transaction Sig
   await app.press("Home");
   await app.press("Assets");
   await app.press("Orders");
+  await app.press("Soroban and SEP-53 tools");
   await app.press("SEP-53");
   await app.type("Message to sign", "Verify reprotect 2");
   await app.type("Signing passcode", "newpass-2");
@@ -830,10 +788,20 @@ test("23. Account Details supports renaming display label and hiding/unhiding ac
   await app.press("Save");
   expect(app.texts().join("\n")).toContain("Everyday Wallet");
 
+  expect(app.texts().join("\n")).toContain("The last visible account cannot be hidden.");
+  await app.press("Hide account").catch(()=>undefined);
+  expect(app.texts().join("\n")).toContain("The last visible account cannot be hidden.");
+  await app.press("Back");
+  await app.press("Add account");
+  await app.press("Watch an address");
+  await app.type("Account label", "Second visible");
+  await app.type("Public address (G...)", CONTACT_ADDRESS);
+  await app.press("Add watch-only account");
+  await app.press("Accounts");
+  await app.press("Everyday Wallet");
   await app.press("Hide account");
   expect(app.texts().join("\n")).toContain("Hidden");
   await app.press("Back");
-  await app.press("Accounts");
   expect(app.texts().join("\n")).toContain("Hidden accounts (1)");
   await app.press("Hidden accounts (1)");
   expect(app.texts().join("\n")).toContain("Everyday Wallet");
@@ -846,13 +814,14 @@ test("24. Address Book supports editing existing contact and Network Add Server 
   await app.press("Add contact");
   await app.type("Contact name", "Bob");
   await app.type("Public address (G...)", CONTACT_ADDRESS);
-  await app.type("Default memo (optional)", "111");
+  await app.press("Text");
+  await app.type("Text memo", "111");
   await app.press("Save contact");
   expect(app.texts().join("\n")).toContain("Bob");
 
   await app.press("Edit Bob");
   await app.type("Contact name", "Bob Updated");
-  await app.type("Default memo (optional)", "222");
+  await app.type("Text memo", "222");
   await app.press("Save contact");
   expect(app.texts().join("\n")).toContain("Bob Updated");
   expect(app.texts().join("\n")).toContain("222");

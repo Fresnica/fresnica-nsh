@@ -127,7 +127,7 @@ export function AssetDetailsScreen() {
           const sendAllowed = () => (isNative() ? true : creditLine() ? canSendBalance(creditLine()!) : true);
           const removeAllowed = () => (!isNative() && creditLine() ? canRemoveIssuedBalance(creditLine()!) : false);
           const fiatText = () => {
-            if (!isNative() || hideHomeBalances()) return null;
+            if (!isNative() || hideHomeBalances() || network()!=="mainnet") return null;
             const q = freshXlmQuote();
             if (!q) return null;
             const est = estimateFiat(bal(), q.rate);

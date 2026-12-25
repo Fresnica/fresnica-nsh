@@ -144,9 +144,12 @@ pub struct PreparedOffer {
     pub review: OfferReview,
     wallet: WalletRecord,
     envelope: TransactionEnvelope,
+    reviewed_open_offer:Option<OpenOffer>,
 }
 
 impl PreparedOffer {
+    /// Fresh offer facts used by the exact cancellation/update review.
+    pub fn reviewed_open_offer(&self)->Option<&OpenOffer>{self.reviewed_open_offer.as_ref()}
     /// The on-ledger expiry of the exact reviewed unsigned offer.
     pub fn expires_at_unix_seconds(&self) -> Option<u64> {
         crate::transaction::classic_transaction_expiry(&self.envelope)
@@ -263,6 +266,10 @@ pub struct CandleSnapshot {
 }
 
 impl OpenOffer {
+    fn same_review_facts(&self,other:&Self)->bool{
+        self.offer_id==other.offer_id&&self.seller==other.seller&&self.selling==other.selling&&self.buying==other.buying&&
+        self.amount==other.amount&&self.price_n==other.price_n&&self.price_d==other.price_d
+    }
     pub fn from_horizon(raw: Value) -> Result<Self, String> {
         let offer_id = integer(raw.get("id"))
             .filter(|value| *value > 0)
@@ -493,6 +500,10 @@ impl FresnicaClient {
     pub fn submit_offer_guarded(
         &self,prepared:&PreparedOffer,passcode:&str,admission:&crate::transaction::SubmissionAdmission<'_>,
     )->Result<TransactionSubmission,String>{
+        if let Some(expected)=prepared.reviewed_open_offer(){
+            let current=OpenOffer::from_horizon(self.gateway().get_offer(expected.offer_id)?)?;
+            if !current.same_review_facts(expected)||current.seller!=prepared.review.source{return Err("offer_state_changed".into());}
+        }
         let mut envelope = prepared.envelope.clone();
         sign_and_submit(
             self.storage(),
@@ -522,6 +533,10 @@ impl FresnicaClient {
         system_auth_providers:&[SystemAuthUnlockProvider],external_providers:&[ExternalEd25519SigningProvider],
         admission:&crate::transaction::SubmissionAdmission<'_>,
     )->Result<TransactionSubmission,String>{
+        if let Some(expected)=prepared.reviewed_open_offer(){
+            let current=OpenOffer::from_horizon(self.gateway().get_offer(expected.offer_id)?)?;
+            if !current.same_review_facts(expected)||current.seller!=prepared.review.source{return Err("offer_state_changed".into());}
+        }
         let mut envelope = prepared.envelope.clone();
         sign_and_submit_with_providers(
             self.storage(),
@@ -669,6 +684,7 @@ impl FresnicaClient {
                 ledger_authorization,
             },
             wallet,
+            reviewed_open_offer:None,
             envelope,
         })
     }
@@ -780,6 +796,7 @@ impl FresnicaClient {
                 ledger_authorization,
             },
             wallet,
+            reviewed_open_offer:Some(OpenOffer::from_horizon(raw_offer)?),
             envelope,
         })
     }
@@ -861,6 +878,7 @@ impl FresnicaClient {
                 ledger_authorization,
             },
             wallet,
+            reviewed_open_offer:Some(OpenOffer::from_horizon(raw_offer)?),
             envelope,
         })
     }

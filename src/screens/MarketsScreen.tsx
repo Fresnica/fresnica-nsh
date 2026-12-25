@@ -4,14 +4,24 @@ import {
   bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
   TransactionAuthorizationSheet,
 } from "../ui/TransactionAuthorization";
-import { Clipboard, Scroll, Text, View, signal, effect, cleanup, lifecycle } from "nsh";
+import { Clipboard, Scroll, Text, View, signal, effect, cleanup, lifecycle, computed } from "nsh";
 import { offerDisplayPrice } from "../core/ref/offerDisplayPrice";
 import { rationalPrice } from "../core/ref/offerPolicy";
+import { assetKey } from "../core/ref/classicAmounts";
+import type { Asset } from "../core/ref/marketsTypes";
+import { filterOpenOrders, openOrderAssets, orderAssetCode } from "../core/ref/orderListQuery";
+import { asOpenOrder, sameOpenOrder } from "../core/marketClaimableView";
 import { homeStack, activeTab } from "../state/navigation";
 import {
   appTheme,
   canUseBiometricTxSigning,
   fetchPairTrades,
+  fetchOpenOffers,
+  openOffers,
+  openOffersReadState,
+  prepareCancelOfferOp,
+  selectedWallet,
+  mainnetWriteEnabled,
   inspectContractAbi,
   loadOrderBook,
   ledgerReadRevision,
@@ -30,6 +40,7 @@ import {
 import type {
   ContractInterfaceInfo,
   OfferReview,
+  OpenOfferRecord,
   NetworkId,
   OrderBookSnapshot,
   PairTradesSnapshot,
@@ -38,6 +49,9 @@ import type {
 } from "../types";
 import {
   AppIcon,
+  BottomSheet,
+  SearchBar,
+  IconButton,
   FieldInput,
   FresnicaButton,
   FresnicaCard,
@@ -66,7 +80,7 @@ export function MarketsScreen() {
   const pairTrades = signal<PairTradesSnapshot | null>(null);
   const offerPrep = signal<{
     prepId: string; review: OfferReview; authorization: ReviewAuthorizationStamp;
-    normalizedPrice: string | null; reviewedNetwork: NetworkId;
+    normalizedPrice: string | null; reviewedNetwork: NetworkId; expectedOrder?: OpenOfferRecord;
   } | null>(null);
   let offerDraftRevision = 0;
   const invalidateOfferDraft = () => {
@@ -86,10 +100,64 @@ export function MarketsScreen() {
   const outputMsg = signal<string | null>(null);
   const txResult = signal<{ title: string; summary: string; res: SubmitResult; network: NetworkId } | null>(null);
 
-  const isMainnetLocked = () => false;
+  const isMainnetLocked = () => network() === "mainnet" && !mainnetWriteEnabled();
+  const queryText=signal("");
+  const queryAsset=signal<Asset|undefined>(undefined);
+  const filterOpen=signal(false);
+  const ordersBusy=signal(false);
+  const ordersError=signal<string|null>(null);
+  const orders = computed(()=>{
+    const address=selectedWallet()?.address;
+    if(!address)return [];
+    return openOffers().flatMap(row=>{try{return [asOpenOrder(row,address)];}catch{return [];}});
+  });
+  const visibleOrders=computed(()=>filterOpenOrders(orders(),{text:queryText(),asset:queryAsset()}));
+  const filterAssets=computed(()=>openOrderAssets(orders(),queryAsset()));
+  const freshOrders=()=>openOffersReadState().status==="fresh";
+  let orderLoad=0, orderScope="", disposed=false;
+  const loadOrders=async()=>{
+    const key=ledgerReadScopeKey(),request=++orderLoad;
+    if(!key)return;
+    ordersBusy.set(true);ordersError.set(null);
+    try{await fetchOpenOffers();}
+    catch(error){if(request===orderLoad&&key===ledgerReadScopeKey()&&!isSupersededLedgerRead(error))ordersError.set(t("market.loadError"));}
+    finally{if(request===orderLoad&&key===ledgerReadScopeKey())ordersBusy.set(false);}
+  };
+  effect(()=>{
+    const key=ledgerReadScopeKey();
+    if(key===orderScope)return;
+    orderScope=key;orderLoad++;
+    queueMicrotask(()=>{
+      if(disposed||key!==ledgerReadScopeKey())return;
+      queryText.set("");queryAsset.set(undefined);filterOpen.set(false);ordersError.set(null);ordersBusy.set(false);
+      if(key)void loadOrders();
+    });
+  });
+  function currentOfferReview(prep:NonNullable<ReturnType<typeof offerPrep>>) {
+    // An automatic account refresh may invalidate the displayed cancellation
+    // facts. Never authorize a stale order or an order that disappeared.
+    const expected=prep.expectedOrder;
+    return !expected || (freshOrders() && sameOpenOrder(openOffers().find(row=>row.offerId===expected.offerId),expected));
+  }
+  async function handleCancelOffer(id:string) {
+    const scope=signingReviewContext("markets"),row=openOffers().find(item=>item.offerId===id);
+    if(!scope||!row||busy()||!freshOrders()||toolTab()!=="sdex"||isMainnetLocked())return;
+    errMsg.set(null);txResult.set(null);invalidateOfferDraft();
+    const revision=offerDraftRevision,reviewedNetwork=network();
+    busy.set(true);
+    try{
+      const prep=await prepareCancelOfferOp(id);
+      if(revision!==offerDraftRevision||toolTab()!=="sdex"||scope!==signingReviewContext("markets"))return;
+      if(!freshOrders()||!sameOpenOrder(openOffers().find(item=>item.offerId===id),row)||!sameOpenOrder(prep.review.openOffer,row))throw new Error(t("market.error.offer_state_changed"));
+      const authorization=bindReviewAuthorization("markets",scope,prep.review);
+      if(!authorization)throw new Error(t("passphrase.review.expired"));
+      offerPrep.set({...prep,authorization,normalizedPrice:offerDisplayPrice({n:row.price_n!,d:row.price_d!},row.selling,row.buying),reviewedNetwork,expectedOrder:row});
+    }catch(error){if(revision===offerDraftRevision&&scope===signingReviewContext("markets"))errMsg.set(error instanceof Error?error.message:String(error));}
+    finally{if(!disposed)busy.set(false);}
+  }
 
   const marketKey=()=>JSON.stringify([ledgerReadScopeKey(),baseAsset().trim(),counterAsset().trim()]);
-  let bookTicket=0,tradesTicket=0,bookManual=0,tradesManual=0,disposed=false,wantsBook=false,wantsTrades=false;
+  let bookTicket=0,tradesTicket=0,bookManual=0,tradesManual=0,wantsBook=false,wantsTrades=false;
   const handleLoadOrderBook=async(silent=false)=>{
     wantsBook=true;
     const key=marketKey(), ticket=++bookTicket;
@@ -133,7 +201,7 @@ export function MarketsScreen() {
       });
     }
   });
-  cleanup(()=>{disposed=true;++bookTicket;++tradesTicket;});
+  cleanup(()=>{disposed=true;++bookTicket;++tradesTicket;++orderLoad;});
 
   const handlePrepareOffer = async () => {
     const scope = signingReviewContext("markets");
@@ -171,11 +239,14 @@ export function MarketsScreen() {
   const showOfferSubmission = (prep: NonNullable<ReturnType<typeof offerPrep>>, res: SubmitResult) => {
     if (offerPrep() !== prep || signingReviewContext("markets") !== prep.authorization.scope) return;
     offerPrep.set(null);
+    void loadOrders();
     txResult.set({ title: t("markets.offerSubmitted"), summary: prep.review.summary, res, network: prep.reviewedNetwork });
   };
   const offerAuthorization = createTransactionAuthorization({
     route: "markets",
+    retireOnBackground: true,
     review: offerPrep,
+    isReviewCurrent: currentOfferReview,
     setBusy: (value) => busy.set(value),
     error: errMsg,
     setError: (value) => errMsg.set(value),
@@ -230,8 +301,8 @@ export function MarketsScreen() {
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title={t("markets.title")}
-        subtitle="SDEX · Soroban · SEP-53"
-        onBack={() => homeStack.pop()}
+        subtitle={toolTab()==="sdex"?"SDEX":toolTab()==="soroban"?"Soroban":"SEP-53"}
+        onBack={() => {if(toolTab()!=="sdex"){toolTab.set("sdex");errMsg.set(null);outputMsg.set(null);}else homeStack.pop();}}
         trailing={
           <If when={showNetworkBadge()}>
             <StatusPill
@@ -241,22 +312,15 @@ export function MarketsScreen() {
           </If>
         }
       />
-      <Scroll style={{ flex: 1 }}>
+      <Scroll style={{ flex: 1 }} refreshing={ordersBusy()} onRefresh={()=>void loadOrders()}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
-          <SegmentedControl
-            options={[
-              { id: "sdex", label: "SDEX" },
-              { id: "soroban", label: "Soroban" },
-              { id: "sep53", label: "SEP-53" },
-            ]}
-            selected={toolTab()}
-            onSelect={(next) => {
-              if (toolTab() !== next) invalidateOfferDraft();
-              toolTab.set(next);
-              errMsg.set(null);
-              outputMsg.set(null);
-            }}
-          />
+          <If when={toolTab()!=="sdex"}>
+            <SegmentedControl<ToolTab>
+              options={[{id:"soroban",label:"Soroban"},{id:"sep53",label:"SEP-53"}]}
+              selected={toolTab()}
+              onSelect={next=>{invalidateOfferDraft();toolTab.set(next);errMsg.set(null);outputMsg.set(null);}}
+            />
+          </If>
 
           <If when={txResult()}>
             {(tr) => (
@@ -296,6 +360,34 @@ export function MarketsScreen() {
 
           <If when={toolTab() === "sdex"}>
             <View style={{ gap: 14 }}>
+              <FresnicaCard gap={12}>
+                <View style={{ flexDirection:"row",alignItems:"center",justifyContent:"space-between" }}>
+                  <SectionTitle title={t("market.orders")} />
+                  <IconButton icon="refreshCw" accessibilityLabel={t("market.refresh")} disabled={ordersBusy()} onPress={()=>void loadOrders()} />
+                </View>
+                <SearchBar value={queryText()} placeholder={t("market.orders.search")} onChange={queryText.set} />
+                <FresnicaButton label={queryAsset()?assetKey(queryAsset()!):t("activity.filters.allAssets")}
+                  compact={true} variant="secondary" onPress={()=>filterOpen.set(true)}/>
+                <If when={!freshOrders()&&openOffers().length>0}>
+                  <Text style={{color:appTheme().colors.textSecondary,fontSize:12}}>{t("market.orders.cached")}</Text>
+                </If>
+                <If when={ordersError()||openOffersReadState().status==="failed"}>
+                  <Text style={{color:appTheme().colors.negative,fontSize:12}}>{ordersError()??t("market.loadError")}</Text>
+                </If>
+                <If when={visibleOrders().length===0}>
+                  <Text style={{color:appTheme().colors.textSecondary,fontSize:13}}>
+                    {ordersBusy()||openOffersReadState().status==="loading"?t("claimable.loading"):orders().length?t("market.orders.noMatches"):
+                      freshOrders()?t("market.orders.empty"):openOffersReadState().status==="cached"?t("market.orders.cachedEmpty"):t("market.loadError")}
+                  </Text>
+                </If>
+                <Each of={visibleOrders()} key={row=>row.id}>
+                  {row=><ListRow title={assetKey(row().selling)+" → "+assetKey(row().buying)}
+                    subtitle={offerDisplayPrice(row().price,orderAssetCode(row().selling),orderAssetCode(row().buying))}
+                    value={row().amount} trailing={<FresnicaButton label={t("market.cancelOffer")} compact={true} variant="secondary"
+                      disabled={!freshOrders()||busy()||!!offerPrep()||!signingReviewContext("markets")||isMainnetLocked()}
+                      onPress={()=>void handleCancelOffer(row().id)}/>}/>}
+                </Each>
+              </FresnicaCard>
               <FresnicaCard gap={12}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <SettingsIconTile name="trendingUp" />
@@ -434,6 +526,10 @@ export function MarketsScreen() {
                         { label: t("account.network"), value: prep().review.network },
                       ]}
                     />
+                    <If when={!currentOfferReview(prep())}>
+                      <Text style={{color:appTheme().colors.negative,fontSize:12}}>{t("market.error.offer_state_changed")}</Text>
+                    </If>
+                    <FresnicaButton label={t("common.cancel")} variant="secondary" disabled={busy()} onPress={invalidateOfferDraft}/>
                     <FresnicaButton
                       label={t("passphrase.review.continue")}
                       icon="shieldCheck"
@@ -450,6 +546,8 @@ export function MarketsScreen() {
                   </View>
                 )}
               </If>
+              <FresnicaButton label={t("markets.sorobanTools")} variant="secondary"
+                disabled={busy()||!!offerPrep()} onPress={()=>{toolTab.set("soroban");errMsg.set(null);outputMsg.set(null);}}/>
             </View>
           </If>
 
@@ -584,6 +682,15 @@ export function MarketsScreen() {
           </If>
         </View>
       </Scroll>
+      <BottomSheet open={filterOpen()} title={t("market.chooseAsset")} onClose={()=>filterOpen.set(false)}>
+        <ListRow title={t("activity.filters.allAssets")} selected={!queryAsset()} onPress={()=>{queryAsset.set(undefined);filterOpen.set(false);}}/>
+        <Each of={filterAssets()} key={assetKey}>
+          {asset=><ListRow title={orderAssetCode(asset())}
+            subtitle={asset().kind==="credit"?assetKey(asset()):undefined}
+            selected={!!queryAsset()&&assetKey(queryAsset()!)===assetKey(asset())}
+            onPress={()=>{queryAsset.set(asset());filterOpen.set(false);}}/>}
+        </Each>
+      </BottomSheet>
       <TransactionAuthorizationSheet {...offerAuthorization.sheet} />
     </View>
   );

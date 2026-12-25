@@ -1,6 +1,6 @@
 import type { HistoryEntry } from './historyTypes';
 
-function retainReferenceEvidence(entry: HistoryEntry, _prior: HistoryEntry | undefined): HistoryEntry { return entry; }
+import {retainReferenceEvidence} from '../history/claimableEffects';
 
 export function mergeHistoryEntries(fresh: readonly HistoryEntry[], older: readonly HistoryEntry[]): HistoryEntry[] {
   const byId = new Map(older.map(entry => [entry.id, entry]));

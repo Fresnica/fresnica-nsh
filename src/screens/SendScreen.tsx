@@ -1,17 +1,24 @@
 import { Share } from "nsh-extra";
-import { Scroll, Text, View, effect, signal } from "nsh";
+import { Scroll, Text, View, effect, lifecycle, signal } from "nsh";
 import { Button } from "nsh/base";
-import { t } from "../i18n";
-import type { ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import { t, tFmt } from "../i18n";
+import { reviewAuthorizationRemaining, type ReviewAuthorizationStamp } from "../core/reviewAuthorization";
+import { validatePaymentMemo } from "../core/history/historyMemoValidation";
 import {
   bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
   TransactionAuthorizationSheet,
 } from "../ui/TransactionAuthorization";
 import { resolveRequestSendPrefill } from "../core/requestSendPrefill";
-import { computeMaxSpendableAmount } from "../core/nativeBalanceBreakdown";
+import { computeMaxSpendableAmount, parseStroopsExact } from "../core/nativeBalanceBreakdown";
 import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
   appTheme,
+  activeHorizonUrl,
+  addContact,
+  balanceLoading,
+  ledgerReadScopeKey,
+  refreshHorizon,
+  wallets,
   balanceSnapshot,
   contacts,
   discreetMode,
@@ -32,8 +39,8 @@ import {
   showNetworkBadge,
   networkBadgeLabel,
 } from "../state/wallet";
-import type { PaymentMemoType, PaymentReview, SubmitResult } from "../types";
-import { SendAccountPicker } from "../ui/SendAccountPicker";
+import type { BalanceSnapshot, PaymentMemoType, PaymentReview, SubmitResult } from "../types";
+import { contactFromPaymentReview, contactMatchesReview, contactMemoType, SendAccountPicker } from "../ui/SendAccountPicker";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import {
   AccountAvatar,
@@ -57,6 +64,19 @@ import {
   TransactionResult,
 } from "../ui/components";
 
+// The ledger coordinator already clears/retire scopes on wallet/node switches.
+export function currentSendBalance(snapshot: BalanceSnapshot | null, address: string | undefined, endpoint: string, asset: string, loading: boolean): BalanceSnapshot | null {
+  if (loading || !address || !snapshot?.exists || snapshot.fromCache ||
+      snapshot.accountState?.address !== address || snapshot.primaryEndpoint !== endpoint ||
+      snapshot.servedEndpoint !== endpoint || !snapshot.fetchedAtMs) return null;
+  if (asset !== "XLM") {
+    const [code, issuer] = asset.split(":");
+    const line = snapshot.accountState.balances.find(b => b.kind === "credit" && b.code === code && b.issuer === issuer);
+    if (!line || line.kind !== "credit" || !line.isAuthorized || !snapshot.assets.some(b => b.identity === asset)) return null;
+  }
+  return snapshot;
+}
+
 export function SendScreen() {
   const paymentAsset = signal("XLM");
   const destination = signal("");
@@ -71,6 +91,9 @@ export function SendScreen() {
   const reviewError = signal<string | null>(null);
   const paymentPrep = signal<{ prepId: string; review: PaymentReview; authorization: ReviewAuthorizationStamp; assetIdentity: string } | null>(null);
   const inspectedParty = signal<{ prepId: string; role: "from" | "to" } | null>(null);
+  const addContactReview = signal<string | null>(null);
+  const contactName = signal("");
+  const closeParty = () => { inspectedParty.set(null); addContactReview.set(null); contactName.set(""); };
   const txResult = signal<{ title: string; summary: string; res: SubmitResult } | null>(null);
   const step = signal<"details" | "recipient">("details");
   const assetPickerOpen = signal(false);
@@ -82,17 +105,36 @@ export function SendScreen() {
     const current = paymentPrep();
     const party = inspectedParty();
     if (!current || !party || party.prepId !== current.prepId ||
-        signingReviewContext("send-form") !== current.authorization.scope) return null;
+        signingReviewContext("send-form") !== current.authorization.scope || lifecycle() !== "active" ||
+        reviewAuthorizationRemaining(current.authorization, Date.now(), performance.now()) <= 0) return null;
     return {
-      role: party.role,
+      prepId: current.prepId, role: party.role,
+      contact: party.role === "to" ? contactFromPaymentReview(current.review) : null,
       address: party.role === "from" ? current.review.source : current.review.destination,
       memo: party.role === "to" ? current.review.memo : null,
     };
   };
 
-  const computeMaxAmount = (): string => {
-    const snap = balanceSnapshot();
-    if (!snap) return "0";
+  const contactCandidate = () => {
+    const party = partyDetails(), candidate = party?.contact;
+    return candidate && !wallets().some(w => w.address === candidate.address) &&
+      !contacts().some(c => contactMatchesReview(c, candidate)) && !busy() ? candidate : null;
+  };
+  const freshBalance = () => selectedWallet()?.protected
+    ? currentSendBalance(balanceSnapshot(), selectedWallet()?.address, activeHorizonUrl(), paymentAsset().trim(), balanceLoading())
+    : null;
+  let lastReadScope = "";
+  effect(() => {
+    const scope = ledgerReadScopeKey();
+    if (!scope || scope === lastReadScope) return;
+    lastReadScope = scope;
+    queueMicrotask(() => {
+      if (scope === ledgerReadScopeKey() && lifecycle() === "active") void refreshHorizon({ force: true }).catch(() => undefined);
+    });
+  });
+  const computeMaxAmount = (): string | null => {
+    const snap = freshBalance();
+    if (!snap) return null;
     const id = paymentAsset().trim();
     const assetEntry = snap.assets.find((a) => a.identity === id);
     const bal = id.toUpperCase() === "XLM" ? snap.xlmBalance : (assetEntry?.balance ?? "0");
@@ -106,6 +148,17 @@ export function SendScreen() {
     );
   };
 
+  const canContinue = () => {
+    const snap = freshBalance(), quantity = parseStroopsExact(amount());
+    if (!snap || quantity <= 0n) return false;
+    const id = paymentAsset().trim(), entry = snap.assets.find(a => a.identity === id);
+    const upperBound = parseStroopsExact(id === "XLM" ? snap.xlmBalance : entry?.balance)
+      - parseStroopsExact(entry?.sellingLiabilities);
+    // Native preparation remains authoritative for reserve, current fee and
+    // destination eligibility; never make a fixed UI estimate a protocol rule.
+    return quantity <= upperBound && parseStroopsExact(snap.xlmBalance) > 0n;
+  };
+
   const memoHint = (kind: PaymentMemoType): string => {
     if (kind === "text") return t("send.memoHintText");
     if (kind === "id") return t("send.memoHintId");
@@ -117,17 +170,12 @@ export function SendScreen() {
   const validateMemoClient = (): string | null => {
     const kind = memoType();
     const val = kind === "text" ? memo() : memo().trim();
-    if (kind === "none" || !val) {
-      if (kind !== "none" && kind !== "text" && !val) return t("send.memoErrEmpty", { kind });
-      return null;
-    }
-    if (kind === "text" && new TextEncoder().encode(val).length > 28) {
-      return t("send.memoErrTextLen");
-    }
-    if (kind === "id" && !/^\d+$/.test(val)) {
-      return t("send.memoErrIdDigits");
-    }
-    if ((kind === "hash" || kind === "return") && !/^[0-9a-fA-F]{64}$/.test(val)) {
+    try {
+      validatePaymentMemo(kind === "none" ? undefined : { type: kind, value: val });
+    } catch {
+      if (kind === "text") return t("send.memoErrTextLen");
+      if (!val) return t("send.memoErrEmpty", { kind });
+      if (kind === "id") return t("send.memoErrIdDigits");
       return t("send.memoErrHex", { kind: kind === "hash" ? t("send.memoHash") : t("send.memoReturn") });
     }
     return null;
@@ -135,7 +183,7 @@ export function SendScreen() {
 
   const selectedAssetBalance = () => {
     const id = paymentAsset().trim();
-    const snap = balanceSnapshot();
+    const snap = freshBalance();
     if (!snap) return null;
     if (id.toUpperCase() === "XLM") return snap.xlmBalance;
     const hit = snap.assets.find((a) => a.identity === id);
@@ -211,10 +259,18 @@ export function SendScreen() {
 
   const handlePreparePayment = async () => {
     const scope = signingReviewContext("send-form");
-    if (!scope || busy()) return;
+    if (!scope || busy() || !canContinue()) return;
     reviewError.set(null);
     txResult.set(null);
     paymentPrep.set(null);
+    // A complete manually typed URI is decoded as a draft, never submitted.
+    // A pasted URI can also populate immediately, but a valid partial URI
+    // reached while typing must not discard the remaining amount/memo.
+    if(destination().trim().startsWith("web+stellar:")){
+      try{applySep7OrAddress(destination());reviewError.set(null);}catch(err){reviewError.set(err instanceof Error?err.message:String(err));}
+      return;
+    }
+    if(destination().includes("web+stellar:")){reviewError.set(t("request.ingress.rejected.invalid"));return;}
     if (paymentRequestNetwork !== undefined && paymentRequestNetwork !== network()) {
       reviewError.set(t("request.ingress.rejected.network"));
       return;
@@ -399,7 +455,7 @@ export function SendScreen() {
                 badge={
                   <If
                     when={(() => {
-                      if (discreetMode() || paymentAsset().trim().toUpperCase() !== "XLM") return null;
+                      if (network() !== "mainnet" || discreetMode() || paymentAsset().trim().toUpperCase() !== "XLM") return null;
                       const q = freshXlmQuote();
                       const raw = amount().trim();
                       if (!q || !raw) return null;
@@ -431,18 +487,23 @@ export function SendScreen() {
                         ? discreetMode()
                           ? t("send.availableMasked")
                           : t("send.availableValue", { amount: selectedAssetBalance()! })
-                        : ""}
+                        : tFmt(balanceLoading() ? "send.step.checkingBalance" : "send.blocked.loadErrorTitle")}
                     </Text>
                     <FresnicaButton
                       label={t("send.max")}
-                      variant="subtle"
+                      variant="ghost"
                       compact={true}
-                      onPress={() => amount.set(computeMaxAmount())}
+                      disabled={computeMaxAmount() === null}
+                      onPress={() => { const value = computeMaxAmount(); if (value !== null) amount.set(value); }}
                     />
                   </View>
                 }
               />
 
+              <If when={!balanceLoading() && !freshBalance()}>
+                <FresnicaButton label={tFmt("send.step.recheckBalance")} variant="secondary" compact={true}
+                  onPress={() => void refreshHorizon({ force: true }).catch(() => undefined)} />
+              </If>
               <If when={requestMessage()}>
                 <FresnicaCard gap={6}>
                   <SectionTitle title={t("send.request.context")} />
@@ -493,7 +554,7 @@ export function SendScreen() {
                   placeholder="G... or web+stellar:pay?..."
                   value={destination()}
                   onChange={(v) => {
-                    if (v.trim().startsWith("web+stellar:")) {
+                    if (v.trim().startsWith("web+stellar:") && Math.abs(v.length-destination().length)>1) {
                       try {
                         applySep7OrAddress(v);
                         reviewError.set(null);
@@ -503,6 +564,7 @@ export function SendScreen() {
                       }
                     } else {
                       editRecipient(v);
+                      reviewError.set(v.includes("web+stellar:")&&!v.trim().startsWith("web+stellar:")?t("request.ingress.rejected.invalid"):null);
                     }
                   }}
                 />
@@ -544,11 +606,11 @@ export function SendScreen() {
                     { label: t("common.amount"), value: `${prep().review.amount} ${prep().review.asset}` },
                     {
                       label: t("send.review.from"), value: shortAddress(prep().review.source),
-                      onInspect: () => inspectedParty.set({ prepId: prep().prepId, role: "from" }),
+                      onInspect: () => { closeParty(); inspectedParty.set({ prepId: prep().prepId, role: "from" }); },
                     },
                     {
                       label: t("send.review.to"), value: shortAddress(prep().review.destination),
-                      onInspect: () => inspectedParty.set({ prepId: prep().prepId, role: "to" }),
+                      onInspect: () => { closeParty(); inspectedParty.set({ prepId: prep().prepId, role: "to" }); },
                     },
                     { label: t("common.networkFee"), value: `${prep().review.feeXlm} XLM` },
                     { label: t("account.network"), value: prep().review.network },
@@ -588,7 +650,9 @@ export function SendScreen() {
           <If when={step() === "details" && !paymentPrep()}>
             <FresnicaButton
               label={t("common.continue")}
+              disabled={!canContinue()}
               onPress={() => {
+                if (!canContinue()) return;
                 const memoErr = validateMemoClient();
                 if (memoErr) {
                   reviewError.set(memoErr);
@@ -600,10 +664,14 @@ export function SendScreen() {
             />
           </If>
           <If when={step() === "recipient" && !paymentPrep()}>
+            <If when={!balanceLoading() && !freshBalance()}>
+              <FresnicaButton label={tFmt("send.step.recheckBalance")} variant="secondary" compact={true}
+                onPress={() => void refreshHorizon({ force: true }).catch(() => undefined)} />
+            </If>
             <FresnicaButton
               label={busy() ? t("send.preparing") : t("send.preparePayment")}
               icon="send"
-              disabled={busy()}
+              disabled={busy() || !canContinue()}
               onPress={() => void handlePreparePayment()}
             />
           </If>
@@ -630,7 +698,7 @@ export function SendScreen() {
       <BottomSheet
         open={partyDetails() !== null}
         title={t(partyDetails()?.role === "from" ? "send.review.from" : "send.review.to")}
-        onClose={() => inspectedParty.set(null)}
+        onClose={closeParty}
       >
         <If when={partyDetails()}>
           {(party) => (
@@ -638,6 +706,22 @@ export function SendScreen() {
               <PublicAddressField address={party().address} />
               <If when={party().memo}>
                 {(memo) => <Text>{t("send.review.memo")}: {memo()}</Text>}
+              </If>
+              <If when={contactCandidate()}>
+                <If when={addContactReview() === party().prepId} else={
+                  <FresnicaButton label={t("contact.add")} variant="secondary" icon="plus"
+                    onPress={() => { if (contactCandidate()) { contactName.set(""); addContactReview.set(party().prepId); } }} />
+                }>
+                  <FieldInput label={t("settings.contactName")} placeholder="" value={contactName()} onChange={v => contactName.set(v)} />
+                  <FresnicaButton label={t("settings.saveContact")} disabled={!contactName().trim()}
+                    onPress={() => {
+                      const exact = partyDetails(), candidate = contactCandidate();
+                      if (!exact || !candidate || exact.prepId !== addContactReview()) return;
+                      if (addContact(contactName(), candidate.address, candidate.memo, candidate.memoType)) {
+                        addContactReview.set(null); contactName.set("");
+                      }
+                    }} />
+                </If>
               </If>
               <FresnicaButton
                 label={t("common.share")}
@@ -713,13 +797,13 @@ export function SendScreen() {
         <SendAccountPicker
           title={t("send.chooseRecipient")}
           onClose={() => recipientPickerOpen.set(false)}
-          contacts={contacts().map(c => ({ id: c.name, name: c.name, address: c.address, memo: c.memo }))}
+          contacts={contacts().map(c => ({ id: c.name, name: c.name, address: c.address, memo: c.memo, memoType: contactMemoType(c) }))}
           wallets={visibleWallets().filter(w => w.address !== selectedWallet()?.address)
             .map(w => ({ id: w.name, name: walletDisplayName(w), address: w.address }))}
           onSelect={(_tab, option) => {
             if (!recipientPickerOpen()) return;
             recipientPickerOpen.set(false);
-            applyRecipient(option.address, option.memo);
+            applyRecipient(option.address, option.memo, option.memoType);
           }}
         />
       </If>

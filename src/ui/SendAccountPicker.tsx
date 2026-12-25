@@ -1,6 +1,8 @@
 import { Text, View, computed, signal } from "nsh";
 import { Button } from "nsh/base";
-import { t } from "../i18n";
+import { t, tFmt } from "../i18n";
+import type { ContactRecord, PaymentMemoType, PaymentReview } from "../types";
+import { validateContactMemo } from "../core/history/historyMemoValidation";
 import { appTheme } from "../state/wallet";
 import { AccountAvatar, AppIcon, BottomSheet, GroupedCard, SearchBar, SegmentedControl, hapticLight } from "./components";
 
@@ -9,7 +11,38 @@ export type SendPartyOption = {
   name: string;
   address: string;
   memo?: string | null;
+  memoType?: PaymentMemoType;
 };
+
+export function contactMemoType(contact: Pick<ContactRecord, "memo" | "memo_type">): PaymentMemoType {
+  return contact.memo_type ?? (contact.memo ? "text" : "none");
+}
+
+export function memoLabel(kind: PaymentMemoType, value: string): string {
+  return kind === "text" ? t("send.picker.memo", { value })
+    : `${tFmt(`send.memo.type.${kind}`)}: ${value}`;
+}
+
+// The exact prepared review, not the editable Send form or formatted memo
+// summary, is the only source for a new contact created from review.
+export function contactFromPaymentReview(review: PaymentReview): { address: string; memoType: PaymentMemoType; memo: string } | null {
+  const type = review.memoType ?? "none";
+  const value = review.memoValue ?? "";
+  if (!/^(?:G[A-Z2-7]{55}|M[A-Z2-7]{68})$/.test(review.destination)) return null;
+  if (type === "none") {
+    if (value || review.memo) return null;
+    return { address: review.destination, memoType: "none", memo: "" };
+  }
+  try {
+    const memo = validateContactMemo({ type, value });
+    return memo ? { address: review.destination, memoType: memo.type, memo: memo.value } : null;
+  } catch { return null; }
+}
+
+export function contactMatchesReview(contact: ContactRecord, review: NonNullable<ReturnType<typeof contactFromPaymentReview>>): boolean {
+  return contact.address === review.address && contactMemoType(contact) === review.memoType &&
+    (contact.memo ?? "") === review.memo;
+}
 
 type PickerTab = "contacts" | "wallets";
 
@@ -47,7 +80,7 @@ export function SendAccountPicker(props: {
   const choose = (option: SendPartyOption) => {
     const group = tab();
     const live = (group === "contacts" ? props.contacts : props.wallets)?.find(candidate =>
-      candidate.id === option.id && candidate.address === option.address && candidate.memo === option.memo);
+      candidate.id === option.id && candidate.address === option.address && candidate.memo === option.memo && candidate.memoType === option.memoType);
     if (!live) return;
     hapticLight();
     props.onSelect(group, live);
@@ -79,7 +112,7 @@ export function SendAccountPicker(props: {
                 const selected = () => tab() === "wallets" && props.selected === row().id;
                 const address = () => labels().get(row().address) ?? row().address;
                 return (
-                  <Button accessibilityLabel={[row().name, row().address, row().memo ? t("send.picker.memo", { value: row().memo! }) : undefined].filter(Boolean).join(", ")}
+                  <Button accessibilityLabel={[row().name, row().address, row().memo ? memoLabel(row().memoType ?? "text", row().memo!) : undefined].filter(Boolean).join(", ")}
                     accessibilityState={{ selected: selected() }}
                     onPress={() => choose(row())}
                     style={{
@@ -98,7 +131,7 @@ export function SendAccountPicker(props: {
                       </Text>
                       <If when={row().memo}>
                         {(value) => <Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>
-                          {t("send.picker.memo", { value: value() })}
+                          {memoLabel(row().memoType ?? "text", value())}
                         </Text>}
                       </If>
                     </View>

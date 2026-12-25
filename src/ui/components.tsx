@@ -1,4 +1,4 @@
-import { Clipboard, Image, Scroll, Text, View, cleanup, platform, signal, type ViewRef } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, cleanup, effect, platform, signal, type ViewRef } from "nsh";
 import { protectDialogOf } from "nsh-privacy-shield";
 import { createSecureSheetGate } from "../core/secureSheetGate";
 import { Button, Input } from "nsh/base";
@@ -10,6 +10,8 @@ import { t } from "../i18n";
 import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, screenCaptureProtectionEnabled, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
 import { FRESNICA_MARK_URI, UNKNOWN_TOKEN_URI, XLM_MARK_DARK_INK_URI, XLM_MARK_LIGHT_INK_URI } from "./brandAssets";
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
+import { accountAvatarPort } from "../state/accountAvatars";
+import { accountAvatarAddress, type AccountAvatarPort } from "../core/ref/AccountAvatars";
 
 export { AppIcon, type AppIconName } from "./icons";
 
@@ -70,11 +72,24 @@ export function AppBrandMark(props: { label?: string; size?: number }) {
   );
 }
 
-export function AccountAvatar(props: { address: string; size?: number }) {
+export function AccountAvatar(props: { address: string; size?: number; active?:boolean }) {
   const size = props.size ?? 42;
+  let observed:{key:string;service:AccountAvatarPort;revision:number}|undefined;
+  const key=()=>accountAvatarAddress(props.address);
+  const remote=()=>{const service=accountAvatarPort(),address=key();return address&&service?.allowsOnline(address)?service.read(address):undefined;};
+  effect(()=>{
+    const service=accountAvatarPort(),address=key(),uri=remote(),snapshot=service?.getSnapshot();
+    if(props.active===false||!service||!address||!service.allowsOnline(address)||!snapshot){observed=undefined;return;}
+    if(uri){observed={key:address,service,revision:snapshot.revision};return;}
+    // Original component permits an expiry refresh but avoids mounted rows
+    // reclaiming each other's capacity-evicted images.
+    const onlyExpired=observed?.key===address&&observed.service===service&&observed.revision===snapshot.revision;
+    const owner=new AbortController();void service.load(address,owner.signal,{onlyExpired}).catch(()=>undefined);
+    return ()=>owner.abort();
+  });
   return (
     <Image
-      src={identiconDataUri(props.address || "STELLAR", themeMode() === "dark")}
+      src={remote()??identiconDataUri(props.address || "STELLAR", themeMode() === "dark")}
       style={{
         width: size,
         height: size,

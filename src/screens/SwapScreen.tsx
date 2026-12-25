@@ -1,3 +1,5 @@
+import {toHistoryEntry} from "../core/historyDisplayVisibility";
+import {isPathSwap} from "../core/ref/pathPaymentHistory";
 import { Scroll, Text, View, computed, effect, cleanup, lifecycle, signal } from "nsh";
 import { swapQuoteRate } from "../core/ref/swapDisplay";
 import { Button } from "nsh/base";
@@ -105,7 +107,8 @@ export function SwapScreen() {
       }
     }
     for (const op of historyOps()) {
-      if (op.type.includes("path_payment")) {
+      const entry=toHistoryEntry(op,selectedWallet()?.address??"");
+      if (entry.kind==="path-payment"&&isPathSwap(entry)) {
         const failed = op.entry && "successful" in op.entry && op.entry.successful === false;
         out.push({
           key: `h:${op.operationId}`,

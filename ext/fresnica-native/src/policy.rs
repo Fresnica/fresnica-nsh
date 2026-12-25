@@ -244,11 +244,12 @@ fn eval_predicate(pred: &Value, ledger_secs: i64, last_modified_secs: Option<i64
 /// Evaluates whether a claimant's predicate allows claiming at `ledger_close_time`.
 pub fn evaluate_claimable_window(
     predicate: &Value,
-    last_modified_time: Option<&str>,
+    _last_modified_time: Option<&str>,
     ledger_close_secs: i64,
 ) -> ClaimableWindow {
-    let base = last_modified_time.and_then(parse_rfc3339_secs);
-    match eval_predicate(predicate, ledger_close_secs, base) {
+    // Horizon last_modified_time is NOT the creation epoch. Relative
+    // conditions without explicit creation evidence fail closed.
+    match eval_predicate(predicate, ledger_close_secs, None) {
         Some(true) => ClaimableWindow::Available,
         Some(false) => {
             // Distinguish locked (`not(before)` whose inner is still true) from expired
@@ -309,6 +310,7 @@ mod tests {
         let locked_pred = json!({ "not": { "abs_before": "2026-12-21T00:00:00Z" } });
         assert_eq!(evaluate_claimable_window(&locked_pred, None, before), ClaimableWindow::Locked);
         assert_eq!(evaluate_claimable_window(&locked_pred, None, after), ClaimableWindow::Available);
+        assert_eq!(evaluate_claimable_window(&json!({"rel_before":"300"}),Some("2026-12-22T00:00:00Z"),after),ClaimableWindow::Unknown);
     }
 
     #[test]
