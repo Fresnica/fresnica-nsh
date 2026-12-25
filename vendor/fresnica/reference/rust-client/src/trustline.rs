@@ -221,6 +221,7 @@ impl FresnicaClient {
             transaction_timeout_seconds: self.classic_transaction_timeout_seconds(),
             ledger_authorization,
         };
+        self.pending_transaction_store().check_candidate(self.network(),&wallet.address,&envelope,Some(review.operation.label()),self.gateway())?;
         Ok(PreparedTrustline {
             review,
             wallet,
@@ -233,6 +234,12 @@ impl FresnicaClient {
         prepared: &PreparedTrustline,
         passcode: &str,
     ) -> Result<TransactionSubmission, String> {
+        self.submit_trustline_guarded(prepared,passcode,&crate::transaction::allow_unscoped_claim)
+    }
+
+    pub fn submit_trustline_guarded(
+        &self,prepared:&PreparedTrustline,passcode:&str,admission:&crate::transaction::SubmissionAdmission<'_>,
+    )->Result<TransactionSubmission,String>{
         let mut envelope = prepared.envelope.clone();
         sign_and_submit(
             self.storage(),
@@ -242,6 +249,8 @@ impl FresnicaClient {
             &mut envelope,
             self.gateway(),
             passcode,
+            Some(prepared.review.operation.label()),
+            admission,
         )
     }
 
@@ -252,6 +261,14 @@ impl FresnicaClient {
         system_auth_providers: &[SystemAuthUnlockProvider],
         external_providers: &[ExternalEd25519SigningProvider],
     ) -> Result<TransactionSubmission, String> {
+        self.submit_trustline_with_providers_guarded(prepared,passcode,system_auth_providers,external_providers,&crate::transaction::allow_unscoped_claim)
+    }
+
+    pub fn submit_trustline_with_providers_guarded(
+        &self,prepared:&PreparedTrustline,passcode:Option<&str>,
+        system_auth_providers:&[SystemAuthUnlockProvider],external_providers:&[ExternalEd25519SigningProvider],
+        admission:&crate::transaction::SubmissionAdmission<'_>,
+    )->Result<TransactionSubmission,String>{
         let mut envelope = prepared.envelope.clone();
         sign_and_submit_with_providers(
             self.storage(),
@@ -263,6 +280,8 @@ impl FresnicaClient {
             passcode,
             system_auth_providers,
             external_providers,
+            Some(prepared.review.operation.label()),
+            admission,
         )
     }
 }

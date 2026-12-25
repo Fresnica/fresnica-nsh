@@ -4,6 +4,11 @@ import { ledgerAccountId, ledgerScopeKey, type LedgerScope, type ReadTicket } fr
 import { NodeReadError } from "../core/ledgerRead/NodeReadError";
 import type { NativeLedgerTransport } from "../core/ledgerRead/nativeAccountEffects";
 import type { AccountSyncMode } from "../core/ledgerRead/AccountEffects";
+import type { NodeReadSession } from "../core/ledgerRead/createNodeReadSession";
+import { nodeReadError } from "../core/ledgerRead/nativeAccountEffects";
+import type { SubmissionAccount, SubmissionJournalTransport } from "../core/submission/bindSubmissionRecovery";
+import { decodeJournal, blockingSubmission, journalRow, type SubmissionJournalRow } from "../core/submission/journal";
+import type { LedgerObservation } from "../core/submission/startPostSubmitReadConvergence";
 import { assertNewProtectionPassphrase } from "../core/ref/newPassphrasePolicy";
 import { derivePathPaymentProtection, selectBestPathPaymentQuote } from "../core/ref/quotePolicy";
 import type { PathPaymentQuoteRequest, PathPaymentQuote } from "../core/ref/pathPaymentTypes";
@@ -202,18 +207,45 @@ export const assetCatalog = signal<AssetCatalogEntry[]>([]);
 export const dappCatalog = signal<DappCatalogItem[]>([]);
 export const dappIconCache = signal<Record<string, string>>({});
 export const tokenIconCache = signal<Record<string, string>>({});
-const pendingRows = signal<PendingTx[]>([]);
-function readPendingActivity(net: NetworkId): PendingTx[] {
-  try { return JSON.parse(getBridge().listPendingTransactions(net)) as PendingTx[]; }
-  catch { return []; } // A missing/corrupt journal can never make a row accelerable.
+const durableSubmissionRows=signal<readonly SubmissionJournalRow[]>([]);
+function reloadSubmissionJournal(net:NetworkId,rows?:readonly SubmissionJournalRow[]) {
+  if(network()!==net)return;
+  try {
+    // One atomic native snapshot projects both Activity sections. Reading the
+    // pending-only list separately could combine two different CAS outcomes.
+    durableSubmissionRows.set(rows??decodeJournal(ledgerTransport().listSubmissionJournal(net),net));
+  } catch {
+    // Keep known rows visible after a transient storage failure, but never
+    // accelerate based on stale eligibility. Native remains write authority.
+    durableSubmissionRows.set(durableSubmissionRows().filter(row=>row.network===net).map(row=>({...row,fee_bump_eligible:false})));
+  }
 }
+
 const submissionRows = signal<ScopedSessionSubmission[]>([]);
 function currentActivityScope(): ActivityScope | null {
   const wallet = selectedWallet();
   return wallet ? { network: network(), account: wallet.address } : null;
 }
-export const pendingTxs = computed(() => activityRowsForScope(pendingRows(), currentActivityScope()));
-export const sessionSubmissions = computed(() => activityRowsForScope(submissionRows(), currentActivityScope()));
+export const pendingTxs = computed<PendingTx[]>(()=>activityRowsForScope(durableSubmissionRows().filter(blockingSubmission),currentActivityScope())
+  .map(row=>({network:row.network,account:row.account,tx_hash:row.tx_hash,kind:row.kind,submitted_at:row.submitted_at,
+    fee_bump_eligible:row.fee_bump_eligible===true,fee_bump_in_flight:row.fee_bump_in_flight===true})));
+export const sessionSubmissions = computed(()=>{
+  const scope=currentActivityScope();
+  const local=activityRowsForScope(submissionRows(),scope);
+  if(!scope)return [];
+  const durable=activityRowsForScope(durableSubmissionRows().filter(row=>row.network===scope.network),scope);
+  const historyHashes=new Set(historyOps().map(op=>op.txHash));
+  const terminal=durable.filter(row=>!blockingSubmission(row)&&!historyHashes.has(row.tx_hash)).map(row=>{
+    const old=local.find(item=>item.hash===row.tx_hash);
+    return {id:row.tx_hash,kind:row.kind,summary:old?.summary??row.kind,hash:row.tx_hash,
+      status:row.state==="confirmed"?(row.ledger!=null?t("activity.detail.status.successful"):t("activity.detail.status.unconfirmed")):t("activity.detail.status.rejected"),
+      ledger:row.ledger??undefined,...scope};
+  });
+  // A local signing export is not a submission. Locally returned POST results
+  // cannot mask an unresolved durable row or duplicate confirmed history.
+  return [...terminal,...local.filter(row=>row.status==="signed-local" ||
+    !ledgerPersistent() && !durable.some(stored=>stored.tx_hash===row.hash) && !historyHashes.has(row.hash))].slice(0,20);
+});
 export const dappGrants = signal<DappGrant[]>([]);
 export const contacts = signal<ContactRecord[]>([]);
 export const sdkVersion = signal<SdkVersionInfo>({ sdkApiVersion: 5, coreClientApiVersion: 1 });
@@ -337,14 +369,14 @@ export const ledgerReadRevision = signal(0);
 export const accountSyncMode = signal<AccountSyncMode>("paused");
 export const ledgerReadScopeKey = computed(() => ledgerScopeKey(currentLedgerScope()));
 const requestedResources = new Set<string>();
-export type LedgerReadTransport = NativeLedgerTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState">;
-let headlessLedgerTransport:LedgerReadTransport|null=null;
+export type LedgerReadTransport = NativeLedgerTransport & SubmissionJournalTransport & Pick<FresnicaBridge,"fetchBalances"|"fetchHistory"|"fetchOpenOffers"|"fetchClaimableBalances"|"fetchLiquidityPools"|"fetchAssetCatalog"|"fetchOrderBook"|"fetchPairTrades"|"refreshContractToken"|"getCachedWalletState"|"listPendingTransactions">;
+let headlessLedgerTransport:(LedgerReadTransport & Partial<Pick<FresnicaBridge,"submitPreparedPayment"|"preparePayment">>)|null=null;
 let ledgerReady=false, ledgerBootstrapGeneration=0;
 function ledgerTransport():LedgerReadTransport{return headlessLedgerTransport??getBridge();}
 function ledgerPersistent():boolean{return ledgerReady && (storagePersistent() || !!headlessLedgerTransport);}
 // Headless fixtures exercise the real wallet read pipeline without real Horizon
 // requests or user data. A persistent bridge can never replace its transport.
-export function installHeadlessLedgerTransport(transport:LedgerReadTransport){
+export function installHeadlessLedgerTransport(transport:LedgerReadTransport & Partial<Pick<FresnicaBridge,"submitPreparedPayment"|"preparePayment">>){
   if(getBridge().persistent) throw new Error(t("wallet.errNoWallet"));
   ledgerCoordinator.close();
   headlessLedgerTransport=transport;ledgerReady=true;
@@ -353,6 +385,7 @@ export function installHeadlessLedgerTransport(transport:LedgerReadTransport){
 
 let lastRefreshAtMs = -Infinity;
 let lastRefreshScopeKey = "";
+let horizonRefreshSerial=0;
 let lastInvalidationTask:Promise<void> | undefined;
 function currentLedgerScope(): LedgerScope | null {
   const w=selectedWallet();
@@ -373,7 +406,7 @@ const ledgerCoordinator=createWalletLedgerCoordinator({
   native:ledgerTransport,
   onScopeChanged:clearScopedLedgerData,
   onRetired:()=>{
-    lastRefreshAtMs=-Infinity;lastRefreshScopeKey="";
+    lastRefreshAtMs=-Infinity;lastRefreshScopeKey="";horizonRefreshSerial++;
     balanceLoading.set(false);
     // Existing observations remain visible but are no longer fresh authority.
     const snapshot=balanceSnapshot();
@@ -395,10 +428,10 @@ const ledgerCoordinator=createWalletLedgerCoordinator({
   },
   onSyncMode:mode=>accountSyncMode.set(mode),
   onFailure:error=>{ if(!(error instanceof NodeReadError && error.kind==="superseded")) logEvent("horizon","Ledger read unavailable","warn"); },
-  // Only reload existing local pending rows. The persistent reconciliation
-  // algorithm and 60s submission retries belong to phase 3.
-  reconcile:async()=>{if(selectedWallet()) pendingRows.set(readPendingActivity(network()));},
-  accounts:()=>wallets().map(w=>({id:ledgerAccountId({network:network(),wallet:w.name,address:w.address,endpoint:activeHorizonUrl()}),
+  journal:ledgerTransport,
+  onJournalUpdate:(net,rows)=>reloadSubmissionJournal(net as NetworkId,rows),
+  readSubmissionObservation,
+  accounts:()=>wallets().map(w=>({walletName:w.name,id:ledgerAccountId({network:network(),wallet:w.name,address:w.address,endpoint:activeHorizonUrl()}),
     address:w.address,networkId:network(),identityKind:"classic" as const,hidden:w.hidden})),
 });
 function restartSameLedgerScope(previousKey:string){
@@ -443,7 +476,7 @@ function syncLockState(next: SessionLockState): void {
   lockState = next;
   const locked = next.status === "locked";
   if (appLocked() !== locked) {
-    if (locked) { retireLedgerReads(); discardBackupScreen(); }
+    if (locked) { scopeEpoch++;retireLedgerReads(); discardBackupScreen(); }
     appLocked.set(locked);
     if (_bridge) {
       try {
@@ -807,7 +840,7 @@ export function reloadWalletScopedState(): void {
   selectedWalletName.set(current ? current.name : null);
   syncLedgerSelection();
 
-  pendingRows.set(current ? readPendingActivity(net) : []);
+  reloadSubmissionJournal(net);
   if (current) {
     dappGrants.set(JSON.parse(b.listDappGrants(net, current.name)) as DappGrant[]);
     try {
@@ -1185,28 +1218,27 @@ export async function submitPaymentWithBiometrics(
   summary: string,
   reviewAttempt?: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthPayment"), reviewAttempt);
   if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
     throw new Error(t("wallet.errBioCancelled"));
   }
-  const raw = await getBridge().submitPreparedPaymentWithSystemAuthKey(
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedPaymentWithSystemAuthKey(
     network(),
     prepId,
     unlockKeyB64,
-  );
-  const res = JSON.parse(raw) as SubmitResult;
+  ),prepId);
   pushSessionSubmission(activityScope, {
     id: `pay-bio-${Date.now()}`,
     kind: "payment-biometric",
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
-  logEvent("tx", `Biometric payment submitted: ${res.hash.slice(0, 12)}`);
+  logEvent("tx", `Biometric payment ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -1214,25 +1246,24 @@ export async function submitTrustlineWithBiometrics(
   prepId: string,
   summary: string,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthTrustline"));
-  const raw = await getBridge().submitPreparedTrustlineWithSystemAuthKey(
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedTrustlineWithSystemAuthKey(
     network(),
     prepId,
     unlockKeyB64,
-  );
-  const res = JSON.parse(raw) as SubmitResult;
+  ),prepId);
   pushSessionSubmission(activityScope, {
     id: `trust-bio-${Date.now()}`,
     kind: "trustline-biometric",
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
-  logEvent("tx", `Biometric trustline submitted: ${res.hash.slice(0, 12)}`);
+  logEvent("tx", `Biometric trustline ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -1241,28 +1272,27 @@ export async function submitOfferWithBiometrics(
   summary: string,
   reviewAttempt: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthOffer"), reviewAttempt);
   if (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent()) {
     throw new Error(t("wallet.errBioCancelled"));
   }
-  const raw = await getBridge().submitPreparedOfferWithSystemAuthKey(
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedOfferWithSystemAuthKey(
     network(),
     prepId,
     unlockKeyB64,
-  );
-  const res = JSON.parse(raw) as SubmitResult;
+  ),prepId);
   pushSessionSubmission(activityScope, {
     id: `offer-bio-${Date.now()}`,
     kind: "offer-biometric",
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
-  logEvent("tx", `Biometric offer submitted: ${res.hash.slice(0, 12)}`);
+  logEvent("tx", `Biometric offer ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -1272,28 +1302,27 @@ export async function submitCustomTxWithBiometrics(
   summary: string,
   reviewAttempt?: ReviewedBiometricAttempt,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
   const { unlockKeyB64 } = await releaseBiometricUnlockKey(t("wallet.bioAuthKind", { kind }), reviewAttempt);
   if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
     throw new Error(t("wallet.errBioCancelled"));
   }
-  const raw = await getBridge().submitPreparedCustomTxWithSystemAuthKey(
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedCustomTxWithSystemAuthKey(
     network(),
     prepId,
     unlockKeyB64,
-  );
-  const res = JSON.parse(raw) as SubmitResult;
+  ),prepId);
   pushSessionSubmission(activityScope, {
     id: `${kind}-bio-${Date.now()}`,
     kind: `${kind}-biometric`,
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
-  logEvent("tx", `Biometric ${kind} submitted: ${res.hash.slice(0, 12)}`);
+  logEvent("tx", `Biometric ${kind} ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -1949,6 +1978,12 @@ export function hydrateCachedWalletState(net?:NetworkId,walletName?:string):bool
 }
 
 export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
+  await readHorizonSnapshot(opts);
+  // Explicit user/flow refresh can reconcile older unresolved transactions.
+  // Invalidation-triggered reads use readHorizonSnapshot directly (no loop).
+  void ledgerCoordinator.reconcile("manual-refresh").catch(()=>{});
+}
+async function readHorizonSnapshot(opts?:{force?:boolean}):Promise<LedgerObservation|undefined>{
   const scope=currentLedgerScope();
   if(!scope || appLocked() || lifecycle()!=="active") return;
   syncLedgerSelection();
@@ -1957,6 +1992,8 @@ export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
   const now=performance.now();
   if(!opts?.force && scopeKey===lastRefreshScopeKey && now-lastRefreshAtMs<15000) return;
   lastRefreshScopeKey=scopeKey;lastRefreshAtMs=now;
+  const requestSerial=++horizonRefreshSerial;
+  let observedBalance:BalanceSnapshot|undefined, observedHistory:HistorySnapshot|undefined;
   if(!balanceSnapshot()) hydrateCachedWalletState();
   let balanceTicket:ReadTicket, historyTicket:ReadTicket;
   try{
@@ -1972,7 +2009,7 @@ export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
       const raw=await ledgerCoordinator.load(balanceTicket,()=>b.fetchBalances(scope.network as NetworkId,scope.wallet));
       if(!isOwnedCurrent(balanceTicket)) return;
       const bal=JSON.parse(raw) as BalanceSnapshot;
-      balanceSnapshot.set(bal);
+      observedBalance=bal;balanceSnapshot.set(bal);
       for(const a of bal.assets??[]) if(a.identity && a.identity!=="XLM") requestTokenIcon(a.identity);
       horizonHealth.set(classifyHorizonHealth(bal,scope.endpoint));
       if(!bal.exists){
@@ -2001,18 +2038,55 @@ export async function refreshHorizon(opts?:{force?:boolean}):Promise<void>{
       const raw=await ledgerCoordinator.load(historyTicket,()=>b.fetchHistory(scope.network as NetworkId,scope.wallet,20));
       if(!isOwnedCurrent(historyTicket)) return;
       const hist=JSON.parse(raw) as HistorySnapshot;
-      historyOps.set(hist.operations);
-      pendingRows.set(readPendingActivity(scope.network as NetworkId));
+      observedHistory=hist;historyOps.set(hist.operations);
+      reloadSubmissionJournal(scope.network as NetworkId);
     }catch{/* Never clear a previously observed history for a transport failure. */}
     finally{ledgerCoordinator.finish(historyTicket);}
   };
   await Promise.all([settleBalance(),settleHistory()]);
+  if(requestSerial!==horizonRefreshSerial || ledgerScopeKey(currentLedgerScope())!==scopeKey)return;
+  return ledgerObservation(observedBalance,observedHistory);
+}
+
+function ledgerObservation(bal?:BalanceSnapshot,hist?:HistorySnapshot):LedgerObservation|undefined {
+  if(!bal||!hist||bal.fromCache||hist.fromCache)return;
+  return {
+    balances:{status:bal.exists?"active":"inactive",lastModifiedLedger:bal.lastModifiedLedger},
+    history:{status:hist.exists===false?"inactive":"active",hashes:hist.operations.map(op=>op.txHash)},
+  };
+}
+
+async function readSubmissionObservation(account:SubmissionAccount,node:NodeReadSession,current:()=>boolean):Promise<LedgerObservation|undefined> {
+  if(!current() || network()!==account.networkId)return;
+  const scope=currentLedgerScope();
+  if(scope && scope.wallet===account.walletName && scope.address===account.address) {
+    const observation=await readHorizonSnapshot({force:true});
+    return current()?observation:undefined;
+  }
+  // Owner can reconcile/read another visible account on this same verified
+  // endpoint without painting it into the selected account's UI. Native
+  // per-resource lease handles retirement and disk write ordering.
+  const net=account.networkId as NetworkId;
+  const transport=ledgerTransport();
+  try {
+    const [bal,hist]=await Promise.all([
+      node.run(async(signal)=>{try{
+        const result=JSON.parse(await transport.fetchBalances(net,account.walletName)) as BalanceSnapshot;
+        if(signal.aborted)throw new NodeReadError("superseded");return result;
+      }catch(error){throw nodeReadError(error);}}),
+      node.run(async(signal)=>{try{
+        const result=JSON.parse(await transport.fetchHistory(net,account.walletName,20)) as HistorySnapshot;
+        if(signal.aborted)throw new NodeReadError("superseded");return result;
+      }catch(error){throw nodeReadError(error);}}),
+    ]);
+    return current()?ledgerObservation(bal,hist):undefined;
+  } catch{return undefined;}
 }
 
 async function refreshLiveLedgerModels() {
   const scope=currentLedgerScope();
   if(!scope) return;
-  await refreshHorizon({force:true});
+  await readHorizonSnapshot({force:true});
   if(ledgerScopeKey(currentLedgerScope())!==ledgerScopeKey(scope) || !balanceSnapshot()?.exists ||
       !ledgerCoordinator.canRead()) return;
   // Home's claimable/offer discovery plus models previously requested by
@@ -2024,20 +2098,22 @@ async function refreshLiveLedgerModels() {
   await Promise.allSettled(loaders);
 }
 
-export async function invalidateLedgerAfterSubmit(scope:ActivityScope|null):Promise<void>{
+export async function invalidateLedgerAfterSubmit(scope:ActivityScope|null,hash?:string):Promise<void>{
   const current=currentLedgerScope();
   if(!scope)return;
+  if(network()===scope.network)reloadSubmissionJournal(scope.network as NetworkId);
+  const announced=!!hash&&ledgerCoordinator.announceSubmission(scope.network,scope.account,hash);
   if(!current || current.network!==scope.network || current.address!==scope.account){
     // A result belongs to the submitting signer, not whichever screen is now
     // visible. Preserve its scoped revision for future reads without touching
     // the new account's balance/history/loading state.
-    for(const w of wallets().filter(w=>w.address===scope.account))
+    if(!announced)for(const w of wallets().filter(w=>w.address===scope.account))
       ledgerCoordinator.invalidation.refresh({networkId:scope.network,accountId:ledgerAccountId({network:scope.network,
         address:w.address,wallet:w.name,endpoint:""}),reason:"post-submit"});
     return;
   }
-  if(!ledgerPersistent()){await refreshHorizon({force:true});return;}
-  ledgerCoordinator.refresh("post-submit");
+  if(!ledgerPersistent()){await readHorizonSnapshot({force:true});return;}
+  if(!announced)ledgerCoordinator.refresh("post-submit");
   await lastInvalidationTask;
 }
 
@@ -2120,6 +2196,67 @@ export async function fundSelectedTestnetAccount(): Promise<void> {
   }
 }
 
+// Product-owned binding for every prepared native ID, including older simple
+// Claimable/Trustline/LP screens. Native binds its own exact envelope and
+// source; the UI must not accidentally authorize an old account's ID.
+type PreparationOwner=Readonly<{scope:LedgerScope;key:string;epoch:number}>;
+const preparationOwners=new Map<string,PreparationOwner>();
+function capturePreparationOwner():PreparationOwner {
+  const scope=currentLedgerScope();
+  if(!scope||appLocked()||lifecycle()==="background")throw new Error(t("passphrase.review.expired"));
+  return {scope,key:ledgerScopeKey(scope),epoch:scopeEpoch};
+}
+function ownsPreparation(owner:PreparationOwner) {
+  return !appLocked()&&lifecycle()!=="background"&&owner.epoch===scopeEpoch&&owner.key===ledgerScopeKey(currentLedgerScope());
+}
+function registerPreparation<T extends {prepId:string;review:{network:string;source?:string;walletName?:string}}>(owner:PreparationOwner,value:T):T {
+  if(!ownsPreparation(owner)||value.review.network!==owner.scope.network||
+    value.review.source!==undefined&&value.review.source!==owner.scope.address||
+    value.review.walletName!==undefined&&value.review.walletName!==owner.scope.wallet)
+    throw new Error(t("passphrase.review.expired"));
+  if(preparationOwners.size>=32)preparationOwners.delete(preparationOwners.keys().next().value!);
+  preparationOwners.set(value.prepId,owner);
+  return value;
+}
+function assertPreparedOwner(prepId:string) {
+  const owner=preparationOwners.get(prepId);
+  if(!owner||!ownsPreparation(owner)){
+    preparationOwners.delete(prepId);throw new Error(t("passphrase.review.expired"));
+  }
+}
+async function journaledSubmit(scope:ActivityScope|null,invoke:()=>Promise<string>,prepId?:string):Promise<SubmitResult> {
+  if(prepId)assertPreparedOwner(prepId);
+  const current=currentActivityScope();
+  if(!scope||!current||scope.network!==current.network||scope.account!==current.account||appLocked())
+    throw new Error(t("passphrase.review.expired"));
+  try {
+    const result=JSON.parse(await invoke()) as SubmitResult;
+    if(prepId)preparationOwners.delete(prepId);
+    void invalidateLedgerAfterSubmit(scope,result.hash).catch(()=>{});
+    return {...result,network:scope.network as NetworkId};
+  }catch(error){
+    // A thrown native submission may have reached Horizon. Its durable record
+    // is the only authority; check original hashes, never infer rejection.
+    const message=String(error);
+    const hash=/(?:Transaction submission status is uncertain for |fee-bump-status-unknown )([a-f0-9]{64})(?![a-f0-9])/u.exec(message)?.[1];
+    if(network()===scope.network)reloadSubmissionJournal(scope.network as NetworkId);
+    ledgerCoordinator.announceSubmission(scope.network,scope.account,hash);
+    if(hash) {
+      if(prepId)preparationOwners.delete(prepId);
+      // The native submission path emits this hash only after durable claim.
+      // A failed follow-up journal read is still uncertain, never permission
+      // to send again. A concurrently finalized durable result wins.
+      let stored:SubmissionJournalRow|undefined;
+      try{stored=journalRow(decodeJournal(ledgerTransport().listSubmissionJournal(scope.network),scope.network),scope.network,scope.account,hash);}
+      catch{/* preserve uncertainty */}
+      if(stored?.state==="confirmed")return {hash,ledger:stored.ledger??undefined,network:scope.network as NetworkId};
+      if(stored?.state==="rejected")throw new Error(t("activity.detail.status.rejected")+": "+hash);
+      return {hash,status:"uncertain",network:scope.network as NetworkId};
+    }
+    throw error;
+  }
+}
+
 function pushSessionSubmission(scope: ActivityScope | null, entry: SessionSubmission): void {
   submissionRows.set(recordScopedSubmission(submissionRows(), scope, entry));
 }
@@ -2133,6 +2270,7 @@ export async function preparePaymentOp(
 ): Promise<{ prepId: string; review: PaymentReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  const owner=capturePreparationOwner();
   let mType: string;
   let mVal: string;
   if (memoValue === undefined) {
@@ -2142,16 +2280,17 @@ export async function preparePaymentOp(
     mType = memoTypeOrValue.trim() || "none";
     mVal = mType === "text" ? memoValue : memoValue.trim();
   }
-  const raw = await getBridge().preparePayment(
-    network(),
+  const args=[
+    owner.scope.network as NetworkId,
     w.name,
     destination.trim(),
     amount.trim(),
     asset.trim() || "XLM",
     mType,
     mVal,
-  );
-  return JSON.parse(raw) as { prepId: string; review: PaymentReview };
+  ] as const;
+  const raw=await (headlessLedgerTransport?.preparePayment?.(...args)??getBridge().preparePayment(...args));
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:PaymentReview});
 }
 
 export async function submitPaymentOp(
@@ -2159,20 +2298,21 @@ export async function submitPaymentOp(
   passcode: string,
   summary: string,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const raw = await getBridge().submitPreparedPayment(network(), prepId, passcode);
-  const res = JSON.parse(raw) as SubmitResult;
+  const res = await journaledSubmit(activityScope,()=>
+    headlessLedgerTransport?.submitPreparedPayment?.(network(),prepId,passcode)
+      ?? getBridge().submitPreparedPayment(network(), prepId, passcode),prepId);
   pushSessionSubmission(activityScope, {
     id: `pay-${Date.now()}`,
     kind: "payment",
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
-  logEvent("tx", `Payment submitted: ${res.hash.slice(0, 12)}`);
+  logEvent("tx", `Payment ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -2242,8 +2382,9 @@ export async function prepareSwapOp(
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  const owner=capturePreparationOwner();
   const raw = await getBridge().prepareSwap(
-    network(),
+    owner.scope.network as NetworkId,
     w.name,
     sendAsset.trim(),
     sendAmount.trim(),
@@ -2252,7 +2393,7 @@ export async function prepareSwapOp(
     JSON.stringify(path),
     quoteId,
   );
-  return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:CustomTxReview});
 }
 
 export async function prepareClaimBalanceOp(
@@ -2260,8 +2401,9 @@ export async function prepareClaimBalanceOp(
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
-  const raw = await getBridge().prepareClaimBalance(network(), w.name, balanceId.trim());
-  return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
+  const owner=capturePreparationOwner();
+  const raw = await getBridge().prepareClaimBalance(owner.scope.network as NetworkId, w.name, balanceId.trim());
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:CustomTxReview});
 }
 
 export async function prepareLpWithdrawOp(
@@ -2272,15 +2414,16 @@ export async function prepareLpWithdrawOp(
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  const owner=capturePreparationOwner();
   const raw = await getBridge().prepareLpWithdraw(
-    network(),
+    owner.scope.network as NetworkId,
     w.name,
     poolId.trim(),
     amount.trim(),
     minA.trim(),
     minB.trim(),
   );
-  return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:CustomTxReview});
 }
 
 export async function submitCustomTxOp(
@@ -2289,20 +2432,19 @@ export async function submitCustomTxOp(
   kind: string,
   summary: string,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const raw = await getBridge().submitPreparedCustomTx(network(), prepId, passcode);
-  const res = JSON.parse(raw) as SubmitResult;
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedCustomTx(network(), prepId, passcode),prepId);
   pushSessionSubmission(activityScope, {
     id: `${kind}-${Date.now()}`,
     kind,
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
-  logEvent("tx", `${kind} submitted: ${res.hash.slice(0, 12)}`);
+  logEvent("tx", `${kind} ${res.status??"submitted"}: ${res.hash.slice(0, 12)}`);
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -2313,14 +2455,15 @@ export async function prepareTrustlineOp(
 ): Promise<{ prepId: string; review: TrustlineReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  const owner=capturePreparationOwner();
   const raw = await getBridge().prepareTrustline(
-    network(),
+    owner.scope.network as NetworkId,
     w.name,
     asset.trim(),
     actionKind,
     limit.trim(),
   );
-  return JSON.parse(raw) as { prepId: string; review: TrustlineReview };
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:TrustlineReview});
 }
 
 export async function submitTrustlineOp(
@@ -2328,19 +2471,18 @@ export async function submitTrustlineOp(
   passcode: string,
   summary: string,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const raw = await getBridge().submitPreparedTrustline(network(), prepId, passcode);
-  const res = JSON.parse(raw) as SubmitResult;
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedTrustline(network(), prepId, passcode),prepId);
   pushSessionSubmission(activityScope, {
     id: `trust-${Date.now()}`,
     kind: "change_trust",
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -2353,8 +2495,9 @@ export async function prepareOfferOp(
 ): Promise<{ prepId: string; review: OfferReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  const owner=capturePreparationOwner();
   const raw = await getBridge().prepareOffer(
-    network(),
+    owner.scope.network as NetworkId,
     w.name,
     side,
     base.trim(),
@@ -2362,7 +2505,7 @@ export async function prepareOfferOp(
     amount.trim(),
     price.trim(),
   );
-  return JSON.parse(raw) as { prepId: string; review: OfferReview };
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:OfferReview});
 }
 
 export async function prepareCancelOfferOp(
@@ -2370,8 +2513,9 @@ export async function prepareCancelOfferOp(
 ): Promise<{ prepId: string; review: OfferReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
-  const raw = await getBridge().prepareCancelOffer(network(), w.name, offerId);
-  return JSON.parse(raw) as { prepId: string; review: OfferReview };
+  const owner=capturePreparationOwner();
+  const raw = await getBridge().prepareCancelOffer(owner.scope.network as NetworkId, w.name, offerId);
+  return registerPreparation(owner,JSON.parse(raw) as {prepId:string;review:OfferReview});
 }
 
 export async function submitOfferOp(
@@ -2379,19 +2523,18 @@ export async function submitOfferOp(
   passcode: string,
   summary: string,
 ): Promise<SubmitResult> {
+  assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  const raw = await getBridge().submitPreparedOffer(network(), prepId, passcode);
-  const res = JSON.parse(raw) as SubmitResult;
+  const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedOffer(network(), prepId, passcode),prepId);
   pushSessionSubmission(activityScope, {
     id: `offer-${Date.now()}`,
     kind: "offer",
-    status: "submitted",
+    status: res.status??"submitted",
     summary,
     hash: res.hash,
     ledger: res.ledger,
   });
   reloadWalletScopedState();
-  await invalidateLedgerAfterSubmit(activityScope);
   return res;
 }
 
@@ -2992,19 +3135,19 @@ export async function submitFeeBump(
   ensureScope();
   try {
     if ("passphrase" in auth) {
-      return JSON.parse(await getBridge().submitFeeBump(
+      return await journaledSubmit({network:net,account:source},()=>getBridge().submitFeeBump(
         net, prep.walletName, source, prep.prepId, auth.passphrase,
-      )) as SubmitResult;
+      ));
     }
     const { unlockKeyB64 } = await releaseBiometricUnlockKey(
       t("activity.feeBumpTitle"), auth.attempt,
     );
     ensureScope();
     if (!auth.attempt.isCurrent() || auth.attempt.signal.aborted) throw new Error(t("wallet.errBioCancelled"));
-    return JSON.parse(await getBridge().submitFeeBumpWithSystemAuthKey(
+    return await journaledSubmit({network:net,account:source},()=>getBridge().submitFeeBumpWithSystemAuthKey(
       net, prep.walletName, source, prep.prepId, unlockKeyB64,
-    )) as SubmitResult;
+    ));
   } finally {
-    if (network() === net && selectedWallet()?.address === source) pendingRows.set(readPendingActivity(net));
+    if (network() === net) reloadSubmissionJournal(net);
   }
 }

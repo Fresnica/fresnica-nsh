@@ -7,8 +7,7 @@ export interface AccountRecord {
   readonly identityKind: "classic";
   readonly hidden?: boolean;
 }
-// Phase 2 binds the existing pending-row reload. Persistent 60-second
-// reconciliation is deliberately stage 3, not substituted here.
+// Lifecycle calls the Rust-backed hash reconciliation coordinator.
 export type TransactionReconciliationReason = "cold-start" | "foreground" | "network-recovery" | "manual-refresh" | "account-effects" | "node-recovery" | "post-submit";
 export interface TransactionReconciliationCoordinator {
   reconcile(reason: TransactionReconciliationReason): Promise<void>;

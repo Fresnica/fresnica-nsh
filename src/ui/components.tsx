@@ -834,6 +834,8 @@ export function ReviewDetails(props: {
 export function TransactionResult(props: {
   title: string;
   hash?: string;
+  status?: "uncertain";
+  uncertainDescription?: string;
   subtitle?: string;
   summary?: string;
   ledger?: number;
@@ -853,10 +855,10 @@ export function TransactionResult(props: {
             justifyContent: "center",
           }}
         >
-          <AppIcon name="check" size={24} color={appTheme().colors.primary} strokeWidth={2.4} />
+          <AppIcon name={props.status==="uncertain"?"clock":"check"} size={24} color={appTheme().colors.primary} strokeWidth={2.4} />
         </View>
         <Text style={{ fontSize: 18, fontWeight: "700", color: appTheme().colors.textPrimary }}>
-          {props.title}
+          {props.status==="uncertain"?t("send.result.uncertain.title"):props.title}
         </Text>
         <If when={props.subtitle ?? props.summary}>
           {(sub) => (
@@ -864,6 +866,14 @@ export function TransactionResult(props: {
               {sub()}
             </Text>
           )}
+        </If>
+        <If when={props.status==="uncertain"}>
+          <Text style={{fontSize:13,color:appTheme().colors.textSecondary,textAlign:"center"}}>
+            {props.uncertainDescription??t("swap.result.description.uncertain")}
+          </Text>
+        </If>
+        <If when={props.status==="uncertain"&&props.network}>
+          <Text style={{fontSize:12,color:appTheme().colors.textTertiary}}>{props.network}</Text>
         </If>
         <If when={props.ledger !== undefined}>
           <Text style={{ fontSize: 12, color: appTheme().colors.textTertiary }}>

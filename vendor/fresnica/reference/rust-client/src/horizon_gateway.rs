@@ -194,6 +194,36 @@ impl HorizonGateway {
             .ok_or_else(|| "Horizon returned malformed operation data".to_owned())
     }
 
+    // Fresh authoritative same-endpoint proof for a new, different intent
+    // when a prior native transaction may have been dispatched. Read-only.
+    pub(crate) fn submission_sequence_proof(&self, account:&str, passphrase:&str) -> Result<(i64,u64),String> {
+        let root=self.submission_proof_json("/")?;
+        if root["network_passphrase"].as_str()!=Some(passphrase){return Err("submission-proof-network-mismatch".into());}
+        let response=self.submission_proof_json("/ledgers?order=desc&limit=1")?;
+        let ledger=response["_embedded"]["records"].as_array().filter(|v|v.len()==1).and_then(|v|v.first()).ok_or("submission-proof-ledger-invalid")?;
+        let sequence=ledger["sequence"].as_u64().ok_or("submission-proof-ledger-invalid")?;
+        let closed=time::OffsetDateTime::parse(ledger["closed_at"].as_str().ok_or("submission-proof-ledger-invalid")?,&time::format_description::well_known::Rfc3339).map_err(|_|"submission-proof-ledger-invalid")?.unix_timestamp();
+        let now=time::OffsetDateTime::now_utc().unix_timestamp();
+        if closed<=0||closed>now.saturating_add(5)||closed<now.saturating_sub(90){return Err("submission-proof-ledger-stale".into());}
+        let raw=self.submission_proof_json(&format!("/accounts/{account}"))?;
+        if raw["account_id"].as_str()!=Some(account)||raw["last_modified_ledger"].as_u64().is_none_or(|n|n>sequence){
+            return Err("submission-proof-account-mismatch".into());
+        }
+        Ok((crate::transaction::account_sequence(&raw)?,closed as u64))
+    }
+
+    fn submission_proof_json(&self,path:&str)->Result<Value,String>{
+        use std::io::Read;
+        let agent:ureq::Agent=ureq::Agent::config_builder().max_redirects(0).http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(10))).build().into();
+        let mut res=agent.get(&format!("{}{}",self.base_url,path)).header("Accept","application/json").call().map_err(|_|"submission-proof-unavailable")?;
+        if res.status().as_u16()!=200{return Err("submission-proof-unavailable".into());}
+        let mut bytes=Vec::new();
+        res.body_mut().as_reader().take(1024*1024+1).read_to_end(&mut bytes).map_err(|_|"submission-proof-unavailable")?;
+        if bytes.len()>1024*1024{return Err("submission-proof-invalid-response".into());}
+        serde_json::from_slice(&bytes).map_err(|_|"submission-proof-invalid-response".into())
+    }
+
     pub fn get_ledger_parameters(&self) -> Result<LedgerParameters, String> {
         let response = self.get_json(
             "/ledgers?order=desc&limit=1",
@@ -224,6 +254,7 @@ impl HorizonGateway {
         let mut response = ureq::post(&url)
             .config()
             .http_status_as_error(false)
+            .max_redirects(0)
             .build()
             .send_form([("tx", transaction_xdr)])
             .map_err(|error| {
@@ -237,15 +268,15 @@ impl HorizonGateway {
                 "Unable to read Horizon submission response: {error}"
             ))
         })?;
-        if status >= 500 {
-            return Err(SubmissionError::Uncertain(format!(
-                "Horizon returned HTTP {status} while submitting"
-            )));
-        }
-        if status >= 400 {
-            return Err(SubmissionError::Rejected(
-                horizon_submission_rejection_message(status, &body),
-            ));
+        if !(200..300).contains(&status) {
+            // Only a structured Horizon 400 transaction-result response is
+            // definitive rejection. Rate limiting, proxy errors, redirects,
+            // and generic/malformed 4xx are not evidence that POST never landed.
+            let structured = status==400&&serde_json::from_str::<Value>(&body).ok()
+                .and_then(|v|v["extras"]["result_codes"]["transaction"].as_str().map(str::to_owned))
+                .is_some_and(|code|code.starts_with("tx_")&&code.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'));
+            if structured{return Err(SubmissionError::Rejected(horizon_submission_rejection_message(status,&body)));}
+            return Err(SubmissionError::Uncertain(format!("Horizon returned HTTP {status} while submitting")));
         }
         serde_json::from_str::<Value>(&body).map_err(|error| {
             SubmissionError::Uncertain(format!("Horizon returned invalid submission JSON: {error}"))

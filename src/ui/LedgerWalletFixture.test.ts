@@ -99,3 +99,51 @@ test("wallet reads: lock retires a held native result and unlock refreshes the e
   await app.press("Toggle hold");await app.press("Toggle lock");
   await app.clock!.fastForward(1000);expect(read(app,"Balance")).toBeGreaterThan(old);has(app,"Cache false");
 });
+
+test("wallet recovery reads journal on cold start/restart and isolates old account/network receipts",async()=>{
+  const app=await open("./__fixtures__/LedgerWalletFixture.tsx",{clock:{},height:3400,width:390});
+  await app.press("Seed pending");
+  await started(app);
+  expect(read(app,"Checks")).toBeGreaterThan(0);has(app,"Pending 1");
+  await app.press("Confirm next lookup");await app.press("Restart owner");await app.clock!.fastForward(1000);
+  has(app,"Pending 0");has(app,"Terminal 0");has(app,"History 1");
+  // The durable terminal belongs to the original signer, not the new selected account.
+  await app.press("Switch B");await app.clock!.fastForward(1000);
+  has(app,"Pending 0");has(app,"Terminal 0");
+  await app.press("Switch A");await app.clock!.fastForward(1000);has(app,"Terminal 0");has(app,"History 1");
+  await app.press("Switch network");await app.clock!.fastForward(1000);
+  has(app,"Terminal 0");has(app,"Pending 0");
+});
+
+test("wallet transaction invalidation checks exact hash; a held old-network response cannot paint new Activity",async()=>{
+  const app=await open("./__fixtures__/LedgerWalletFixture.tsx",{clock:{},height:3400,width:390});
+  await started(app);await app.press("Seed pending");await app.press("Hold journal");await app.press("Announce hash");
+  await app.clock!.fastForward(1000);has(app,"Pending 1");
+  expect(read(app,"Checks")).toBeGreaterThan(0);
+  await app.press("Switch network");await app.clock!.fastForward(1000);has(app,"Pending 0");
+  await app.press("Release journal");await app.clock!.fastForward(1000);
+  has(app,"Pending 0");has(app,"Terminal 0");
+  await app.press("Switch network");await app.clock!.fastForward(1000);has(app,"Pending 1");
+});
+
+test("wallet lost submission receipt preserves original hash over restart and 60s unknown; no replacement POST",async()=>{
+  const app=await open("./__fixtures__/LedgerWalletFixture.tsx",{clock:{},height:4200,width:390});
+  await started(app);await app.press("Submit lost response");
+  has(app,"POSTs 1");has(app,"Pending 1");has(app,"Result uncertain");
+  has(app,"b".repeat(64));has(app,"Do not send the payment again until its status is resolved.");
+  await app.press("Restart owner");await app.clock!.fastForward(61000);
+  has(app,"Pending 1");has(app,"Terminal 0");has(app,"POSTs 1");
+  await app.press("Submit lost response");has(app,"POSTs 1");
+  await app.press("Confirm next lookup");await app.press("Force read");await app.clock!.fastForward(1000);
+  has(app,"Pending 0");has(app,"History 1");has(app,"Ledger 50");has(app,"POSTs 1");
+});
+
+test("wallet preparation owner refuses old account or old node ID before native submission",async()=>{
+  const app=await open("./__fixtures__/LedgerWalletFixture.tsx",{clock:{},height:4200,width:390});
+  await started(app);await app.press("Prepare fixture");await app.press("Switch B");
+  await app.press("Submit prepared fixture");has(app,"POSTs 0");
+  await app.press("Switch A");await app.press("Prepare fixture");await app.press("Switch node");
+  await app.press("Submit prepared fixture");has(app,"POSTs 0");
+  await app.press("Prepare fixture");await app.press("Submit prepared fixture");
+  has(app,"POSTs 1");has(app,"Result uncertain");
+});

@@ -9,6 +9,9 @@ import { createReadOwnership, ledgerAccountId, ledgerScopeKey, type LedgerScope,
 import { NodeReadError } from "./NodeReadError";
 import type { InternetConnectivity, AccountRecord } from "./platformTypes";
 import type { AccountSyncMode } from "./AccountEffects";
+import { bindSubmissionRecovery, type SubmissionRecovery, type SubmissionJournalTransport, type SubmissionAccount } from "../submission/bindSubmissionRecovery";
+import type { SubmissionJournalRow } from "../submission/journal";
+import type { LedgerObservation } from "../submission/startPostSubmitReadConvergence";
 
 export function createWalletLedgerCoordinator(deps:{
   native:()=>NativeLedgerTransport;
@@ -18,14 +21,16 @@ export function createWalletLedgerCoordinator(deps:{
   onNodeState:(status:NodeReadSnapshot)=>void;
   onSyncMode:(mode:AccountSyncMode)=>void;
   onFailure:(error:unknown)=>void;
-  reconcile:()=>Promise<void>;
-  accounts:()=>readonly AccountRecord[];
+  journal:()=>SubmissionJournalTransport;
+  accounts:()=>readonly SubmissionAccount[];
+  onJournalUpdate:(network:string,rows:readonly SubmissionJournalRow[])=>void;
+  readSubmissionObservation:(account:SubmissionAccount,node:NodeReadSession,current:()=>boolean)=>Promise<LedgerObservation|undefined>;
 }) {
   const runtime=createLedgerReadRuntime();
   runtime.update({foreground:false,connectivity:"unknown"});
   const invalidation=createLedgerReadInvalidationStore();
   const ownership=createReadOwnership();
-  let node:NodeReadSession|undefined, sync:ForegroundAccountSync|undefined;
+  let node:NodeReadSession|undefined, sync:ForegroundAccountSync|undefined, recovery:SubmissionRecovery|undefined;
   let stopLifecycle:()=>void=()=>{}, stopSyncMode:()=>void=()=>{};
   let enabled=false, appState="background", connectivity:InternetConnectivity="unknown";
   let revision=0;
@@ -42,6 +47,7 @@ export function createWalletLedgerCoordinator(deps:{
     deps.onRetired();
   }
   function stop() {
+    recovery?.close();recovery=undefined;
     stopSyncMode();sync?.close();sync=undefined;
     stopLifecycle();stopLifecycle=()=>{};
     node?.close();node=undefined;
@@ -98,8 +104,19 @@ export function createWalletLedgerCoordinator(deps:{
         },
       });
       const activeNode=node;
-      sync=createForegroundAccountSync({
+      recovery=bindSubmissionRecovery({
         networkId:net,runtime,node:activeNode,invalidation,
+        transport:deps.journal,accounts:deps.accounts,
+        read:(account,current)=>deps.readSubmissionObservation(account,activeNode,current),
+        onJournalUpdate:deps.onJournalUpdate,onFailure:deps.onFailure,
+      });
+      const activeRecovery=recovery;
+      sync=createForegroundAccountSync({
+        networkId:net,runtime,node:activeNode,
+        invalidation:{...invalidation,refresh(input){
+          invalidation.refresh(input);
+          if(input.reason==="account-effects")void activeRecovery.reconcile("account-effects").catch(deps.onFailure);
+        }},
         effects:bindNodeAccountEffects(activeNode,(endpoint)=>nativeAccountEffects(deps.native(),net,endpoint)),
         confirmMissing:(address)=>activeNode.run(async(signal,endpoint)=>{
           const response=decodeNodeResult<{missing:boolean}>(await deps.native().confirmMissingAccount(net,endpoint,address));
@@ -114,7 +131,7 @@ export function createWalletLedgerCoordinator(deps:{
       stopLifecycle=startLedgerReadLifecycle({
         runtime,node:activeNode,invalidation,networkId:net,
         getAccounts:deps.accounts,currentAppState:appState,
-        coordinator:{reconcile:async()=>deps.reconcile()},
+        coordinator:activeRecovery,
         subscribeAppState: listener=>subscribe(appListeners,listener),
         subscribeConnectivity: listener=>{
           const stop=subscribe(connectivityListeners,listener);listener(connectivity);return stop;
@@ -168,5 +185,7 @@ export function createWalletLedgerCoordinator(deps:{
   }
   return {configure,updateLifecycle,retire,restartCurrent,canRead,begin,load,finish:ownership.finish,owned:ownership.owned,
     isReading:ownership.isReading,scope:ownership.scope,refresh,
+    announceSubmission(network:string,address:string,hash?:string){return ownership.scope()?.network===network ? recovery?.announce(address,hash)??false:false;},
+    reconcile(reason:import("./platformTypes").TransactionReconciliationReason){return recovery?.reconcile(reason)??Promise.resolve();},
     retry:()=>node?.retry(), close(){retire();stop();ownership.transition(null);},runtime,invalidation};
 }

@@ -205,6 +205,7 @@ impl Default for LedgerReads{
     fn default()->Self{Self{generation:0,seq:0,latest:HashMap::new(),streams:HashMap::new(),workers:Arc::new(AtomicUsize::new(0))}}
 }
 impl LedgerReads{
+    pub fn generation(&self)->u64{self.generation}
     pub fn issue(&mut self,network:String,name:String,address:String,endpoint:String,resource:&str)->Lease{
         self.seq+=1;
         let lease=Lease{network,name,address,endpoint,resource:resource.to_owned(),generation:self.generation,request:self.seq};

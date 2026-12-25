@@ -75,6 +75,7 @@ export interface LedgerSignerInfo {
 }
 
 export interface BalanceSnapshot {
+  lastModifiedLedger?: number;
   fetchedAtMs?: number;
   exists: boolean;
   fromCache: boolean;
@@ -121,6 +122,7 @@ export interface HistoryOperation {
 }
 
 export interface HistorySnapshot {
+  exists?: boolean;
   fetchedAtMs?: number;
   fromCache: boolean;
   operations: HistoryOperation[];
@@ -349,6 +351,8 @@ export interface RevealedBackup {
 }
 
 export interface SubmitResult {
+  status?: "uncertain";
+  network?: NetworkId;
   hash: string;
   ledger?: number;
 }
