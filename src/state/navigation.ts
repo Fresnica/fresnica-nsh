@@ -70,6 +70,28 @@ export function isOnRootRoute(tab: TabId): boolean {
   return true;
 }
 
+/** Original MainTabsNavigator popToTopOnBlur. Unmounting a tab alone is
+ * insufficient: its stale route/draft must not be restored on next visit. */
+function retireTabStack(tab:TabId){
+  if(tab==="home"){
+    homeStack.popToRoot();selectedAssetIdentity.set(null);sendPrefillUri.set(null);acceptedRequestSendPrefill.set(null);
+    sendPrefillAsset.set(null);swapPrefillAsset.set(null);swapSelectSourceMode.set(false);requestInitialScan.set(false);
+    receiveSheetOpen.set(false);addAssetSheetOpen.set(false);inspectedWalletName.set(null);
+  }else if(tab==="activity"){
+    activityStack.popToRoot();selectedOperation.set(null);
+  }else if(tab==="dapps"){
+    dappsStack.popToRoot();activeDappUrl.set(null);fexReturnTab.set(null);
+  }else if(tab==="settings"){
+    settingsStack.popToRoot();inspectedWalletName.set(null);
+  }
+  actionsSheetOpen.set(false);networkSheetOpen.set(false);globalScannerOpen.set(false);
+}
+export function activatePrimaryTab(tab:TabId,tabPress=false):void{
+  const prior=activeTab();
+  if(prior!==tab){retireTabStack(prior);retireTabStack(tab);activeTab.set(tab);}
+  else if(tabPress)retireTabStack(tab);
+}
+
 export function resetAllStacks(): void {
   homeStack.popToRoot();
   activityStack.popToRoot();
@@ -88,15 +110,16 @@ export function resetAllStacks(): void {
 }
 
 export function navigateToSend(prefill?: string): void {
+  activatePrimaryTab("home");
   acceptedRequestSendPrefill.set(null);
   sendPrefillUri.set(prefill?.trim() || null);
   actionsSheetOpen.set(false);
-  activeTab.set("home");
   homeStack.setRoutes(["home", "send-form"]);
 }
 
 export function navigateToAcceptedRequest(intent:ParsedSep7Uri,payer:WalletSummary,
   deadline:Readonly<{wall:number;mono:number}>,epoch:number):void {
+  activatePrimaryTab("home");
   sendPrefillAsset.set(null);
   sendPrefillUri.set(null);
   acceptedRequestSendPrefill.set(Object.freeze({
@@ -104,29 +127,28 @@ export function navigateToAcceptedRequest(intent:ParsedSep7Uri,payer:WalletSumma
     deadline:Object.freeze({...deadline}),epoch
   }));
   actionsSheetOpen.set(false);
-  activeTab.set("home");
   homeStack.setRoutes(["home","send-form"]);
 }
 
 export function openDappInBrowser(origin: string): void {
+  activatePrimaryTab("dapps");
   fexReturnTab.set(null);
   activeDappUrl.set(origin.trim());
   actionsSheetOpen.set(false);
-  activeTab.set("dapps");
   dappsStack.setRoutes(["dapps", "dapp-browser"]);
 }
 
 export function openFexShortcut(): void {
   const cur = activeTab();
+  activatePrimaryTab("dapps");
   fexReturnTab.set(cur === "dapps" ? null : cur);
   activeDappUrl.set(FEX_BROWSER_URL);
   actionsSheetOpen.set(false);
-  activeTab.set("dapps");
   dappsStack.setRoutes(["dapps", "dapp-browser"]);
 }
 
 export function openSettingsRoute(route: SettingsRoute): void {
+  activatePrimaryTab("settings");
   actionsSheetOpen.set(false);
-  activeTab.set("settings");
   settingsStack.setRoutes(["settings-home", route]);
 }

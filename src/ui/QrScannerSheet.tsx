@@ -1,14 +1,15 @@
-import { cleanup, effect, Picker, Text, View, signal } from "nsh";
+import { cleanup, effect, lifecycle, Picker, Text, View, signal } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
-import { ScannerView } from "nsh-scanner";
-import { appTheme, decodeQrFromPickedFile } from "../state/wallet";
-import { AppIcon, BottomSheet, hapticLight, hapticSuccess, type AppIconName } from "./components";
+import { Scanner, ScannerView, type CameraAccess } from "nsh-scanner";
+import { appLocked, appTheme, decodeQrFromPickedFile, network, selectedWallet, walletSigningEpoch } from "../state/wallet";
+import { AppIcon, BottomSheet, FresnicaButton, hapticLight, hapticSuccess, type AppIconName } from "./components";
 
 export function QrScannerSheet(props: {
   open: boolean;
   title?: string;
   sensitive?: boolean;
+  allowSensitiveGallery?: boolean;
   onClose: () => void;
   onDecoded: (raw: string) => void;
 }) {
@@ -16,29 +17,58 @@ export function QrScannerSheet(props: {
   const busy = signal(false);
   const canLight = signal(false);
   const torchOn = signal(false);
+  const permission = signal<CameraAccess|"checking"|"error">("checking");
+  const scope = () => JSON.stringify([network(),selectedWallet()?.name,selectedWallet()?.address,walletSigningEpoch()]);
+  const galleryAllowed=()=>!props.sensitive||props.allowSensitiveGallery===true;
+  const paused=signal(false);
+  let ownerScope="";
+  const live=()=>lifecycle()==="active"&&!appLocked()&&scope()===ownerScope;
 
   const resetCameraControls = () => {
     canLight.set(false);
     torchOn.set(false);
+    paused.set(false);
   };
   let epoch = 0;
   let delivered = false;
 
-  effect(() => {
-    const open = props.open;
-    epoch += 1;
-    delivered = !open;
-    busy.set(false);
+  const owns = (requestEpoch:number) => requestEpoch===epoch && props.open && !delivered && scope()===ownerScope && !appLocked();
+  const canDeliver = (requestEpoch:number) => owns(requestEpoch)&&live();
+  const checkCamera = async (requestEpoch:number) => {
+    if(!canDeliver(requestEpoch))return;
+    permission.set("checking");
     errMsg.set(null);
     resetCameraControls();
+    try{
+      let result=Scanner.access();
+      if(result==="notDetermined"||result==="denied")result=await Scanner.requestAccess();
+      if(canDeliver(requestEpoch))permission.set(result);
+    }catch{if(canDeliver(requestEpoch))permission.set("error");}
+  };
+  effect(() => {
+    const open=props.open, currentScope=scope();
+    const next=++epoch;
+    ownerScope=currentScope;
+    delivered=!open;
+    queueMicrotask(()=>{
+      if(next!==epoch)return;
+      busy.set(false);errMsg.set(null);resetCameraControls();permission.set("checking");
+      if(open)void checkCamera(next);
+    });
   });
   cleanup(() => { epoch += 1; delivered = true; });
-
-  const canDeliver = (requestEpoch: number) =>
-    requestEpoch === epoch && props.open && !delivered;
+  // Raw camera/gallery payloads never cross a lock, background, account or
+  // network change. Native permission provenance remains a device gate.
+  effect(()=>{
+    const state=lifecycle(),locked=appLocked();
+    if((state==="background"||locked)&&props.open){
+      const retired=++epoch;delivered=true;
+      queueMicrotask(()=>{if(retired===epoch){resetCameraControls();busy.set(false);}});
+    }
+  });
 
   const deliver = (raw: string, requestEpoch: number) => {
-    if (!raw || !canDeliver(requestEpoch)) return;
+    if (!raw || raw.length>4096 || !canDeliver(requestEpoch)) return;
     delivered = true;
     hapticSuccess();
     try {
@@ -58,7 +88,7 @@ export function QrScannerSheet(props: {
   };
 
   const handlePickFromAlbum = async () => {
-    if (props.sensitive || busy() || !canDeliver(epoch)) return;
+    if (!galleryAllowed() || busy() || !canDeliver(epoch)) return;
     const requestEpoch = ++epoch;
     errMsg.set(null);
     busy.set(true);
@@ -66,10 +96,12 @@ export function QrScannerSheet(props: {
     try {
       const picked = await Picker.pickImages({ multiple: false, maxDimension: 1280 });
       if (!picked.length || !canDeliver(requestEpoch)) return;
-      const decoded = await decodeQrFromPickedFile(picked[0].file);
+      const file=picked[0].file;
+      if(file.size>8*1024*1024)throw new Error(t("request.ingress.platformError.photo"));
+      const decoded = await decodeQrFromPickedFile(file);
       deliver(decoded.raw, requestEpoch);
     } catch (err) {
-      if (canDeliver(requestEpoch)) errMsg.set(err instanceof Error ? err.message : String(err));
+      if (canDeliver(requestEpoch)) errMsg.set(t("request.ingress.platformError.photo"));
     } finally {
       if (canDeliver(requestEpoch)) busy.set(false);
     }
@@ -78,8 +110,17 @@ export function QrScannerSheet(props: {
   return (
     <BottomSheet sensitive={props.sensitive} open={props.open} title={props.title ?? t("common.scanQr")} onClose={handleClose}>
       <View style={{ gap: 10 }}>
+        <If when={permission()==="granted"} else={
+          <View style={{height:240,alignItems:"center",justifyContent:"center",gap:12}}>
+            <Text>{t(permission()==="checking"?"request.ingress.permission.checking":permission()==="unavailable"?"request.ingress.permission.unavailable.title":"request.ingress.permission.denied.title")}</Text>
+            <If when={permission()!=="checking"}>
+              <FresnicaButton label={t("request.ingress.retry")} variant="secondary" compact={true} onPress={()=>void checkCamera(epoch)}/>
+            </If>
+          </View>
+        }>
         <ScannerView
-          active={props.open && !busy()}
+          active={props.open && !busy() && live()}
+          paused={paused()}
           formats={["qr_code"]}
           torch={props.open && !busy() && canLight() && torchOn()}
           onReady={({ torch }) => {
@@ -93,18 +134,25 @@ export function QrScannerSheet(props: {
             const codes = new Set(e.codes.map(code => code.rawValue?.trim()).filter(Boolean));
             if (codes.size !== 1) return;
             const raw = codes.values().next().value;
-            if (raw && raw.length <= 4096) deliver(raw, epoch);
+            if (raw && raw.length <= 4096) paused.set(true);
           }}
-          onError={(e) => {
+          onPaused={(e)=>{
+            if(!paused()||busy()||!canDeliver(epoch))return;
+            const codes=new Set(e.codes.map(code=>code.rawValue?.trim()).filter(Boolean));
+            const raw=codes.size===1?codes.values().next().value:undefined;
+            if(raw&&raw.length<=4096)deliver(raw,epoch);else paused.set(false);
+          }}
+          onError={() => {
             resetCameraControls();
-            if (canDeliver(epoch)) errMsg.set(t("common.scannerUnavailable", { code: e.code, message: props.sensitive ? "" : e.message }));
+            if (canDeliver(epoch)) errMsg.set(t("contacts.scan.cameraError"));
           }}
           style={{ height: 240, borderRadius: 12 }}
         />
+        </If>
         <If when={errMsg()}>
           {(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}
         </If>
-        <If when={canLight() || !props.sensitive}>
+        <If when={canLight() || galleryAllowed()}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
             <If when={canLight()} else={<View />}>
               <ScannerFooterButton
@@ -116,11 +164,11 @@ export function QrScannerSheet(props: {
                 }}
               />
             </If>
-            <If when={!props.sensitive}>
+            <If when={galleryAllowed()}>
               <ScannerFooterButton
                 label={busy() ? t("common.decoding") : t("common.chooseAlbum")}
                 icon="image"
-                disabled={busy()}
+                disabled={busy()||permission()==="checking"}
                 onPress={() => void handlePickFromAlbum()}
               />
             </If>

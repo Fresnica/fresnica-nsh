@@ -35,3 +35,16 @@ export function decodeJournal(raw:string,network:string):SubmissionJournalRow[] 
 export function journalRow(rows:readonly SubmissionJournalRow[],network:string,address:string,hash:string) {
   return rows.find(row=>row.network===network && row.account===address && row.tx_hash===hash);
 }
+
+// A result card outlives refreshes and journal pruning. Only a terminal
+// observation belonging to the original submission can replace uncertainty.
+export function createResultResolver() {
+  let terminal: SubmissionJournalRow | undefined;
+  return (rows:readonly SubmissionJournalRow[],network?:string,account?:string,hash?:string)=>{
+    if(!network || !account || !hash)return undefined;
+    const row=journalRow(rows,network,account,hash);
+    if(row && !blockingSubmission(row))terminal=row;
+    if(terminal && terminal.network===network && terminal.account===account && terminal.tx_hash===hash)return terminal;
+    return undefined;
+  };
+}

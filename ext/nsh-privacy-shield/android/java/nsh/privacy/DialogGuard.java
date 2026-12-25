@@ -34,6 +34,8 @@ public final class DialogGuard implements View.OnAttachStateChangeListener, View
             guards.put(view, new WeakReference<>(guard));
             view.addOnAttachStateChangeListener(guard);
             guard.observe();
+            PrivacyShieldHelper.watchClipboardFocus(activity.getWindow().getDecorView());
+            PrivacyShieldHelper.watchClipboardFocus(view.getRootView());
         }
         int state = guard.secure();
         if (state != 0) guard.protectedBefore = true;

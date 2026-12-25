@@ -1092,6 +1092,7 @@ dependencies = [
 name = "nsh-privacy-shield"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "jni 0.22.5",
  "libc",
  "nsh-core",

@@ -957,7 +957,7 @@ impl PendingTransactionStore {
     fn finish_post(&self,network:&str,account:&str,hash:&str,result:Result<Value,SubmissionError>)->Result<TransactionSubmission,String>{
         let mut linked_inner=None;
         let outcome=match &result {
-            Ok(v) if v["hash"].as_str()==Some(hash)&&ledger_number(v).is_some()=>{
+            Ok(v) if v["hash"].as_str()==Some(hash)&&ledger_number(v).is_some()&&v["successful"].is_boolean()=>{
                 linked_inner=proven_inner_outcome(v);
                 Outcome{state:if v["successful"].as_bool()==Some(false){JournalState::Rejected}else{JournalState::Confirmed},ledger:ledger_number(v),result_code:None}
             },

@@ -29,7 +29,7 @@ test("transaction review biometric cancellation never opens a passphrase automat
   const app = await open("./__fixtures__/TransactionAuthorizationFixture.tsx");
   await app.press("Enable fixture biometric");
   await app.press("Confirm fixture");
-  expect(app.texts().join("\n")).toContain("fixture cancelled");
+  expect(app.texts().join("\n")).toContain("Authentication was cancelled.");
   expect(app.texts().join("\n")).not.toContain("Verify App Passphrase");
   await app.press("Set fixture lockout");
   await app.press("Confirm fixture");
@@ -54,6 +54,6 @@ test("transaction review respects the caller's narrower biometric eligibility ev
   await app.press("Make fixture biometrics unavailable");
   await app.press("Confirm fixture");
   expect(app.texts().join("\n")).toContain("Verify App Passphrase");
-  expect(app.texts().join("\n")).not.toContain("fixture cancelled");
+  expect(app.texts().join("\n")).not.toContain("Authentication was cancelled.");
   expect(app.texts().join("\n")).toContain("not authorized");
 });

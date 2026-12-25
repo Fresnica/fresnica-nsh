@@ -4,7 +4,7 @@ import { t, tFmt } from "../i18n";
 import type { ContactRecord, PaymentMemoType, PaymentReview } from "../types";
 import { validateContactMemo } from "../core/history/historyMemoValidation";
 import { appTheme } from "../state/wallet";
-import { AccountAvatar, AppIcon, BottomSheet, GroupedCard, SearchBar, SegmentedControl, hapticLight } from "./components";
+import { AccountIdentity, AppIcon, BottomSheet, GroupedCard, SearchBar, SegmentedControl, hapticLight } from "./components";
 
 export type SendPartyOption = {
   id: string;
@@ -122,19 +122,12 @@ export function SendAccountPicker(props: {
                       borderBottomColor: appTheme().colors.separatorSubtle,
                       backgroundColor: selected() ? appTheme().colors.actionPrimarySubtle : appTheme().colors.surface,
                     }}>
-                    <AccountAvatar address={row().address} size={32} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ color: appTheme().colors.textPrimary, fontSize: 14, fontWeight: "600", numberOfLines: 1 }}>{row().name}</Text>
-                      <Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>
+                    <AccountIdentity address={row().address} name={row().name} avatarSize={32}
+                      addressContent={<Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>
                         {address() === row().address && address().length > 20
                           ? address().match(/.{1,20}/g)?.join("\n") : address()}
-                      </Text>
-                      <If when={row().memo}>
-                        {(value) => <Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>
-                          {memoLabel(row().memoType ?? "text", value())}
-                        </Text>}
-                      </If>
-                    </View>
+                      </Text>}
+                      supportingText={row().memo?memoLabel(row().memoType??"text",row().memo!):undefined}/>
                     <If when={selected()}><AppIcon name="check" size={16} color={appTheme().colors.actionPrimary} /></If>
                   </Button>
                 );

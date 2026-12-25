@@ -1,11 +1,14 @@
 // RN -> NSH port of SessionUnlockScreen: opaque, themed fallback; do not
 // mount live wallet content behind the lock screen to imitate native blur.
 import { Image, Scroll, Text, View, effect, lifecycle, signal } from "nsh";
+import { Button } from "nsh/base";
+import { lockGlass } from "../core/ref/lockGlass";
 import { shouldOfferWalletPassphrase } from "../core/sessionBiometricFallback";
 import { t } from "../i18n";
 import {
   appLocked,
   appTheme,
+  themeMode,
   unlockAppWithBiometrics,
   unlockAppWithPasscode,
   unlockAppWithLegacyPasscodes,
@@ -99,35 +102,29 @@ export function SessionUnlockScreen(props: {
   interaction: ReturnType<typeof createSessionUnlockInteraction>;
 }) {
   const unlock = props.interaction;
+  const palette=()=>themeMode()==="dark"?lockGlass.dark:lockGlass.light;
   return (
     <View style={{
       flex: 1,
-      backgroundColor: appTheme().colors.background,
+      backgroundColor: palette().background,
       paddingTop: "env(safe-area-inset-top)",
       paddingRight: "env(safe-area-inset-right)",
       paddingBottom: "env(safe-area-inset-bottom)",
       paddingLeft: "env(safe-area-inset-left)",
     }}>
-      <Scroll style={{ flex: 1 }}>
-        <View style={{ alignItems: "center", gap: 12, padding: 24, paddingTop: 80 }}>
-          <Image src={FRESNICA_ACTIONS_MARK_URI} style={{ width: 86, height: 86 }} />
-          <Text style={{ ...appTheme().typography.title, color: appTheme().colors.textPrimary }}>
-            {t("app.lockedMark")}
-          </Text>
-          <Text style={{ ...appTheme().typography.body, color: appTheme().colors.textSecondary, textAlign: "center" }}>
-            {t("app.lockSubtitle")}
-          </Text>
+      <Scroll style={{flex:1}} contentStyle={{flexGrow:1,paddingHorizontal:24,paddingTop:28,paddingBottom:64}}>
+        <View style={{ flexGrow:1,minHeight:160,alignItems:"center",justifyContent:"center",paddingBottom:108 }}>
+          <Image src={FRESNICA_ACTIONS_MARK_URI} style={{width:86,height:86}} />
+          <Text style={{marginTop:-2,fontSize:25,lineHeight:33,fontWeight:"500",color:palette().text,textAlign:"center"}}>Fresnica</Text>
+          <Text style={{fontSize:13,lineHeight:20,marginTop:50,color:palette().subtitle,textAlign:"center"}}>{t("session.lockSubtitle")}</Text>
         </View>
+        <If when={!unlock.passwordVisible()}>
+          <Button style={{minHeight:48,alignItems:"center",justifyContent:"center",paddingHorizontal:12,paddingVertical:8,opacity:unlock.busy()?0.65:1}}
+            accessibilityLabel={t(unlock.busy()?"session.unlocking":"session.unlock")} disabled={unlock.busy()} onPress={()=>{void unlock.requestUnlock();}}>
+            <Text style={{fontSize:16,lineHeight:24,fontWeight:"500",color:palette().text,textAlign:"center"}}>{t(unlock.busy()?"session.unlocking":"session.unlock")}</Text>
+          </Button>
+        </If>
       </Scroll>
-      <If when={!unlock.passwordVisible()}>
-        <View style={{ paddingHorizontal: 24, paddingBottom: 32 }}>
-          <FresnicaButton
-            label={t(unlock.busy() ? "app.unlocking" : "app.unlock")}
-            disabled={unlock.busy()}
-            onPress={() => { void unlock.requestUnlock(); }}
-          />
-        </View>
-      </If>
       <BottomSheet
         open={unlock.passwordVisible()}
         sensitive={true}

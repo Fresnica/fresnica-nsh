@@ -9,6 +9,7 @@ import {
   computed,
   effect,
   lifecycle,
+  network as systemNetwork,
   signal,
   type WebViewNavigation,
   type WebViewRef,
@@ -41,7 +42,7 @@ import {
   extractStrictHttpsOrigin,
 } from "../core/dappBridgeScript";
 import { normalizeUntrustedDappUrl } from "../core/ref/externalDappUrl";
-import { decodeDappDetail, filterDappRows, savedCatalogDapp, savedDappListing, uniqueDappByOrigin, validDisplayIconUrl, type SavedDapp } from "../core/scopedDappDirectory";
+import { decodeDappDetail, filterDappRows, liveFeaturedDapps, savedCatalogDapp, savedDappListing, uniqueDappByOrigin, validDisplayIconUrl, type SavedDapp } from "../core/scopedDappDirectory";
 import type { DappCatalogItem, NetworkId } from "../types";
 import { bytesToHex, fromBase64 } from "../core/ref/bytes";
 import {
@@ -55,6 +56,7 @@ import {
   activeDappUrl,
   FEX_BROWSER_URL,
   activeTab,
+  activatePrimaryTab,
   dappsStack,
   fexReturnTab,
   openDappInBrowser,
@@ -261,6 +263,8 @@ export function DappDiscoverScreen() {
   const segment = signal<DappTab>("discover");
   const query = signal("");
   const category = signal("All");
+  const showAllPopular=signal(false);
+  const popularQuery=signal("");
   const addOpen = signal(false);
   const scannerOpen = signal(false);
   const scanningWc = signal(false);
@@ -276,6 +280,9 @@ export function DappDiscoverScreen() {
   let refreshTicket=0;
   const detailView=signal<ReturnType<typeof decodeDappDetail>>(undefined);
   const detailFailed=signal(false);
+  const detailPending=signal(false);
+  const detailRefresh=signal(0);
+  let lastDetailRefresh=0;
   let detailEpoch=0;
   const menuTarget = signal<{
     name: string;
@@ -312,7 +319,7 @@ export function DappDiscoverScreen() {
     const scope=scopeKey(),visible=activeTab()==="dapps";
     if(seenScope!==scope){
       seenScope=scope;refreshTicket++;dirBusy.set(false);menuTarget.set(null);clearRecentOpen.set(false);
-      category.set("All");
+      category.set("All");showAllPopular.set(false);popularQuery.set("");
       hydrateDappCatalog();
     }
     if(visible&&lifecycle()==="active"&&!appLocked())
@@ -321,6 +328,9 @@ export function DappDiscoverScreen() {
 
   const catalogItems=computed(()=>dappCatalog().map(directoryMeta));
   const discoverItems=computed(()=>filterDappRows(dappCatalog(),category()==="All"?undefined:category(),query()).map(directoryMeta));
+  const featuredRows=computed(()=>liveFeaturedDapps(dappCatalogState(),systemNetwork().online));
+  const popularPreview=computed(()=>query().trim()?[]:featuredRows().filter(row=>discoverItems().some(item=>item.id===row.id)).slice(0,4).map(directoryMeta));
+  const popularList=computed(()=>filterDappRows(featuredRows(),undefined,popularQuery()).map(directoryMeta));
 
   // Preserve catalog category ordering (All, defi, bridge, ...) matching ref-mobile
   const availableCategories = computed(() => {
@@ -356,8 +366,9 @@ export function DappDiscoverScreen() {
   };
   const menuCurrent=()=>{const x=menuTarget();return x&&x.net===network()&&x.scope===scopeKey()?x:undefined;};
   effect(()=>{
+    const refresh=detailRefresh(),force=refresh!==lastDetailRefresh;lastDetailRefresh=refresh;
     const target=menuTarget(),ticket=++detailEpoch;
-    detailView.set(undefined);detailFailed.set(false);
+    detailView.set(undefined);detailFailed.set(false);detailPending.set(false);
     if(!target?.listing||!menuCurrent()||appLocked()||lifecycle()!=="active")return;
     const row=target.listing,net=target.net;
     const same=()=>ticket===detailEpoch&&menuCurrent()===target&&dappCatalog().some(item=>item.id===row.id&&item.url===row.url&&item.origin===row.origin);
@@ -365,12 +376,16 @@ export function DappDiscoverScreen() {
       const cached=decodeDappDetail(JSON.parse(getBridge().getCachedDappPublicDetail(net,row.id)),net,row);
       if(cached&&same())detailView.set(cached);
     }catch{}
+    if(!systemNetwork().online&&systemNetwork().kind!=="unknown"){detailFailed.set(!detailView());return;}
+    detailPending.set(true);
     void Promise.resolve().then(async()=>{
       if(!same())return;
       try{
-        const value=decodeDappDetail(JSON.parse(await getBridge().fetchDappPublicDetail(net,row.id)),net,row);
+        const response=force?await getBridge().refreshDappPublicDetail(net,row.id):await getBridge().fetchDappPublicDetail(net,row.id);
+        const value=decodeDappDetail(JSON.parse(response),net,row);
         if(same()){if(value)detailView.set(value);else detailFailed.set(true);}
       }catch{if(same())detailFailed.set(true);}
+      finally{if(same())detailPending.set(false);}
     });
   });
   const matches=(fields:string[])=>query().normalize("NFKC").trim().toLowerCase().split(/\s+/).every(
@@ -419,17 +434,24 @@ export function DappDiscoverScreen() {
               { id: "recent", label: t("dapps.recent") },
             ]}
             selected={segment()}
-            onSelect={(id) => segment.set(id)}
+            onSelect={(id) => {showAllPopular.set(false);popularQuery.set("");segment.set(id);}}
           />
 
           <SearchBar
-            value={query()}
-            placeholder={t("dapps.search")}
-            onChange={(v) => query.set(v)}
+            value={showAllPopular()?popularQuery():query()}
+            placeholder={showAllPopular()?t("dapps.catalog.searchPopular"):t("dapps.search")}
+            onChange={(v) => showAllPopular()?popularQuery.set(v):query.set(v)}
           />
 
           <If when={segment() === "discover"}>
             <View style={{ gap: 14 }}>
+              <If when={showAllPopular()}>
+                <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+                  <IconButton icon="arrowLeft" accessibilityLabel={t("common.back")} onPress={()=>{showAllPopular.set(false);popularQuery.set("");}}/>
+                  <Text style={{fontSize:16,fontWeight:"700",color:appTheme().colors.textPrimary}}>{t("dapps.catalog.popular")}</Text>
+                </View>
+              </If>
+              <If when={!showAllPopular()}>
               <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
                 <Each of={availableCategories()} key={(c) => c}>
                   {(cat) => (
@@ -442,14 +464,35 @@ export function DappDiscoverScreen() {
                 </Each>
               </View>
 
+              </If>
+              <If when={!showAllPopular()&&popularPreview().length>0}>
+                <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}>
+                  <Text style={{fontSize:16,fontWeight:"700",color:appTheme().colors.textPrimary}}>{t("dapps.catalog.popular")}</Text>
+                  <If when={featuredRows().length>4}>
+                    <FresnicaButton label={t("dapps.catalog.viewAll")} variant="secondary" compact={true} onPress={()=>{popularQuery.set("");showAllPopular.set(true);}}/>
+                  </If>
+                </View>
+                <View style={{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-between",rowGap:8}}>
+                  <Each of={popularPreview()} key={item=>item.id}>
+                    {(item)=><View style={{width:"49%"}}><GroupedCard>
+                      <ListRow leading={<DappIconTile name={item().name} color={item().color} iconUrl={item().iconUrl} size={36} radius={10}/>}
+                        title={item().name} subtitle={originHost(item().origin)} onPress={()=>openApp(item().url)}/>
+                    </GroupedCard></View>}
+                  </Each>
+                </View>
+                <Text style={{fontSize:16,fontWeight:"700",color:appTheme().colors.textPrimary}}>{t("dapps.catalog.allApps")}</Text>
+              </If>
               <If when={dappCatalogState().status==="cached"}>
                 <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.catalog.stale")}</Text>
               </If>
               <If when={dappCatalogState().status==="failed"}>
                 <StateView icon="link2" title={t("dapps.catalog.unavailable")} message={t("dapps.catalog.refresh")}/>
               </If>
+              <If when={dappCatalogState().status==="fresh"&&(showAllPopular()?popularList():discoverItems()).length===0}>
+                <Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{t(query().trim()||category()!=="All"||showAllPopular()?"dapps.catalog.noMatch":"dapps.catalog.empty")}</Text>
+              </If>
               <GroupedCard>
-                <Each of={discoverItems()} key={(item) => item.id}>
+                <Each of={showAllPopular()?popularList():discoverItems()} key={(item) => item.id}>
                   {(item) => (
                     <ListRow
                       leading={
@@ -720,6 +763,7 @@ export function DappDiscoverScreen() {
       <BottomSheet
         open={menuTarget() !== null}
         title={menuTarget()?.name ?? t("dapps.manage")}
+        headerTrailing={menuTarget()?.listing?<IconButton icon="refreshCw" accessibilityLabel={t("dapps.details.retry")} disabled={detailPending()} onPress={()=>detailRefresh.set(detailRefresh()+1)}/>:undefined}
         onClose={() => menuTarget.set(null)}
       >
         <If when={menuTarget()}>
@@ -748,6 +792,8 @@ export function DappDiscoverScreen() {
                   </Text>
                 </View>
               </View>
+              <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.untrusted")}</Text>
+              <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.permission.network")}: {t(target().net==="mainnet"?"networkManage.name.stellar-mainnet":"networkManage.name.stellar-testnet")}</Text>
               <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
                 {detailView()?.detail.longDescription??(target().description.startsWith("dapps.desc")?t(target().description):target().description)}
               </Text>
@@ -755,9 +801,24 @@ export function DappDiscoverScreen() {
                 {(info)=><View style={{gap:4}}>
                   <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.developer")}</Text>
                   <Text style={{fontSize:13,color:appTheme().colors.textPrimary}}>{info().detail.developerName}</Text>
+                  <Each of={[
+                    {translationKey:"dapps.details.website" as const,url:info().detail.developerWebsite},
+                    {translationKey:"dapps.details.terms" as const,url:info().detail.termsUrl},
+                    {translationKey:"dapps.details.privacy" as const,url:info().detail.privacyUrl},
+                    {translationKey:"dapps.details.support" as const,url:info().detail.supportUrl},
+                  ].filter(row=>!!row.url)} key={row=>row.translationKey}>
+                    {(row)=><View style={{gap:4}}>
+                      <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t(row().translationKey)}</Text>
+                      <ListRow title={row().url??""} trailing={<IconButton icon="copy" size={16} accessibilityLabel={t("dapps.copyUrl")} onPress={()=>{if(menuCurrent()&&row().url)void Clipboard.writeText(row().url!);}}/>}/>
+                    </View>}
+                  </Each>
+                  <If when={!!info().detail.supportedNetworks?.length}>
+                    <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.networks")}: {info().detail.supportedNetworks?.map(id=>t(id==="stellar-mainnet"?"networkManage.name.stellar-mainnet":"networkManage.name.stellar-testnet")).join(" / ")}</Text>
+                  </If>
                   <If when={info().stale}><Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.cached")}</Text></If>
                 </View>}
               </If>
+              <If when={detailPending()&&!detailView()}><Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.loading")}</Text></If>
               <If when={detailFailed()&&!detailView()}>
                 <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.unavailable")}</Text>
               </If>
@@ -921,14 +982,16 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   };
   const sampleChrome = async (url: string) => {
     const target = webViewRef;
-    if (!target || !strictOrigin || extractStrictHttpsOrigin(url) !== strictOrigin) return;
+    if (!target || lifecycle()!=="active" || !browserUsable() || !strictOrigin || extractStrictHttpsOrigin(url) !== strictOrigin) return;
     const request = ++appearanceRequest;
     try {
       const result = await target.evaluate(DAPP_BROWSER_BACKGROUND_SAMPLE, { timeout: 1200 });
-      if (appearanceRequest !== request || webViewRef !== target || currentUrl() !== url || navLoading()) return;
+      if (appearanceRequest !== request || webViewRef !== target || currentUrl() !== url || navLoading() || lifecycle()!=="active" || !browserUsable()) return;
       const value = readDappBrowserChrome(result.value);
-      pageChrome.set(value);
-      props.onChromeChange(value);
+      if(pageChrome()?.background!==value?.background){
+        pageChrome.set(value);
+        props.onChromeChange(value);
+      }
     } catch {
       // No evaluated paint, or WebView navigated while evaluating: keep app theme.
     }
@@ -945,6 +1008,25 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
 
   const browserUsable = () => !disposed && !appLocked() && lifecycle() !== "background" &&
     activeTab() === "dapps" && dappsStack.routes().at(-1) === "dapp-browser" && activeDappUrl() === launchUrl;
+
+  // NSH 0.10.1 has no trusted frame/document-bound appearance message.
+  // Use the real WebView evaluation API for cosmetic-only sampling while
+  // focused, serial and bounded; no page message grants any privilege.
+  effect(()=>{
+    const url=currentUrl(),usable=browserUsable()&&lifecycle()==="active",loading=navLoading();
+    if(!usable||loading||extractStrictHttpsOrigin(url)!==strictOrigin)return;
+    let closed=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const later=()=>{
+      timer=setTimeout(async()=>{
+        if(closed||lifecycle()!=="active"||!browserUsable()||navLoading()||currentUrl()!==url)return;
+        await sampleChrome(url);
+        if(!closed)later();
+      },1200);
+    };
+    later();
+    return ()=>{closed=true;if(timer!==undefined)clearTimeout(timer);appearanceRequest++;};
+  });
 
   const retirePendingSign = () => {
     signLifetime.retire();
@@ -1247,7 +1329,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     fexReturnTab.set(null);
     dappsStack.pop();
     if (isFexPage && ret && ret !== "dapps") {
-      activeTab.set(ret);
+      activatePrimaryTab(ret);
     }
   };
 
@@ -1394,7 +1476,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         )).signedXdr;
         sendCompletion({ status: "signed", signedTransaction: signedXdr, signerAddress: w.address });
       } else if (req.kind === "message" && req.message !== undefined) {
-        const res = await signSep53WithBiometrics(req.message);
+        const res = await signSep53WithBiometrics(req.message, attempt);
         if (!attempt.isCurrent()) return;
         const signedBlob = req.encoding === "hex" ? bytesToHex(fromBase64(res.signature)) : res.signature;
         sendCompletion({ status: "message-signed", signedBlob, signerAddress: res.signerPublicKey });
@@ -1405,7 +1487,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           return;
         }
         const summary = req.authDecoded?.functionName ? `Auth ${req.authDecoded.functionName}` : req.origin;
-        const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary);
+        const res = await signReviewedAuthEntryWithBiometrics(pkt.reviewId, req.authEntryXdr, summary, attempt);
         sendCompletion({ status: "authorization-signed", signature: res.signature, signerAddress: res.signerAddress });
       }
       if (attempt.isCurrent()) retirePendingSign();

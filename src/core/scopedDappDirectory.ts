@@ -2,7 +2,7 @@
 // All listings and saved apps remain public display candidates, never grants.
 import type { DappCatalogItem,NetworkId } from "../types";
 import type { DappCatalogEntry } from "./ref/dappCatalog";
-import { filterCatalogEntries, uniqueCatalogEntriesByOrigin } from "./ref/dappCatalog";
+import { filterCatalogEntries, uniqueCatalogEntriesByOrigin, listedFeaturedEntries } from "./ref/dappCatalog";
 import { normalizeDappCatalogCache,DAPP_CATALOG_CACHE_VERSION } from "./ref/dappCatalogCache";
 import { normalizeUntrustedDappUrl,readPublicDappNavigation } from "./ref/externalDappUrl";
 import { safePublicHttpsUrl } from "./ref/safePublicHttpsUrl";
@@ -48,6 +48,13 @@ export function decodeCatalogSnapshot(raw:unknown,network:NetworkId):CatalogSnap
 export function filterDappRows(rows:readonly DappCatalogItem[],category:string|undefined,query:string):DappCatalogItem[]{
  const matching=new Set(filterCatalogEntries(rows.map(asEntry),category,query).map(row=>row.id));
  return rows.filter(row=>matching.has(row.id));
+}
+/** Original recommendation eligibility; only live non-stale directory rows.
+ * The featured payload may rank existing rows, never invent/retarget one. */
+export function liveFeaturedDapps(view:CatalogView,online:boolean):DappCatalogItem[]{
+ if(!online||view.status!=="fresh")return [];
+ const ids=listedFeaturedEntries(view.entries.map(asEntry),view.featured.map(asEntry)).map(entry=>entry.id);
+ return ids.flatMap(id=>{const row=view.entries.find(item=>item.id===id);return row?[row]:[];});
 }
 export function uniqueDappByOrigin(rows:readonly DappCatalogItem[],origin:string):DappCatalogItem|undefined{
  const entry=uniqueCatalogEntriesByOrigin(rows.map(asEntry)).get(origin);

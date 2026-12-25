@@ -41,6 +41,7 @@ import { SwapScreen } from "./src/screens/SwapScreen";
 import {
   actionsSheetOpen,
   activeTab,
+  activatePrimaryTab,
   activityStack,
   dappsStack,
   globalScannerOpen,
@@ -95,9 +96,10 @@ import { SessionUnlockScreen, createSessionUnlockInteraction } from "./src/ui/Se
 import { QrScannerSheet } from "./src/ui/QrScannerSheet";
 import { createWalletConnectReviewEntry, WalletConnectPendingReviewBanner, WalletConnectSigningSheet }
   from "./src/ui/WalletConnectSigningSheet";
+import { discreetAccountLabel } from "./src/core/ref/discreetAccountLabel";
 import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
-  AccountAvatar,
+  AccountIdentityCard,
   AppBrandMark,
   AppIcon,
   type AppIconName,
@@ -168,9 +170,10 @@ function TabButton(props: {
   return (
     <Button
       accessibilityLabel={props.label}
+      accessibilityState={{selected:active()}}
       onPress={() => {
         hapticLight();
-        activeTab.set(props.id);
+        activatePrimaryTab(props.id,true);
       }}
       style={{
         flex: 1,
@@ -269,6 +272,9 @@ function FresnicaApp() {
         if (activeTab() === "home" && homeStack.routes().length > 1) {
           homeStack.pop();
           return true;
+        }
+        if (activeTab() === "activity" && activityStack.routes().length > 1) {
+          activityStack.pop();return true;
         }
         if (activeTab() === "settings" && settingsStack.routes().length > 1) {
           settingsStack.pop();
@@ -719,8 +725,8 @@ function FresnicaApp() {
                             onPress={() => {
                               hapticLight();
                               actionsSheetOpen.set(false);
+                              activatePrimaryTab("home");
                               swapSelectSourceMode.set(true);
-                              activeTab.set("home");
                               homeStack.setRoutes(["home", "swap"]);
                             }}
                             style={{
@@ -768,7 +774,7 @@ function FresnicaApp() {
                           onPress={() => {
                             hapticLight();
                             actionsSheetOpen.set(false);
-                            activeTab.set("activity");
+                            activatePrimaryTab("activity",true);
                           }}
                           style={{
                             flex: 1,
@@ -797,8 +803,8 @@ function FresnicaApp() {
                       icon="scanLine"
                       onPress={() => {
                         actionsSheetOpen.set(false);
+                        activatePrimaryTab("home");
                         requestInitialScan.set(true);
-                        activeTab.set("home");
                         homeStack.setRoutes(["home", "request"]);
                       }}
                     />
@@ -825,7 +831,7 @@ function FresnicaApp() {
                         accessibilityLabel={t("home.addWallet")}
                         onPress={() => {
                           accountPickerOpen.set(false);
-                          activeTab.set("home");
+                          activatePrimaryTab("home");
                           homeStack.push("add-account");
                         }}
                       />
@@ -835,24 +841,16 @@ function FresnicaApp() {
                   <GroupedCard>
                     <Each of={visibleWallets()} key={(w) => w.name}>
                       {(w, idx) => (
-                        <ListRow
-                          title={
-                            discreetMode()
-                              ? `${walletDisplayName(w())}`
-                              : walletDisplayName(w())
-                          }
-                          subtitle={
-                            [
-                              !w().protected ? t("common.readOnly") : null,
-                              isWalletBackupDeferred(w().name) ? t("home.backupPendingTitle") : null,
-                              !discreetMode() ? shortAddress(w().address) : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ") || undefined
-                          }
-                          leading={<AccountAvatar address={w().address} size={40} />}
-                          selected={selectedWallet()?.name === w().name}
-                          last={idx() === visibleWallets().length - 1}
+                        <AccountIdentityCard
+                          presentation="selectable"
+                          name={discreetMode()?discreetAccountLabel({label:walletDisplayName(w()),address:w().address})??t("home.privacy.numberedAccount",{index:idx()+1}):walletDisplayName(w())}
+                          address={w().address}
+                          showAddress={!discreetMode()}
+                          supportingText={[
+                            !w().protected?t("common.readOnly"):null,
+                            isWalletBackupDeferred(w().name)?t("home.backupPendingTitle"):null,
+                          ].filter(Boolean).join(" · ")||undefined}
+                          selected={selectedWallet()?.name===w().name}
                           trailing={
                             <If when={selectedWallet()?.name === w().name}>
                               <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />

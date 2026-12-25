@@ -18,3 +18,15 @@ test("dApp committed system edges and ordinary Back keep separate history semant
   back.record({ phase: "cancel", progress: 0.6, edge: "right" });
   expect(back.consume(false, true)).toBe("close");
 });
+
+test("edge from same native gesture survives end with omitted edge and cancellation clears it",()=>{
+ const back=createDappBackNavigation();
+ back.record({phase:"start",progress:0,edge:"right"});
+ back.record({phase:"move",progress:0.7});
+ back.record({phase:"end",progress:1});
+ expect(back.consume(true,true)).toBe("forward");
+ back.record({phase:"start",progress:0,edge:"right"});
+ back.record({phase:"cancel",progress:0.7});
+ back.record({phase:"end",progress:1});
+ expect(back.consume(true,true)).toBe("back");
+});

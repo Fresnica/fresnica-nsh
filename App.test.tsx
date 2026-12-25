@@ -123,7 +123,7 @@ test("3. creates a wallet, rejects wrong passcode, and signs SEP-53 via Markets"
   await app.type("Message to sign", "Hello Stellar");
   await app.type("Signing passcode", "wrong");
   await app.press("Sign SEP-53 Message");
-  expect(app.texts().join("\n")).toContain("invalid Fresnica passphrase");
+  expect(app.texts().join("\n")).toContain("The App Passphrase is incorrect.");
   await app.type("Signing passcode", "pass-1234");
   await app.press("Sign SEP-53 Message");
   expect(app.texts().join("\n")).toContain("SEP-53 signature:");
@@ -151,6 +151,12 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.type("Passcode", "pass-1111");
   await app.press("Confirm");
   expect(app.texts().join("\n")).toContain("Lifecycle Wallet");
+  expect(app.accessibility("label:Copy recovery phrase (30 seconds)")).not.toBeNull();
+  expect(app.accessibility("label:Passcode")).toBeNull();
+  await app.press("Show recovery phrase QR");
+  expect(app.accessibility("label:Recovery phrase QR code")).not.toBeNull();
+  await app.press("Hide QR");
+  expect(app.accessibility("label:Recovery phrase QR code")).toBeNull();
   await app.press("Done");
   await app.press("Back");
   await app.press("Back");
@@ -170,7 +176,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.type("Message to sign", "Verify reprotect");
   await app.type("Signing passcode", "pass-1111");
   await app.press("Sign SEP-53 Message");
-  expect(app.texts().join("\n")).toContain("invalid Fresnica passphrase");
+  expect(app.texts().join("\n")).toContain("The App Passphrase is incorrect.");
   await app.type("Signing passcode", "pass-2222");
   await app.press("Sign SEP-53 Message");
   expect(app.texts().join("\n")).toContain("SEP-53 signature:");
@@ -431,7 +437,7 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
   expect(app.texts().join("\n")).toContain("Biometric Transaction Signing");
   await app.press("Use biometrics for App unlock");
   await app.press("Lock App now");
-  expect(app.texts().join("\n")).toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).toContain("Wallet locked. Unlock to continue.");
 
   await app.type("Unlock passcode", "wrong-pass");
   await app.press("Unlock");
@@ -439,7 +445,7 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
 
   await app.type("Unlock passcode", "lock-4321");
   await app.press("Unlock");
-  expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).not.toContain("Wallet locked. Unlock to continue.");
 });
 
 test("14. Developer Mode gates Testnet in Network settings, exposes Accent seeds, and redacted Session Logs", async () => {
@@ -459,6 +465,7 @@ test("14. Developer Mode gates Testnet in Network settings, exposes Accent seeds
 
   await app.press("Developer Mode");
   await app.press("Network");
+  await app.press("Testnet");
   expect(app.texts().join("\n")).toContain("https://horizon-testnet.stellar.org");
   await app.press("Back");
 
@@ -516,7 +523,7 @@ test("16. Scanner footer exposes torch and album accessibly without text buttons
   expect(relit.some((v) => v.torch)).toBe(false);
 });
 
-test("Sensitive scanner footer is camera-only and omits unsupported torch", async () => {
+test("Sensitive recovery scanner offers local photo choice and omits unsupported torch", async () => {
   const app = await open("./App.tsx");
   await app.fake("nsh-scanner/camera", "device", [{ torch: false }]);
   await app.press("Import recovery phrase");
@@ -524,7 +531,8 @@ test("Sensitive scanner footer is camera-only and omits unsupported torch", asyn
   const views = await app.fake("nsh-scanner/camera", "views", []) as { running: boolean }[];
   expect(views.some((v) => v.running)).toBe(true);
   expect(app.accessibility("label:Turn torch on")).toBeNull();
-  expect(app.accessibility("label:Choose from Album")).toBeNull();
+  expect(app.accessibility("label:Choose from Album")).not.toBeNull();
+  expect(app.texts()).not.toContain("Choose from Album");
   expect(app.accessibility("label:Dismiss")).not.toBeNull();
 });
 
@@ -628,10 +636,8 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
 
   await app.press("Open Account Details");
   expect(app.texts().join("\n")).toContain("Complete backup");
-  await app.press("Remove from device");
-  await app.press("Delete local record");
+  expect(app.accessibility("label:Remove from device")?.disabled).toBe(true);
   expect(app.texts().join("\n")).toContain("Verify this account’s backup before removing it.");
-  await app.press("Cancel");
   await app.press("Complete backup");
   await app.type("Passcode", "incorrect-fixture");
   await app.press("Confirm");
@@ -640,12 +646,12 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   await app.clear("Passcode");
   await app.type("Passcode", "defer-123");
   await app.press("Confirm");
-  const displayed = app.texts().map(value => value.trim()).find(value => value.split(/\s+/u).length === originalWords.length && /^[a-z ]+$/.test(value));
-  if (!displayed) throw new Error("Recovered phrase not shown");
-  expect(displayed === originalWords.join(" ")).toBe(true);
-  const words = displayed.split(/\s+/u);
+  const displayed = readGeneratedTestWords(app, originalWords.length as 12 | 24);
+  // Compare the recovered phrase without leaking synthetic words in assertions.
+  expect(displayed.join(" ") === originalWords.join(" ")).toBe(true);
+  const words = displayed;
   await app.press("Verify backup");
-  expect(app.texts().includes(displayed)).toBe(false);
+  expect(app.texts().some(value => /^\d+\.$/.test(value))).toBe(false);
   await app.press("Verify recovery phrase");
   expect(app.texts().join("\n")).toContain("One or more words do not match.");
   const labels = app.texts().filter(value => /^Word \d+$/.test(value));
@@ -689,7 +695,7 @@ test("20. Background lifecycle shows privacy cover and respects grace period on 
   expect(bgTexts).not.toContain("PrivacyWallet");
 
   await app.setLifecycle("active");
-  expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).not.toContain("Wallet locked. Unlock to continue.");
   expect(app.texts().join("\n")).toContain("PrivacyWallet");
 
   // Switch "Lock after leaving app" to Immediately (0s): background -> active locks
@@ -702,11 +708,11 @@ test("20. Background lifecycle shows privacy cover and respects grace period on 
 
   await app.setLifecycle("background");
   await app.setLifecycle("active");
-  expect(app.texts().join("\n")).toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).toContain("Wallet locked. Unlock to continue.");
 
   await app.type("Unlock passcode", "lock-7777");
   await app.press("Unlock");
-  expect(app.texts().join("\n")).not.toContain("Fresnica Locked");
+  expect(app.texts().join("\n")).not.toContain("Wallet locked. Unlock to continue.");
   expect(app.texts().join("\n")).toContain("PrivacyWallet");
 });
 
@@ -732,7 +738,7 @@ test("21. SEP-0033 account identicon is deterministic, 7x7 symmetric, and legibl
 });
 
 test("22. Classic accounts stay shared across Mainnet <-> Testnet and disabling Developer Mode returns to Mainnet", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./src/ui/__fixtures__/NetworkSwitchAppFixture.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "SharedMain");
   await app.type("Public address (G...)", WATCH_ADDRESS);
@@ -744,10 +750,26 @@ test("22. Classic accounts stay shared across Mainnet <-> Testnet and disabling 
   await app.press("Advanced");
   await app.press("Developer Mode");
   await app.press("Network");
-  await app.press("text:https://horizon-testnet.stellar.org");
-  await app.press("Switch now");
-  // Wait for Sheet exit animation before tapping Back
-  await new Promise((r) => setTimeout(r, 450));
+  await app.press("Testnet");
+  await app.press("label:Select: https://horizon-testnet.stellar.org");
+  expect(app.texts().join("\n")).toContain("Confirm switch");
+  expect(app.texts().join("\n")).toContain("https://horizon-testnet.stellar.org");
+  await app.press("Cancel");
+  await app.press("Back");
+  await app.press("Back");
+  await app.press("Home");
+  expect(app.texts().join("\n")).toContain("Mainnet");
+  expect(app.texts().join("\n")).not.toContain("Testnet");
+
+  // Only the external probe is stubbed. Confirm through the actual review and
+  // native account/network mutation in the running app, not the test host.
+  await app.press("Settings");
+  await app.press("Advanced");
+  await app.press("Network");
+  await app.press("Testnet");
+  await app.press("label:Select: https://horizon-testnet.stellar.org");
+  await app.press("Confirm switch");
+  await app.waitFor("text:Select network");
   await app.press("Back");
   await app.press("Back");
   await app.press("Home");
@@ -830,7 +852,7 @@ test("24. Address Book supports editing existing contact and Network Add Server 
   await app.press("Advanced");
   await app.press("Network");
   await app.press("Add Horizon server");
-  await app.type("Horizon HTTPS URL", "http://insecure.example.org");
+  await app.type("HTTPS Horizon endpoint", "http://insecure.example.org");
   await app.press("Verify & Add");
   await app.waitFor("text:Enter a valid https:// Horizon URL (no query, fragment, or userinfo).", { timeout: 3000 });
   expect(app.texts().join("\n")).toContain("Enter a valid https:// Horizon URL");

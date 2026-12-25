@@ -1,11 +1,16 @@
-import { Scroll, Text, View, computed, signal } from "nsh";
+import {authorizationErrorText} from "../core/transactionErrorPresentation";
+import { Scroll, Text, View, computed, signal, cleanup, effect } from "nsh";
 import { t } from "../i18n";
+import { bindReviewAuthorization,createTransactionAuthorization,signingReviewContext,TransactionAuthorizationFields } from "../ui/TransactionAuthorization";
+import type {ReviewAuthorizationStamp} from "../core/reviewAuthorization";
+import {trustlineReviewRows,trustlineSummary} from "../core/trustlinePresentation";
 import { canRemoveIssuedBalance } from "../core/ref/assetDetails";
 import { addAssetSheetOpen, homeStack } from "../state/navigation";
 import {
   appTheme,
   balanceSnapshot,
-  canUseBiometricTxSigning,
+  ledgerReadScopeKey,
+
   formatDisplayAmount,
   network,
   prepareTrustlineOp,
@@ -36,13 +41,19 @@ import {
 export function ManageAssetsScreen() {
   const editAsset = signal<string | null>(null);
   const editLimit = signal("");
-  const trustPrep = signal<{ prepId: string; review: TrustlineReview } | null>(null);
-  const passcode = signal("");
+  const trustPrep = signal<{ prepId: string; review: TrustlineReview; authorization:ReviewAuthorizationStamp } | null>(null);
   const busy = signal(false);
   const errMsg = signal<string | null>(null);
   const txResult = signal<SubmitResult | null>(null);
 
-  const canSign = computed(() => Boolean(selectedWallet()?.protected));
+  const canSign = computed(() => !!signingReviewContext("manage-assets"));
+  let disposed=false,preparationTicket=0;
+  cleanup(()=>{disposed=true;++preparationTicket;});
+  let lastScope=ledgerReadScopeKey();
+  effect(()=>{const key=ledgerReadScopeKey();if(key!==lastScope){lastScope=key;++preparationTicket;queueMicrotask(()=>{if(!disposed&&key===ledgerReadScopeKey()){editAsset.set(null);trustPrep.set(null);txResult.set(null);errMsg.set(null);busy.set(false);}});}});
+  const retire=()=>{++preparationTicket;trustPrep.set(null);busy.set(false);};
+  const refreshing=signal(false);
+  const refresh=async()=>{if(refreshing())return;const key=ledgerReadScopeKey();refreshing.set(true);try{await refreshHorizon({force:true});}catch{if(!disposed&&key===ledgerReadScopeKey())errMsg.set(t("trustlines.load.errorMessage"));}finally{if(!disposed)refreshing.set(false);}};
 
   const trustlines = computed(() => {
     const snap = balanceSnapshot();
@@ -51,61 +62,41 @@ export function ManageAssetsScreen() {
   });
 
   const canRemove = (identity: string): boolean => {
-    if (!canSign()) return false;
+    if (!canSign() || balanceSnapshot()?.fromCache!==false) return false;
     const [code, issuer] = identity.split(":");
     const line = (balanceSnapshot()?.balanceLines ?? []).find(
       (l) => l.asset.kind === "credit" && l.asset.code === code && l.asset.issuer === issuer,
     );
-    if (line) return canRemoveIssuedBalance(line);
-    const asset = trustlines().find((a) => a.identity === identity);
-    return asset ? /^0(\.0+)?$/.test(asset.balance.trim()) : false;
+    return line?canRemoveIssuedBalance(line):false;
   };
 
   const handlePrepare = async (identity: string, kind: "limit" | "remove", limit = "") => {
-    if (!canSign()) {
-      errMsg.set(t("common.readOnlyCannotSign"));
-      return;
-    }
-    errMsg.set(null);
-    txResult.set(null);
-    busy.set(true);
+    const scope=signingReviewContext("manage-assets");if(!scope||busy()||trustPrep()||balanceSnapshot()?.fromCache!==false)return;
+    const ticket=++preparationTicket;
+    const current=()=>!disposed&&ticket===preparationTicket&&scope===signingReviewContext("manage-assets");
+    errMsg.set(null);txResult.set(null);busy.set(true);
     try {
-      const res = await prepareTrustlineOp(identity, kind, limit);
-      editAsset.set(null);
-      trustPrep.set(res);
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+      const res=await prepareTrustlineOp(identity,kind,limit);
+      if(!current())return;
+      const authorization=bindReviewAuthorization("manage-assets",scope,res.review);
+      if(!authorization)throw new Error(t("passphrase.review.expired"));
+      editAsset.set(null);trustPrep.set({...res,authorization});
+    } catch (error) {if(current())errMsg.set(authorizationErrorText(error,t,"trustline"));}
+    finally{if(current())busy.set(false);}
   };
-
-  const handleSign = async (useBio: boolean) => {
-    const p = trustPrep();
-    if (!p) return;
-    errMsg.set(null);
-    busy.set(true);
-    try {
-      const summary = `${p.review.operation} ${p.review.asset}`;
-      const res = useBio
-        ? await submitTrustlineWithBiometrics(p.prepId, summary)
-        : await submitTrustlineOp(p.prepId, passcode(), summary);
-      passcode.set("");
-      trustPrep.set(null);
-      txResult.set(res);
-      await refreshHorizon({ force: true });
-    } catch (err) {
-      errMsg.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
+  const showResult=(p:NonNullable<ReturnType<typeof trustPrep>>,res:SubmitResult)=>{
+    if(disposed||trustPrep()!==p||signingReviewContext("manage-assets")!==p.authorization.scope)return;
+    trustPrep.set(null);txResult.set(res);void refresh();
   };
-
+  const authorization=createTransactionAuthorization({formatError:error=>authorizationErrorText(error,t,"trustline"),route:"manage-assets",retireOnBackground:true,review:trustPrep,setBusy:busy.set,error:errMsg,setError:errMsg.set,retire,
+    useBiometrics:async(p,attempt)=>showResult(p,await submitTrustlineWithBiometrics(p.prepId,trustlineSummary(p.review,t),attempt)),
+    usePassphrase:async(p,passphrase)=>showResult(p,await submitTrustlineOp(p.prepId,passphrase,trustlineSummary(p.review,t))),
+  });
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
       <SubpageHeader
         title={t("home.manageAssets")}
-        onBack={() => homeStack.pop()}
+        onBack={() => {retire();homeStack.pop();}}
         trailing={
           <If when={canSign()}>
             <IconButton
@@ -117,7 +108,7 @@ export function ManageAssetsScreen() {
         }
       />
 
-      <Scroll style={{ flex: 1 }}>
+      <Scroll style={{ flex: 1 }} refreshing={refreshing()} onRefresh={()=>void refresh()}>
         <View style={{ padding: 16, paddingBottom: 28, gap: 14 }}>
           <If when={selectedWallet()}>
             {(w) => (
@@ -140,7 +131,7 @@ export function ManageAssetsScreen() {
               <TransactionResult
                 title={t("common.txSubmitted")}
                 hash={res().hash}
-            status={res().status}
+            account={res().account} status={res().status}
             network={res().network}
                 ledger={res().ledger ?? undefined}
                 onDone={() => txResult.set(null)}
@@ -223,7 +214,7 @@ export function ManageAssetsScreen() {
       </Scroll>
 
       {/* Edit Trustline Limit Sheet */}
-      <BottomSheet open={editAsset() !== null} title={t("assets.editLimit")} onClose={() => editAsset.set(null)}>
+      <BottomSheet open={editAsset() !== null} title={t("assets.editLimit")} onClose={() => {++preparationTicket;editAsset.set(null);busy.set(false);}}>
         <FieldInput label={t("assets.limit")} placeholder="1000" value={editLimit()} onChange={(v) => editLimit.set(v)} />
         <FresnicaButton
           label={t("common.confirm")}
@@ -235,46 +226,18 @@ export function ManageAssetsScreen() {
         />
       </BottomSheet>
 
-      {/* Review Trustline Sheet */}
-      <BottomSheet sensitive={true} open={trustPrep() !== null} title={t("common.reviewTx")} onClose={() => trustPrep.set(null)}>
-        <If when={trustPrep()}>
-          {(p) => (
-            <View style={{ gap: 12 }}>
-              <ReviewDetails
-                title={t("common.reviewTx")}
-                rows={[
-                  { label: t("send.asset"), value: p().review.asset },
-                  { label: t("common.action"), value: p().review.operation },
-                  { label: t("common.fee"), value: `${p().review.feeXlm} XLM` },
-                  { label: t("network.manageTitle"), value: network() },
-                ]}
-              />
-              <If when={canUseBiometricTxSigning()}>
-                <FresnicaButton
-                  label={t("dapps.sign.biometric")}
-                  icon="fingerprint"
-                  disabled={busy()}
-                  onPress={() => void handleSign(true)}
-                />
-              </If>
-              <FieldInput
-                label={t("common.passcode")}
-                placeholder="••••••"
-                value={passcode()}
-                masked={true}
-                onChange={(v) => passcode.set(v)}
-              />
-              <FresnicaButton
-                label={t("common.signAndSubmit")}
-                disabled={busy() || !passcode().trim()}
-                onPress={() => void handleSign(false)}
-              />
-            </View>
-          )}
+      {/* Same review→authorization flow as Send and Claimable. */}
+      <BottomSheet sensitive open={trustPrep()!==null} title={t(authorization.sheet.open()?"passphrase.prompt.title":"trustlines.review.title")} onClose={()=>{if(authorization.sheet.open())authorization.sheet.close();else retire();}}>
+        <If when={authorization.sheet.open()} else={<If when={trustPrep()}>{p=><View style={{gap:12}}>
+          <ReviewDetails title={t("trustlines.review.title")} rows={trustlineReviewRows(p().review,t)}/>
+          <If when={errMsg()}>{err=><Text style={{color:appTheme().colors.negative}}>{err()}</Text>}</If>
+          <FresnicaButton label={t("passphrase.review.continue")} disabled={!authorization.canConfirm()} onPress={authorization.confirm}/>
+          <If when={authorization.canOfferPassphrase()}><FresnicaButton label={t("passphrase.prompt.title")} variant="secondary" onPress={authorization.openPassphrase}/></If>
+        </View>}</If>}>
+          <TransactionAuthorizationFields {...authorization.sheet}/>
         </If>
       </BottomSheet>
-
-      <AddAssetSheet />
+      <AddAssetSheet route="manage-assets" />
     </View>
   );
 }

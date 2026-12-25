@@ -181,9 +181,16 @@ export interface TrustlineReview {
   limit?: string | null;
   feeXlm: string;
   network: string;
+  source: string;
+  expiresAtUnixSeconds: number | null;
+  authorization?: string | null;
+  clawbackEnabled?: boolean | null;
 }
 
+export type OfferReviewDetails={kind:"trade";side:"BUY"|"SELL";base:string;counter:string;amount:string;price:string;requestedPrice?:string|null;priceN:number;priceD:number;total:string;trustlineAsset?:string|null;trustlineLimit?:string|null}|{kind:"cancel";selling:string;buying:string};
 export interface OfferReview {
+  details:OfferReviewDetails;
+  offerId?:string|null;
   openOffer?:OpenOfferRecord;
   source: string;
   expiresAtUnixSeconds: number | null;
@@ -356,6 +363,7 @@ export interface RevealedBackup {
 }
 
 export interface SubmitResult {
+  account?: string;
   status?: "uncertain";
   network?: NetworkId;
   hash: string;
