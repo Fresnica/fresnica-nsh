@@ -7,6 +7,7 @@ import {
   bindReviewAuthorization, createTransactionAuthorization, signingReviewContext,
   TransactionAuthorizationSheet,
 } from "../ui/TransactionAuthorization";
+import { resolveRequestSendPrefill } from "../core/requestSendPrefill";
 import { computeMaxSpendableAmount } from "../core/nativeBalanceBreakdown";
 import { homeStack, sendPrefillAsset, sendPrefillUri } from "../state/navigation";
 import {
@@ -63,6 +64,8 @@ export function SendScreen() {
   const memoType = signal<PaymentMemoType>("none");
   const memo = signal("");
   let pickedRecipientAddress: string | undefined;
+  let paymentRequestNetwork: ReturnType<typeof network> | undefined;
+  const requestMessage = signal("");
   const scannerOpen = signal(false);
   const busy = signal(false);
   const reviewError = signal<string | null>(null);
@@ -113,7 +116,7 @@ export function SendScreen() {
 
   const validateMemoClient = (): string | null => {
     const kind = memoType();
-    const val = memo().trim();
+    const val = kind === "text" ? memo() : memo().trim();
     if (kind === "none" || !val) {
       if (kind !== "none" && kind !== "text" && !val) return t("send.memoErrEmpty", { kind });
       return null;
@@ -140,6 +143,8 @@ export function SendScreen() {
   };
 
   const applyRecipient = (address: string, value?: string | null, kind: PaymentMemoType = "text") => {
+    paymentRequestNetwork = undefined;
+    requestMessage.set("");
     pickedRecipientAddress = value ? address : undefined;
     destination.set(address);
     memoType.set(value ? kind : "none");
@@ -147,6 +152,7 @@ export function SendScreen() {
   };
 
   const editRecipient = (value: string) => {
+    if (value.trim() !== destination()) { paymentRequestNetwork = undefined; requestMessage.set(""); }
     if (pickedRecipientAddress !== undefined && value.trim() !== pickedRecipientAddress) {
       pickedRecipientAddress = undefined;
       memoType.set("none");
@@ -165,15 +171,22 @@ export function SendScreen() {
   const applySep7OrAddress = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
-    if (trimmed.startsWith("web+stellar:")) {
-      const parsed = parseSep7Uri(trimmed);
-      const mt = (parsed.memoType ?? "text").toLowerCase();
-      applyRecipient(parsed.destination, parsed.memo, mt === "id" || mt === "hash" || mt === "return" ? mt : "text");
-      if (parsed.amount) amount.set(parsed.amount);
-      paymentAsset.set("XLM");
+    const parsed = parseSep7Uri(trimmed);
+    if (parsed.kind === "address") {
+      paymentRequestNetwork = undefined;
+      applyRecipient(parsed.destination);
       return;
     }
-    applyRecipient(trimmed);
+    const prefill = resolveRequestSendPrefill(parsed, selectedWallet(), network(), balanceSnapshot());
+    if (prefill.kind === "blocked") {
+      throw new Error(t(prefill.reason === "asset-unavailable" ? "send.request.assetUnavailable" : "request.deepLink.blocked.account-ineligible"));
+    }
+    applyRecipient(prefill.destination, prefill.memoValue, prefill.memoType);
+    amount.set(prefill.amount);
+    paymentAsset.set(prefill.asset);
+    requestMessage.set(prefill.message ?? "");
+    paymentRequestNetwork = parsed.network;
+    step.set("details");
   };
 
   effect(() => {
@@ -202,6 +215,10 @@ export function SendScreen() {
     reviewError.set(null);
     txResult.set(null);
     paymentPrep.set(null);
+    if (paymentRequestNetwork !== undefined && paymentRequestNetwork !== network()) {
+      reviewError.set(t("request.ingress.rejected.network"));
+      return;
+    }
     const memoErr = validateMemoClient();
     if (memoErr) {
       reviewError.set(memoErr);
@@ -426,6 +443,13 @@ export function SendScreen() {
                 }
               />
 
+              <If when={requestMessage()}>
+                <FresnicaCard gap={6}>
+                  <SectionTitle title={t("send.request.context")} />
+                  <Text>{requestMessage()}</Text>
+                  <Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("send.request.untrusted")}</Text>
+                </FresnicaCard>
+              </If>
               {/* Memo Card */}
               <FresnicaCard gap={10}>
                 <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>

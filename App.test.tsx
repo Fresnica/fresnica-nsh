@@ -59,6 +59,12 @@ function readGeneratedTestWords(app: App, count: 12 | 24 = 24): string[] {
   return words as string[];
 }
 
+async function enterNewAppPassphrase(app: App, value: string) {
+  await app.type("New App Passphrase", value);
+  await app.type("Confirm App Passphrase", value);
+  if (Array.from(value).length < 15) await app.press("I understand and accept the risk of using a shorter passphrase.");
+}
+
 test("1. Settings About & General display v0.20.0, SDK v5, Dark theme, and Chinese/English locale", async () => {
   const app = await open("./App.tsx");
   await app.press("Settings");
@@ -103,7 +109,7 @@ test("3. creates a wallet, rejects wrong passcode, and signs SEP-53 via Markets"
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "Primary Signer");
-  await app.type("Passcode", "pass-1234");
+  await enterNewAppPassphrase(app, "pass-1234");
   await app.press("Generate");
   await app.press("Verify later");
   const homeTexts = app.texts().join("\n");
@@ -126,7 +132,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "Lifecycle Wallet");
-  await app.type("Passcode", "pass-1111");
+  await enterNewAppPassphrase(app, "pass-1111");
   await app.press("Generate");
   const words = readGeneratedTestWords(app);
   await app.press("Verify backup");
@@ -150,7 +156,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.press("Security");
   await app.press("Change passphrase");
   await app.type("Current passcode", "pass-1111");
-  await app.type("New passcode", "pass-2222");
+  await enterNewAppPassphrase(app, "pass-2222");
   await app.press("Save");
   await app.press("Back");
 
@@ -180,7 +186,7 @@ test("dismissing a generated draft does not create the first account", async () 
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "Discarded Draft");
-  await app.type("Passcode", "draft-pass-123");
+  await enterNewAppPassphrase(app, "draft-pass-123");
   await app.press("Generate");
   expect(app.texts().includes("24.")).toBe(true);
   await app.press("Dismiss");
@@ -191,7 +197,7 @@ test("dismissing a generated draft does not create the first account", async () 
   // Reusing the label must succeed because the dismissed draft did not reserve it.
   await app.clear("Wallet name");
   await app.type("Wallet name", "Discarded Draft");
-  await app.type("Passcode", "draft-pass-123");
+  await enterNewAppPassphrase(app, "draft-pass-123");
   await app.press("Generate");
   await app.press("Verify later");
   expect(app.texts().includes("Discarded Draft")).toBe(true);
@@ -203,7 +209,7 @@ test("5. imports 12-word BIP-39 recovery phrase via Onboarding", async () => {
   await app.press("Import recovery phrase");
   await app.type("Wallet name", "Restored Phrase");
   await app.type("Recovery phrase (12 or 24 words)", TEST_MNEMONIC);
-  await app.type("Passcode", "phrase-99");
+  await enterNewAppPassphrase(app, "phrase-99");
   await app.press("Import phrase");
   const rendered = app.texts().join("\n");
   expect(rendered).toContain("Restored Phrase");
@@ -298,7 +304,7 @@ test("9. Send defaults to Mainnet, prefills SEP-0007 URI, exposes Memo types, an
   await app.press("Text");
   await app.type("Memo (TEXT)", "dinner");
   await app.press("Continue");
-  const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner`;
+  const sep7 = `web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=12.5&memo=dinner&memo_type=MEMO_TEXT`;
   await app.type("Destination address", sep7);
   expect(app.texts().join("\n")).toContain("Choose recipient");
   expect(app.texts().join("\n")).toContain("Prepare Payment");
@@ -368,9 +374,11 @@ test("Send replaces recipient-derived Memo when choosing or entering a different
   await app.press("Back");
   expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
 
+  // Original SEP-7 requires an explicit memo type and an eligible signer.
   await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&memo=invoice-8`);
-  expect(app.value("Memo (TEXT)")).toBe("invoice-8");
-  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}`);
+  expect(app.texts().join("\n")).toContain("This is not a valid supported Stellar payment request");
+  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&memo=invoice-8&memo_type=MEMO_TEXT`);
+  expect(app.texts().join("\n")).toContain("No verified account on this network can send this request");
   expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
 });
 
@@ -401,7 +409,7 @@ test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending b
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "BackupWallet");
-  await app.type("Passcode", "backup-123");
+  await enterNewAppPassphrase(app, "backup-123");
   await app.press("Generate");
 
   await app.press("Verify backup");
@@ -416,7 +424,7 @@ test("11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending b
   const app2 = await open("./App.tsx");
   await app2.press("Create new wallet");
   await app2.type("Wallet name", "BackupWallet2");
-  await app2.type("Passcode", "backup-123");
+  await enterNewAppPassphrase(app2, "backup-123");
   await app2.press("12 words");
   await app2.press("Generate");
 
@@ -438,7 +446,7 @@ test("12. HD sub-account derivation via Account Details Sheet derives index=1 wa
   await app.press("Import recovery phrase");
   await app.type("Wallet name", "RootHD");
   await app.type("Recovery phrase (12 or 24 words)", TEST_MNEMONIC);
-  await app.type("Passcode", "hdpass-9");
+  await enterNewAppPassphrase(app, "hdpass-9");
   await app.press("Import phrase");
 
   await app.press("Settings");
@@ -446,7 +454,7 @@ test("12. HD sub-account derivation via Account Details Sheet derives index=1 wa
   await app.press("Add account");
   await app.press("Derive from existing wallet");
   await app.type("Wallet name", "SubHD1");
-  await app.type("Passcode", "hdpass-9");
+  await app.type("Current App Passphrase", "hdpass-9");
   await app.press("Derive from existing wallet");
   expect(app.texts().join("\n")).toContain("Derived HD wallet SubHD1");
   expect(app.texts().join("\n")).toContain("SubHD1");
@@ -456,7 +464,7 @@ test("13. App Lock gate blocks UI and unlocks with wallet passcode", async () =>
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "LockedWallet");
-  await app.type("Passcode", "lock-4321");
+  await enterNewAppPassphrase(app, "lock-4321");
   await app.press("Generate");
   await app.press("Verify later");
 
@@ -512,7 +520,7 @@ test("15. Biometric / SecureStorage system_auth enrollment and revocation via Ac
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "BioWallet");
-  await app.type("Passcode", "bio-pass-1");
+  await enterNewAppPassphrase(app, "bio-pass-1");
   await app.press("Generate");
   await app.press("Verify later");
 
@@ -623,15 +631,20 @@ test("18. Reprotect preserves biometric enrollment and Biometric Transaction Sig
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "BioPreserve");
-  await app.type("Passcode", "oldpass-1");
+  await enterNewAppPassphrase(app, "oldpass-1");
   await app.press("Generate");
-  await app.press("Verify later");
+  const words = readGeneratedTestWords(app);
+  await app.press("Verify backup");
+  for (const label of app.texts().filter(value => /^Word #\d+$/.test(value))) {
+    await app.type(label, words[Number(label.slice(6)) - 1]!);
+  }
+  await app.press("Confirm backup");
 
   await app.press("Settings");
   await app.press("Security");
   await app.press("Change passphrase");
   await app.type("Current passcode", "oldpass-1");
-  await app.type("New passcode", "newpass-2");
+  await enterNewAppPassphrase(app, "newpass-2");
   await app.press("Save");
   await app.press("Back");
 
@@ -649,7 +662,7 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "DeferWallet");
-  await app.type("Passcode", "defer-123");
+  await enterNewAppPassphrase(app, "defer-123");
   await app.press("Generate");
   const originalWords = readGeneratedTestWords(app);
   await app.press("Verify later");
@@ -688,7 +701,7 @@ test("20. Background lifecycle shows privacy cover and respects grace period on 
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "PrivacyWallet");
-  await app.type("Passcode", "lock-7777");
+  await enterNewAppPassphrase(app, "lock-7777");
   await app.press("Generate");
   await app.press("Verify later");
 
@@ -1527,17 +1540,20 @@ test("45. window.fresnica SWK identity, signAuthEntry, and SWR cache read work c
   expect(swr.history).toBeNull();
 });
 
-test("46. OS-level web+stellar:pay deeplink routes to SendScreen and respects lock gate", async () => {
+test("46. OS-level payment rejects watch-only accounts and mismatched networks", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "DeepWatch");
   await app.type("Public address (G...)", WATCH_ADDRESS);
   await app.press("Add watch-only account");
 
-  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=7.5&memo=deeplink`);
-  const txt = app.texts().join("\n");
-  expect(txt).toContain("Continue");
-  expect(txt).toContain("Memo (TEXT)");
+  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&amount=7.5&memo=deeplink&memo_type=MEMO_TEXT`);
+  expect(app.texts().join("\n")).toContain("No verified account on this network can send this request");
+  expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
+  const foreign = encodeURIComponent("Test SDF Network ; September 2015");
+  await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&network_passphrase=${foreign}`);
+  expect(app.texts().join("\n")).toContain("This request belongs to a different Stellar network");
+
 });
 
 test("47. WalletConnect separates socket, pairing subscription, consent and peer settlement", async () => {
@@ -1572,7 +1588,7 @@ test("47. WalletConnect separates socket, pairing subscription, consent and peer
   }, [0, 0]);
   try {
     await bootstrapWallet();
-    expect(importMnemonicWallet("WalletConnect Fixture", TEST_MNEMONIC, "test-passcode-47")).toBe(true);
+    expect(importMnemonicWallet("WalletConnect Fixture", TEST_MNEMONIC, "test-passcode-47", "test-passcode-47", true)).toBe(true);
     const chain = network() === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
     const topic = "a".repeat(64);
     const sym = "b".repeat(64);

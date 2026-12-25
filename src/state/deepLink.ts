@@ -13,6 +13,7 @@ import {
   errorBanner,
   getBridge,
   network,
+  parseSep7Uri,
   selectedWallet,
   sessionLocked,
   statusBanner,
@@ -64,7 +65,7 @@ export function handleIncomingDeepLink(rawUrl: string): boolean {
 
   if (lower.startsWith("web+stellar:pay?") || lower.startsWith("web+stellar:tx?")) {
     try {
-      const parsed = JSON.parse(getBridge().parseSep7Uri(url)) as {
+      const parsed = (lower.startsWith("web+stellar:pay?") ? parseSep7Uri(url) : JSON.parse(getBridge().parseSep7Uri(url))) as {
         kind: "pay" | "tx" | "address";
         xdr?: string;
         network?: "mainnet" | "testnet";
@@ -72,8 +73,9 @@ export function handleIncomingDeepLink(rawUrl: string): boolean {
         message?: string;
       };
       if (parsed.kind === "pay") {
-        if (!selectedWallet()) {
-          errorBanner.set(t("wallet.errNoWallet"));
+        // A valid payment must never route an ineligible payer to a payment draft.
+        if (!selectedWallet()?.protected || selectedWallet()?.hidden) {
+          errorBanner.set(t("request.deepLink.blocked.account-ineligible"));
           return true;
         }
         sendPrefillUri.set(url);

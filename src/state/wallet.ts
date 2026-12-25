@@ -1,4 +1,8 @@
 import { Clipboard, Storage, computed, lifecycle, setColorScheme, setTheme, signal } from "nsh";
+import { assertNewProtectionPassphrase } from "../core/ref/newPassphrasePolicy";
+import { derivePathPaymentProtection, selectBestPathPaymentQuote } from "../core/ref/quotePolicy";
+import type { PathPaymentQuoteRequest, PathPaymentQuote } from "../core/ref/pathPaymentTypes";
+import type { StellarPaymentAsset } from "../core/ref/stellarTypes";
 import { activityRowsForScope, recordScopedSubmission, type ActivityScope, type ScopedSessionSubmission } from "../core/activityScope";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
 import { copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
@@ -124,6 +128,10 @@ function getSecureStore(): SecureStorage {
 
 function sysAuthKeyName(walletName: string): string {
   return `fresnica:sysauth:v2:${walletName}`;
+}
+
+function sysAuthReceiptName(walletName: string): string {
+  return `fresnica:sysauth-receipt:v1:${walletName}`;
 }
 
 function legacySysAuthKeyName(net: NetworkId, walletName: string): string {
@@ -873,18 +881,22 @@ export async function refreshBiometricEnrollments(): Promise<void> {
     if (!w.protected) continue;
     try {
       const store = getSecureStore();
-      if (
-        (await store.containsKey({ key: sysAuthKeyName(w.name) })) ||
-        (await store.containsKey({ key: legacySysAuthKeyName(net, w.name) })) ||
-        (await store.containsKey({ key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name) }))
-      ) {
-        enrolled.push(w.name);
-      }
+      const expected = getBridge().systemAuthSlotId(net, w.name);
+      const receipt = await store.read({ key: sysAuthReceiptName(w.name) });
+      // Legacy V2 entries have no receipt. Their envelope binding is checked
+      // after biometric authorization, never by releasing key material during
+      // a passive refresh. A known mismatched receipt is always invalid.
+      const valid = receipt === expected
+        ? await store.containsKey({ key: sysAuthKeyName(w.name) })
+        : (!receipt || receipt === `legacy-slot:${expected}`) && ((await store.containsKey({ key: sysAuthKeyName(w.name) })) ||
+          (await store.containsKey({ key: legacySysAuthKeyName(net, w.name) })) ||
+          (await store.containsKey({ key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name) })));
+      if (valid) enrolled.push(w.name);
     } catch {
       // Ignore secure storage unavailability in restricted contexts
     }
   }
-  biometricEnrolledNames.set(enrolled);
+  if (network() === net && wallets() === list) biometricEnrolledNames.set(enrolled);
 }
 
 export async function enrollWalletBiometrics(passcode: string): Promise<void> {
@@ -892,6 +904,7 @@ export async function enrollWalletBiometrics(passcode: string): Promise<void> {
   if (!w) throw new Error(t("wallet.errNoWallet"));
   const raw = getBridge().prepareSystemAuthKey(network(), w.name, passcode);
   await getSecureStore().write({ key: sysAuthKeyName(w.name), value: raw });
+  await getSecureStore().write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
   await refreshBiometricEnrollments();
   statusBanner.set(t("wallet.statusBioEnabled", { name: w.name }));
   logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
@@ -902,6 +915,7 @@ export async function revokeWalletBiometrics(walletName?: string): Promise<void>
   if (!target) return;
   try {
     const store = getSecureStore();
+    await store.delete({ key: sysAuthReceiptName(target) }).catch(() => {});
     await store.delete({ key: sysAuthKeyName(target) }).catch(() => {});
     await store.delete({ key: legacySysAuthKeyName("testnet", target) }).catch(() => {});
     await store.delete({ key: legacySysAuthKeyName("mainnet", target) }).catch(() => {});
@@ -1011,7 +1025,16 @@ async function releaseBiometricUnlockKey(
     if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
     throw error;
   }
-  const { unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
+  const { slotId, unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
+  if (slotId !== getBridge().systemAuthSlotId(net, w.name)) {
+    const error = new Error(t("wallet.errBioNotEnrolled"));
+    if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
+    throw error;
+  }
+  // Only after user authorization and native envelope binding.
+  await store.write({ key: sysAuthKeyName(w.name), value: stored });
+  await store.write({ key: sysAuthReceiptName(w.name), value: slotId });
+  ensureReviewCurrent();
   return { walletName: w.name, unlockKeyB64 };
 }
 
@@ -1340,22 +1363,23 @@ export function lockAppNow(): void {
 }
 
 export function unlockAppWithPasscode(passcode: string): boolean {
-  const candidates = [
-    ...(selectedWallet()?.protected ? [selectedWallet()!] : []),
-    ...wallets().filter((w) => w.protected && w.name !== selectedWallet()?.name),
-  ];
-  for (const w of candidates) {
-    try {
-      if (getBridge().unlockSessionWithPasscode(network(), w.name, passcode)) {
-        syncLockState(completeVerifiedSessionUnlock());
-        logEvent("security", `Unlocked app via ${w.name}`);
-        return true;
-      }
-    } catch {
-      // Keep checking remaining candidates
+  try {
+    if (getBridge().unlockSessionWithPasscode(network(), selectedWallet()?.name ?? "", passcode)) {
+      syncLockState(completeVerifiedSessionUnlock());
+      logEvent("security", "Unlocked app with unified passphrase");
+      return true;
     }
-  }
-  logEvent("security", "App unlock failed (invalid passcode)", "warn");
+  } catch { /* keep locked */ }
+  logEvent("security", "App unlock failed (invalid passphrase)", "warn");
+  return false;
+}
+export function unlockAppWithLegacyPasscodes(entries: readonly (readonly [string, string])[]): boolean {
+  try {
+    if (getBridge().unlockSessionWithLegacyPasscodes(JSON.stringify(entries))) {
+      syncLockState(completeVerifiedSessionUnlock());
+      return true;
+    }
+  } catch { /* keep locked */ }
   return false;
 }
 
@@ -1449,6 +1473,27 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
   }
 }
 
+export function requiresExistingAppPassphrase(): boolean {
+  return wallets().some(w => w.protected);
+}
+function assertProvisionPolicy(passcode: string, confirmation: string, risk: boolean): void {
+  if (requiresExistingAppPassphrase()) return;
+  assertNewProtectionPassphrase(passcode, risk);
+  if (passcode !== confirmation) throw new Error(t("accounts.add.import.passphraseMismatch"));
+}
+export function protectionErrorText(error: unknown): string {
+  const message = String(error);
+  if (message.includes("app-passphrase-numeric-only")) return t("passphrase.policy.numeric-only");
+  if (message.includes("app-passphrase-predictable")) return t("passphrase.policy.predictable");
+  if (message.includes("app-passphrase-short-risk-required")) return t("passphrase.policy.shortRisk");
+  if (message.includes("app-passphrase-confirmation-mismatch") || message.includes("passphrase-confirmation-invalid"))
+    return t("accounts.add.import.passphraseMismatch");
+  if (message.includes("invalid-passcode")) return t("accounts.add.import.invalidPassphrase");
+  if (message.includes("protection-rotation-recovery-required")) return t("security.appPassphraseRecoveryRequired");
+  if (message.includes("protection-")) return t("recovery.changeError");
+  return error instanceof Error ? error.message : String(error);
+}
+
 export type NewMnemonicWordCount = "24" | "12";
 export const DEFAULT_NEW_MNEMONIC_WORD_COUNT: NewMnemonicWordCount = "24";
 
@@ -1456,6 +1501,7 @@ export function createProtectedWallet(
   nameInput: string,
   passcode: string,
   wordCount: NewMnemonicWordCount = DEFAULT_NEW_MNEMONIC_WORD_COUNT,
+  confirmation = "", shortRiskAccepted = false,
 ): string | null {
   if (appLocked()) return null;
   const oldDraftId = newWalletDraft()?.draftId;
@@ -1463,15 +1509,16 @@ export function createProtectedWallet(
   errorBanner.set(null);
   statusBanner.set(null);
   try {
+    assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
     const net = network();
     const label = nameInput.trim() || defaultWalletName("Wallet");
     const res = JSON.parse(
-      getBridge().beginMnemonicWalletDraft(net, label, passcode, Number(wordCount)),
+      getBridge().beginMnemonicWalletDraft(net, label, passcode, Number(wordCount), confirmation, shortRiskAccepted),
     ) as Omit<NewWalletDraft, "network">;
     newWalletDraft.set({ ...res, network: net });
     return res.draftId;
   } catch (err) {
-    errorBanner.set(err instanceof Error ? err.message : String(err));
+    errorBanner.set(protectionErrorText(err));
     return null;
   }
 }
@@ -1537,13 +1584,15 @@ export function importMnemonicWallet(
   nameInput: string,
   phrase: string,
   passcode: string,
+  confirmation = "", shortRiskAccepted = false,
 ): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
+    assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
     const label = nameInput.trim() || defaultWalletName("Phrase");
     const saved = JSON.parse(
-      getBridge().importMnemonicWallet(network(), label, phrase.trim(), passcode),
+      getBridge().importMnemonicWallet(network(), label, phrase.trim(), passcode, confirmation, shortRiskAccepted),
     ) as WalletSummary;
     selectedWalletName.set(saved.name);
     balanceSnapshot.set(null);
@@ -1555,7 +1604,7 @@ export function importMnemonicWallet(
     logEvent("wallet", `Imported mnemonic wallet ${saved.name}`);
     return true;
   } catch (err) {
-    errorBanner.set(err instanceof Error ? err.message : String(err));
+    errorBanner.set(protectionErrorText(err));
     return false;
   }
 }
@@ -1564,13 +1613,15 @@ export function importSecretWallet(
   nameInput: string,
   secret: string,
   passcode: string,
+  confirmation = "", shortRiskAccepted = false,
 ): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
+    assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
     const label = nameInput.trim() || defaultWalletName("Imported");
     const saved = JSON.parse(
-      getBridge().importSecretWallet(network(), label, secret.trim(), passcode),
+      getBridge().importSecretWallet(network(), label, secret.trim(), passcode, confirmation, shortRiskAccepted),
     ) as WalletSummary;
     selectedWalletName.set(saved.name);
     balanceSnapshot.set(null);
@@ -1582,27 +1633,29 @@ export function importSecretWallet(
     logEvent("wallet", `Imported secret wallet ${saved.name}`);
     return true;
   } catch (err) {
-    errorBanner.set(err instanceof Error ? err.message : String(err));
+    errorBanner.set(protectionErrorText(err));
     return false;
   }
 }
 
-export function attachWalletSecret(secret: string, passcode: string): WalletSummary {
+export function attachWalletSecret(secret: string, passcode: string, confirmation = "", shortRiskAccepted = false): WalletSummary {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
   const updated = JSON.parse(
-    getBridge().attachWalletSecret(network(), w.name, secret.trim(), passcode),
+    getBridge().attachWalletSecret(network(), w.name, secret.trim(), passcode, confirmation, shortRiskAccepted),
   ) as WalletSummary;
   reloadWalletScopedState();
   statusBanner.set(t("wallet.statusAttachedSecret", { name: updated.name }));
   return updated;
 }
 
-export function attachWalletMnemonic(phrase: string, passcode: string): WalletSummary {
+export function attachWalletMnemonic(phrase: string, passcode: string, confirmation = "", shortRiskAccepted = false): WalletSummary {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
+  assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
   const updated = JSON.parse(
-    getBridge().attachWalletMnemonic(network(), w.name, phrase.trim(), passcode),
+    getBridge().attachWalletMnemonic(network(), w.name, phrase.trim(), passcode, confirmation, shortRiskAccepted),
   ) as WalletSummary;
   reloadWalletScopedState();
   statusBanner.set(t("wallet.statusAttachedPhrase", { name: updated.name }));
@@ -1630,45 +1683,78 @@ export function revealWalletBackup(passcode: string): RevealedBackup {
   ) as RevealedBackup;
 }
 
-export function reprotectWalletPasscode(
-  currentPasscode: string,
-  newPasscode: string,
-): boolean {
-  const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  const wasBioEnrolled = isWalletBiometricEnrolled(w.name);
+let appProtectionChanging = false;
+async function changeProtection(
+  current: string | readonly (readonly [string, string])[],
+  next: string, confirmation: string, shortRiskAccepted: boolean,
+): Promise<boolean> {
+  if (appProtectionChanging || appLocked()) throw new Error(t("recovery.changeError"));
+  assertNewProtectionPassphrase(next, shortRiskAccepted);
+  if (next !== confirmation) throw new Error(t("accounts.add.import.passphraseMismatch"));
+  const inventory = wallets().filter(w => w.protected);
+  const enrolled = inventory.filter(w => isWalletBiometricEnrolled(w.name));
   const net = network();
-  const ok = getBridge().reprotectWalletPasscode(
-    net,
-    w.name,
-    currentPasscode,
-    newPasscode,
-  );
-  if (ok) {
-    if (wasBioEnrolled) {
-      try {
-        const raw = getBridge().prepareSystemAuthKey(net, w.name, newPasscode);
-        void getSecureStore()
-          .write({ key: sysAuthKeyName(w.name), value: raw })
-          .then(() => refreshBiometricEnrollments())
-          .then(() => {
-            logEvent("security", `Preserved biometric signing across passcode change for ${w.name}`);
-          })
-          .catch(() => {
-            void revokeWalletBiometrics(w.name);
-          });
-      } catch {
-        void revokeWalletBiometrics(w.name);
+  const initialEpoch = scopeEpoch;
+  appProtectionChanging = true;
+  try {
+    const bridge = getBridge();
+    // Existing installs may have a biometric entry predating receipt metadata.
+    // Record only the non-secret old slot before the native journal is committed.
+    // A failed/cancelled rotation leaves the original slot intact; an interrupted
+    // successful rotation makes the marker mismatch and requires re-enrollment.
+    const beforeStore = getSecureStore();
+    for (const w of enrolled) {
+      if (!await beforeStore.read({ key: sysAuthReceiptName(w.name) })) {
+        const oldSlot = bridge.systemAuthSlotId(net, w.name);
+        await beforeStore.write({ key: sysAuthReceiptName(w.name), value: `legacy-slot:${oldSlot}` });
       }
     }
-    statusBanner.set(
-      wasBioEnrolled
-        ? t("wallet.statusPasscodeUpdatedBio", { name: w.name })
-        : t("wallet.statusPasscodeUpdated", { name: w.name }),
-    );
-    logEvent("security", `Reprotected passcode for ${w.name}`);
-  }
-  return ok;
+    // The async storage step must not authorize a different session.
+    if (network() !== net || scopeEpoch !== initialEpoch || lifecycle() !== "active" || appLocked() ||
+        wallets().filter(w => w.protected).length !== inventory.length ||
+        inventory.some(w => !wallets().some(x => x.name === w.name && x.address === w.address && x.protected))) {
+      throw new Error(t("recovery.changeError"));
+    }
+    const ok = typeof current === "string"
+      ? bridge.reprotectWalletPasscode(net, selectedWallet()?.name ?? "", current, next, confirmation, shortRiskAccepted)
+      : bridge.migrateLegacyAppPassphrase(JSON.stringify(current), next, confirmation, shortRiskAccepted);
+    if (!ok) return false;
+    scopeEpoch += 1;
+    const oldDraft = newWalletDraft()?.draftId;
+    if (oldDraft) discardNewWalletDraft(oldDraft);
+    const unchanged = (w: WalletSummary) => wallets().some(x => x.name === w.name && x.address === w.address && x.protected);
+    // Restore every enrolled signer only against its new envelope. Never
+    // leave old unlock keys advertised as usable if the renewal failed.
+    for (const w of enrolled) {
+      if (!unchanged(w)) continue;
+      try {
+        const raw = bridge.prepareSystemAuthKey(net, w.name, next);
+        const store = getSecureStore();
+        await store.write({ key: sysAuthKeyName(w.name), value: raw });
+        await store.write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
+        if (unchanged(w)) {
+          for (const old of ["testnet","mainnet"] as const) await store.delete({ key: legacySysAuthKeyName(old, w.name) }).catch(() => {});
+        }
+      } catch {
+        if (unchanged(w)) await revokeWalletBiometrics(w.name);
+      }
+    }
+    reloadWalletScopedState();
+    await refreshBiometricEnrollments();
+    statusBanner.set(t("security.appPassphraseChanged"));
+    logEvent("security", "Reprotected all protected signers");
+    return true;
+  } finally { appProtectionChanging = false; }
+}
+export function reprotectWalletPasscode(
+  current: string, next: string, confirmation: string, shortRiskAccepted = false,
+): Promise<boolean> {
+  return changeProtection(current, next, confirmation, shortRiskAccepted);
+}
+export function migrateLegacyAppPassphrase(
+  entries: readonly (readonly [string, string])[], next: string, confirmation: string, shortRiskAccepted = false,
+): Promise<boolean> {
+  return changeProtection(entries, next, confirmation, shortRiskAccepted);
 }
 
 export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "address">): boolean {
@@ -1968,7 +2054,7 @@ export async function preparePaymentOp(
     mVal = memoTypeOrValue.trim();
   } else {
     mType = memoTypeOrValue.trim() || "none";
-    mVal = memoValue.trim();
+    mVal = mType === "text" ? memoValue : memoValue.trim();
   }
   const raw = await getBridge().preparePayment(
     network(),
@@ -2004,20 +2090,60 @@ export async function submitPaymentOp(
   return res;
 }
 
+function quoteAsset(identity: string): StellarPaymentAsset {
+  if (identity === "XLM") return { kind: "native" };
+  const [code, issuer] = identity.split(":");
+  if (!code || !issuer || !/^[A-Za-z0-9]{1,12}$/.test(code)) throw new Error(t("swap.error.session"));
+  return { kind: "credit", code, issuer };
+}
+
 export async function quoteSwapOp(
   sourceAsset: string,
   sourceAmount: string,
   destAsset: string,
   slippageBps: number,
 ): Promise<SwapQuoteResult> {
+  const w = selectedWallet();
+  const net = network();
+  const endpoint = networkConfig()?.horizonUrl;
+  const epoch = scopeEpoch;
+  if (!w?.protected || appLocked()) throw new Error(t("wallet.errNoWallet"));
   const raw = await getBridge().quoteSwap(
-    network(),
+    net,
+    w.name,
     sourceAsset.trim(),
     sourceAmount.trim(),
     destAsset.trim(),
     slippageBps,
   );
-  return JSON.parse(raw) as SwapQuoteResult;
+  const res = { ...JSON.parse(raw), quotedAtMonotonicMs: performance.now() } as SwapQuoteResult;
+  if (scopeEpoch !== epoch || selectedWallet()?.address !== w.address || selectedWallet()?.name !== w.name ||
+      network() !== net || lifecycle() !== "active" || appLocked() || networkConfig()?.horizonUrl !== endpoint ||
+      res.network !== net || res.sourceAddress !== w.address || res.walletName !== w.name ||
+      res.sourceAsset !== sourceAsset.trim() || res.sourceAmount !== sourceAmount.trim() ||
+      res.destAsset !== destAsset.trim() || res.slippageBps !== slippageBps) throw new Error(t("swap.error.session"));
+  if (!res.quotes.length) return res;
+  const request: PathPaymentQuoteRequest = {
+    network: {networkId: net === "mainnet" ? "stellar-mainnet" : "stellar-testnet",
+      networkPassphrase: net === "mainnet" ? "Public Global Stellar Network ; September 2015" : "Test SDF Network ; September 2015",
+      horizonUrl: res.horizonUrl},
+    source: w.address, destination: w.address, sourceAsset: quoteAsset(res.sourceAsset),
+    destinationAsset: quoteAsset(res.destAsset), mode: "strict_send", fixedAmount: res.sourceAmount,
+  };
+  const quotes: PathPaymentQuote[] = res.quotes.map((q) => ({ request,
+    sourceAmount: res.sourceAmount, destinationAmount: q.destinationAmount, path: q.path.map(quoteAsset),
+    quotedAtUnixMs: res.quotedAtUnixMs, expiresAtUnixMs: res.expiresAtUnixMs,
+    quotedAtMonotonicMs: res.quotedAtMonotonicMs,
+  }));
+  const best = selectBestPathPaymentQuote(quotes);
+  const protection = derivePathPaymentProtection(best, slippageBps, { nowUnixMs: Date.now, nowMonotonicMs: () => performance.now() });
+  if (protection.mode !== "strict_send") throw new Error(t("swap.error.session"));
+  const index = quotes.indexOf(best);
+  const chosen = res.quotes[index]!;
+  // The native lease independently ranks routes. The reviewed amount comes
+  // from the original TS policy, not a trusted provider's supplied limit.
+  return { ...res, quotes: [{ ...chosen, destMin: protection.destinationMinimum },
+    ...res.quotes.filter((_, i) => i !== index)] };
 }
 
 export async function prepareSwapOp(
@@ -2026,6 +2152,7 @@ export async function prepareSwapOp(
   destAsset: string,
   destMin: string,
   path: string[],
+  quoteId: string,
 ): Promise<{ prepId: string; review: CustomTxReview }> {
   const w = selectedWallet();
   if (!w) throw new Error(t("wallet.errNoWallet"));
@@ -2037,6 +2164,7 @@ export async function prepareSwapOp(
     destAsset.trim(),
     destMin.trim(),
     JSON.stringify(path),
+    quoteId,
   );
   return JSON.parse(raw) as { prepId: string; review: CustomTxReview };
 }
@@ -2365,7 +2493,18 @@ export function signExternalXdr(
 }
 
 export function parseSep7Uri(raw: string): ParsedSep7Uri {
-  return JSON.parse(getBridge().parseSep7Uri(raw)) as ParsedSep7Uri;
+  let parsed: ParsedSep7Uri;
+  try {
+    parsed = JSON.parse(getBridge().parseSep7Uri(raw)) as ParsedSep7Uri;
+  } catch (err) {
+    const message = String(err);
+    throw new Error(t(message.includes("request-network-mismatch") ? "request.ingress.rejected.network"
+      : message.includes("request-sensitive-input") ? "request.ingress.rejected.sensitive"
+      : message.includes("request-unsupported") ? "request.ingress.unsupported.body"
+      : "request.ingress.rejected.invalid"));
+  }
+  if (parsed.kind === "pay" && parsed.network !== network()) throw new Error(t("request.ingress.rejected.network"));
+  return parsed;
 }
 
 export function buildSep7PayUri(params: {

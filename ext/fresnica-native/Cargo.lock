@@ -1037,6 +1037,7 @@ dependencies = [
  "nsh-core",
  "qrcode",
  "redb",
+ "regex",
  "rqrr",
  "serde",
  "serde_json",

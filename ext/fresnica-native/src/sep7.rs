@@ -54,12 +54,25 @@ fn percent_decode(input: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(|_| "invalid utf8 in SEP-0007 query".to_owned())
 }
 
+fn is_canonical_classic(value: &str) -> bool {
+    StrkeyPublicKey::from_string(value).is_ok_and(|key| key.to_string().as_str() == value)
+}
+
+fn looks_sensitive(value: &str) -> bool {
+    let words: Vec<_> = value.trim().split_whitespace().collect();
+    if [12, 15, 18, 21, 24].contains(&words.len()) && words.iter().all(|w| w.bytes().all(|b| b.is_ascii_alphabetic())) {
+        return true;
+    }
+    value.split(|c: char| !matches!(c, 'A'..='Z' | '2'..='7'))
+        .any(|candidate| candidate.len() == 56 && candidate.starts_with('S'))
+}
+
 pub fn parse_sep7_uri(raw: &str) -> Result<serde_json::Value, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("empty payment URI".to_owned());
     }
-    if StrkeyPublicKey::from_string(trimmed).is_ok() {
+    if is_canonical_classic(trimmed) {
         return Ok(json!({
             "kind": "address",
             "destination": trimmed,
@@ -120,47 +133,82 @@ pub fn parse_sep7_uri(raw: &str) -> Result<serde_json::Value, String> {
             "originDomain": origin_domain,
         }));
     }
-    let rest = trimmed
-        .strip_prefix("web+stellar:pay?")
-        .ok_or_else(|| "unsupported URI (expected G..., web+stellar:pay?..., or web+stellar:tx?...)".to_owned())?;
-    let mut destination = None;
-    let mut amount = None;
-    let mut memo = None;
-    let mut memo_type = None;
-    let mut msg = None;
+    // Port of ref-mobile requestUri.ts (dd4227b7): reject unknown/duplicate
+    // parameters and never silently reinterpret an issued-asset or foreign-network request.
+    if trimmed.contains('#') { return Err("request-malformed-uri".to_owned()); }
+    let rest = trimmed.strip_prefix("web+stellar:pay?")
+        .ok_or_else(|| "request-unsupported".to_owned())?;
+    let mut params = std::collections::HashMap::new();
     for part in rest.split('&') {
-        if part.is_empty() {
-            continue;
-        }
+        if part.is_empty() { return Err("request-malformed-uri".to_owned()); }
         let (k, v) = part.split_once('=').unwrap_or((part, ""));
-        let val = percent_decode(v)?;
-        match k {
-            "callback" => {
-                return Err("SEP-0007 callback parameter is rejected by security policy".to_owned());
-            }
-            "destination" => {
-                StrkeyPublicKey::from_string(val.trim())
-                    .map_err(|_| "invalid destination in SEP-0007 URI".to_owned())?;
-                destination = Some(val);
-            }
-            "amount" => {
-                parse_positive_stroops(&val)?;
-                amount = Some(val);
-            }
-            "memo" => memo = Some(val),
-            "memo_type" => memo_type = Some(val),
-            "msg" => msg = Some(val),
-            _ => {}
+        let k = percent_decode(k)?;
+        if !matches!(k.as_str(), "destination" | "amount" | "asset_code" | "asset_issuer" |
+            "memo" | "memo_type" | "msg" | "network_passphrase") {
+            return Err("request-unsupported".to_owned());
+        }
+        if params.insert(k, percent_decode(v)?).is_some() {
+            return Err("request-duplicate-parameter".to_owned());
         }
     }
-    let dest = destination.ok_or_else(|| "SEP-0007 URI missing destination".to_owned())?;
+    let dest = params.get("destination").ok_or("request-invalid-destination")?.trim();
+    if !is_canonical_classic(dest) { return Err("request-invalid-destination".to_owned()); }
+    let passphrase = params.get("network_passphrase").map(String::as_str)
+        .unwrap_or(network_passphrase("mainnet")?);
+    let network = if passphrase == network_passphrase("mainnet")? { "mainnet" }
+        else if passphrase == network_passphrase("testnet")? { "testnet" }
+        else { return Err("request-network-mismatch".to_owned()); };
+    let amount = params.get("amount").map(|v| {
+        let v = v.trim();
+        let mut pieces = v.split('.');
+        let whole = pieces.next().unwrap_or("");
+        let fraction = pieces.next();
+        if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) ||
+            (whole.len() > 1 && whole.starts_with('0')) ||
+            fraction.is_some_and(|f| f.is_empty() || f.len() > 7 || !f.bytes().all(|b| b.is_ascii_digit())) ||
+            pieces.next().is_some() || parse_positive_stroops(v).is_err() {
+            return Err("request-invalid-amount".to_owned());
+        }
+        Ok(v.to_owned())
+    }).transpose()?;
+    let asset = match (params.get("asset_code"), params.get("asset_issuer")) {
+        (None, None) => "XLM".to_owned(),
+        (Some(code), Some(issuer)) if (1..=12).contains(&code.len())
+            && code.bytes().all(|b| b.is_ascii_alphanumeric()) && is_canonical_classic(issuer) => format!("{code}:{issuer}"),
+        _ => return Err("request-invalid-asset".to_owned()),
+    };
+    let (memo, memo_type) = match (params.get("memo"), params.get("memo_type")) {
+        (None, None) => (None, None),
+        (Some(v), Some(t)) => {
+            let (text, kind) = match t.as_str() {
+                "MEMO_TEXT" if looks_sensitive(v) => return Err("request-sensitive-input".to_owned()),
+                "MEMO_TEXT" if !v.is_empty() && v.len() <= 28 => (v.clone(), "text"),
+                "MEMO_ID" if !v.trim().is_empty() && v.trim().bytes().all(|b| b.is_ascii_digit()) =>
+                    (v.trim().parse::<u64>().map_err(|_| "request-invalid-memo")?.to_string(), "id"),
+                "MEMO_HASH" | "MEMO_RETURN" => {
+                    let bytes = STANDARD.decode(v).map_err(|_| "request-invalid-memo")?;
+                    if bytes.len() != 32 || STANDARD.encode(&bytes) != *v { return Err("request-invalid-memo".to_owned()); }
+                    (hex::encode(bytes), if t == "MEMO_HASH" { "hash" } else { "return" })
+                },
+                _ => return Err("request-invalid-memo".to_owned()),
+            };
+            (Some(text), Some(kind))
+        },
+        _ => return Err("request-invalid-memo".to_owned()),
+    };
+    let message = params.get("msg");
+    if message.is_some_and(|v| looks_sensitive(v)) { return Err("request-sensitive-input".to_owned()); }
+    if message.is_some_and(|v| v.chars().count() > 300) { return Err("request-message-too-long".to_owned()); }
     Ok(json!({
         "kind": "pay",
         "destination": dest,
         "amount": amount,
+        "asset": asset,
         "memo": memo,
         "memoType": memo_type,
-        "message": msg,
+        "message": message,
+        "network": network,
+        "networkPassphrase": passphrase,
     }))
 }
 
@@ -604,4 +652,42 @@ pub fn extract_ed25519_sig_from_signed_auth_entry(signed_entry_xdr: &[u8]) -> Re
 
 fn format_op_name(body: &OperationBody) -> String {
     body.name().to_owned()
+}
+
+
+#[cfg(test)]
+mod pay_request_parity_tests {
+    use super::*;
+    const DEST: &str = "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR";
+    #[test]
+    fn issued_asset_memo_types_and_network_are_not_reinterpreted() {
+        let p = parse_sep7_uri(&format!("web+stellar:pay?destination={DEST}&asset_code=USDC&asset_issuer={DEST}&amount=12.5&memo=0007&memo_type=MEMO_ID&network_passphrase={}", percent_encode(network_passphrase("testnet").unwrap()))).unwrap();
+        assert_eq!(p["asset"], format!("USDC:{DEST}"));
+        assert_eq!(p["amount"], "12.5");
+        assert_eq!(p["memo"], "7");
+        assert_eq!(p["memoType"], "id");
+        assert_eq!(p["network"], "testnet");
+        let hash = STANDARD.encode([0x9a; 32]);
+        let p = parse_sep7_uri(&format!("web+stellar:pay?destination={DEST}&memo={}&memo_type=MEMO_RETURN", percent_encode(&hash))).unwrap();
+        assert_eq!(p["memoType"], "return");
+        assert_eq!(p["memo"], "9a".repeat(32));
+        assert_eq!(p["asset"], "XLM");
+        assert_eq!(p["network"], "mainnet");
+    }
+    #[test]
+    fn rejects_ambiguous_requests_and_never_echoes_sensitive_input() {
+        let invalid = [
+            "amount=12.5&amount=2", "amount=1.", "amount=01", "amount=0", "asset_code=USDC",
+            "asset_issuer=none", "memo=dinner", "memo=x&memo_type=MEMO_UNKNOWN",
+            "memo=18446744073709551616&memo_type=MEMO_ID", "memo=AAAA&memo_type=MEMO_HASH",
+            "callback=https://example.invalid", "origin_domain=example.invalid&signature=abc",
+            "network_passphrase=foreign", "amount=12#fragment", "foo=bar", "memo=foo&memo_type=MEMO_TEXT&",
+        ];
+        for body in invalid {
+            assert!(parse_sep7_uri(&format!("web+stellar:pay?destination={DEST}&{body}")).is_err(), "{body}");
+        }
+        let synthetic = "S".to_owned() + &"A".repeat(55);
+        let err = parse_sep7_uri(&format!("web+stellar:pay?destination={DEST}&memo={synthetic}&memo_type=MEMO_TEXT")).unwrap_err();
+        assert_eq!(err, "request-sensitive-input");
+    }
 }

@@ -1,5 +1,6 @@
 //! Minimal NSH bridge over `fresnica-client` + `fresnica-sdk` + `redb` mobile dApp store + pure-Rust ops & QR codec.
 
+mod app_protection;
 mod blind_sign;
 mod bridge;
 mod ops;

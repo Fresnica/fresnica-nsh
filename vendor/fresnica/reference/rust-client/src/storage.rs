@@ -1,5 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+static PROTECTION_STORAGE_GATE: Mutex<()> = Mutex::new(());
+fn protection_storage_lock() -> Result<MutexGuard<'static, ()>, String> { PROTECTION_STORAGE_GATE.lock().map_err(|_| "protection-storage-unavailable".to_owned()) }
 
 use fresnica_sdk::{FresnicaSdk, SdkAccountKind};
 use serde::{Deserialize, Serialize};
@@ -35,6 +39,23 @@ struct WalletBackup {
     wallet: WalletRecord,
 }
 
+// Durable roll-forward journal, containing only the new encrypted records and
+// hashes of old records. It is never a second copy of the old credentials.
+#[derive(Serialize, Deserialize)]
+struct ProtectionJournal {
+    version: u8,
+    entries: Vec<ProtectionJournalEntry>,
+}
+#[derive(Serialize, Deserialize)]
+struct ProtectionJournalEntry {
+    old_digest: String,
+    updated: WalletRecord,
+}
+fn wallet_record_digest(record: &WalletRecord) -> Result<String, String> {
+    let bytes = serde_json::to_vec(record).map_err(|_| "protection-storage-unavailable")?;
+    Ok(Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub struct WalletStorage {
     home: PathBuf,
     directory: PathBuf,
@@ -48,11 +69,10 @@ impl WalletStorage {
             .map_err(|error| format!("unable to create wallet directory: {error}"))?;
         restrict_directory(&directory)?;
         let default_path = directory.join(".default");
-        Ok(Self {
-            home: home.to_path_buf(),
-            directory,
-            default_path,
-        })
+        let storage = Self { home: home.to_path_buf(), directory, default_path };
+        let _gate = protection_storage_lock()?;
+        storage.recover_protection_journal()?;
+        Ok(storage)
     }
 
     pub fn home(&self) -> &Path {
@@ -70,6 +90,12 @@ impl WalletStorage {
     }
 
     pub fn save(&self, record: &WalletRecord, overwrite: bool) -> Result<(), String> {
+        let _gate = protection_storage_lock()?;
+        self.recover_protection_journal()?;
+        self.save_record(record, overwrite)
+    }
+
+    fn save_record(&self, record: &WalletRecord, overwrite: bool) -> Result<(), String> {
         validate_record(record)?;
         let path = self.wallet_path(&record.name);
         if path.exists() && !overwrite {
@@ -81,6 +107,12 @@ impl WalletStorage {
     }
 
     pub fn load(&self, name: &str) -> Result<WalletRecord, String> {
+        let _gate = protection_storage_lock()?;
+        self.recover_protection_journal()?;
+        self.load_record(name)
+    }
+
+    fn load_record(&self, name: &str) -> Result<WalletRecord, String> {
         let path = self.wallet_path(name);
         let text = fs::read_to_string(&path).map_err(|_| format!("wallet not found: {name}"))?;
         let record: WalletRecord = serde_json::from_str(&text)
@@ -93,6 +125,12 @@ impl WalletStorage {
     }
 
     pub fn list(&self) -> Result<Vec<WalletRecord>, String> {
+        let _gate = protection_storage_lock()?;
+        self.recover_protection_journal()?;
+        self.list_records()
+    }
+
+    fn list_records(&self) -> Result<Vec<WalletRecord>, String> {
         let mut records = Vec::new();
         let entries = fs::read_dir(&self.directory)
             .map_err(|error| format!("unable to list wallets: {error}"))?;
@@ -114,6 +152,65 @@ impl WalletStorage {
         }
         records.sort_by_key(|record| record.name.to_lowercase());
         Ok(records)
+    }
+
+    /// All old records must still match; an interruption after journal fsync
+    /// resumes the exact new envelopes before any subsequent read/write.
+    pub fn replace_protection(&self, expected: &[WalletRecord], updated: &[WalletRecord]) -> Result<(), String> {
+        let _gate = protection_storage_lock()?;
+        self.recover_protection_journal()?;
+        let current = self.list_records()?;
+        if current != expected || updated.is_empty() {
+            return Err("protection-context-changed".to_owned());
+        }
+        let targets: Vec<_> = current.iter().filter(|r| !r.watch_only()).collect();
+        if targets.len() != updated.len() { return Err("protection-context-changed".to_owned()); }
+        let mut entries = Vec::new();
+        for old in targets {
+            let next = updated.iter().find(|r| r.name == old.name).ok_or("protection-context-changed")?;
+            validate_record(next)?;
+            let mut identity = next.clone();
+            identity.secret = old.secret.clone();
+            if identity != *old || next.secret == old.secret { return Err("protection-identity-mismatch".to_owned()); }
+            entries.push(ProtectionJournalEntry { old_digest: wallet_record_digest(old)?, updated: next.clone() });
+        }
+        let journal = ProtectionJournal { version: 1, entries };
+        let payload = serde_json::to_string(&journal).map_err(|_| "protection-storage-unavailable")?;
+        let path = self.directory.join(".protection-rotation-v1.json");
+        atomic_write(&path, &payload, false)?;
+        sync_wallet_directory(&self.directory).and_then(|_| self.recover_protection_journal())
+            .map_err(|_| "protection-rotation-recovery-required".to_owned())
+    }
+
+    fn recover_protection_journal(&self) -> Result<(), String> {
+        let path = self.directory.join(".protection-rotation-v1.json");
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err("protection-storage-unavailable".to_owned()),
+        };
+        let journal: ProtectionJournal = serde_json::from_slice(&bytes).map_err(|_| "protection-storage-unavailable")?;
+        if journal.version != 1 || journal.entries.is_empty() { return Err("protection-storage-unavailable".to_owned()); }
+        let current = self.list_records()?;
+        let protected: Vec<_> = current.iter().filter(|r| !r.watch_only()).collect();
+        if protected.len() != journal.entries.len() { return Err("protection-context-changed".to_owned()); }
+        let mut names = std::collections::HashSet::new();
+        for entry in &journal.entries {
+            validate_record(&entry.updated)?;
+            if !names.insert(&entry.updated.name) || entry.updated.watch_only() { return Err("protection-context-changed".to_owned()); }
+            let old = protected.iter().find(|r| r.name == entry.updated.name).ok_or("protection-context-changed")?;
+            if **old != entry.updated && wallet_record_digest(old)? != entry.old_digest {
+                return Err("protection-context-changed".to_owned());
+            }
+        }
+        for entry in &journal.entries {
+            if self.load_record(&entry.updated.name)? != entry.updated { self.save_record(&entry.updated, true)?; }
+        }
+        // Commit filesystem names before removing journal. A crash before
+        // removal repeats idempotently; no credential changes are lost.
+        sync_wallet_directory(&self.directory)?;
+        fs::remove_file(path).map_err(|_| "protection-storage-unavailable".to_owned())?;
+        sync_wallet_directory(&self.directory)
     }
 
     pub fn default_name(&self) -> Result<Option<String>, String> {
@@ -150,6 +247,8 @@ impl WalletStorage {
     }
 
     pub fn delete(&self, name: &str) -> Result<(), String> {
+        let _gate = protection_storage_lock()?;
+        self.recover_protection_journal()?;
         let path = self.wallet_path(name);
         if !path.exists() {
             return Err(format!("wallet not found: {name}"));
@@ -256,6 +355,13 @@ fn atomic_write(path: &Path, text: &str, overwrite: bool) -> Result<(), String> 
         .map(|_| ())
         .map_err(|error| format!("unable to save {}: {error}", path.display()))
 }
+
+#[cfg(unix)]
+fn sync_wallet_directory(path: &Path) -> Result<(), String> {
+    fs::File::open(path).and_then(|f| f.sync_all()).map_err(|_| "protection-storage-unavailable".to_owned())
+}
+#[cfg(not(unix))]
+fn sync_wallet_directory(_path: &Path) -> Result<(), String> { Ok(()) }
 
 #[cfg(unix)]
 fn restrict_directory(path: &Path) -> Result<(), String> {

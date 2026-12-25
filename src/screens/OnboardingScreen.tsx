@@ -1,5 +1,5 @@
 import { QrScannerSheet } from "../ui/QrScannerSheet";
-import { Scroll, Text, View, cleanup, signal, untracked } from "nsh";
+import { Scroll, Text, View, cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import { t } from "../i18n";
 import {
   addWatchOnlyWallet,
@@ -16,6 +16,7 @@ import {
   showNetworkBadge,
   networkBadgeLabel,
   wallets,
+  requiresExistingAppPassphrase,
 } from "../state/wallet";
 import {
   AppBrandMark,
@@ -35,6 +36,7 @@ import {
   type AppIconName,
 } from "../ui/components";
 
+import { AppPassphraseFields, createAppPassphraseFields } from "../ui/AppPassphraseFields";
 import { GeneratedWalletBackup } from "./GeneratedWalletBackup";
 
 type AddMethod = "create" | "derive" | "phrase" | "import" | "watch" | null;
@@ -102,7 +104,8 @@ export function OnboardingScreen(props: {
   const addressInput = signal("");
   const phraseInput = signal("");
   const secretInput = signal("");
-  const passcodeInput = signal("");
+  const protection = createAppPassphraseFields();
+  const passcodeInput = protection.value;
   const hdIndexInput = signal("1");
   const mnemonicWordCount = signal<NewMnemonicWordCount>(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
   const ownedDraftId = signal<string | null>(null);
@@ -116,6 +119,12 @@ export function OnboardingScreen(props: {
   };
   cleanup(discard);
 
+  effect(() => {
+    if (lifecycle() === "background") queueMicrotask(() => {
+      if (lifecycle() === "background") protection.reset();
+    });
+  });
+  cleanup(protection.reset);
   const resetInputs = () => {
     labelInput.set("");
     addressInput.set("");
@@ -123,7 +132,7 @@ export function OnboardingScreen(props: {
     invalidScan.set(null);
     phraseInput.set("");
     secretInput.set("");
-    passcodeInput.set("");
+    protection.reset();
     mnemonicWordCount.set(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
   };
 
@@ -178,13 +187,7 @@ export function OnboardingScreen(props: {
                   value={labelInput()}
                   onChange={(v) => labelInput.set(v)}
                 />
-                <FieldInput
-                  label={t("onboarding.passcode")}
-                  placeholder={t("common.enterWalletPasscode")}
-                  value={passcodeInput()}
-                  masked={true}
-                  onChange={(v) => passcodeInput.set(v)}
-                />
+                <AppPassphraseFields fields={protection} existing={requiresExistingAppPassphrase()} />
                 <SecurityNote
                   icon="shieldCheck"
                   text={t("onboarding.createNotice")}
@@ -201,10 +204,11 @@ export function OnboardingScreen(props: {
                 <FresnicaButton
                   label={t("accounts.add.create.generateAction")}
                   icon="plus"
+                  disabled={!protection.ready(requiresExistingAppPassphrase())}
                   onPress={() => {
-                    const id = createProtectedWallet(labelInput(), passcodeInput(), mnemonicWordCount());
+                    const id = createProtectedWallet(labelInput(), passcodeInput(), mnemonicWordCount(), protection.confirmation(), protection.shortRiskAccepted());
                     ownedDraftId.set(id);
-                    if (id) passcodeInput.set("");
+                    if (id) protection.reset();
                   }}
                 />
               </FresnicaCard>
@@ -231,13 +235,7 @@ export function OnboardingScreen(props: {
                   value={hdIndexInput()}
                   onChange={(v) => hdIndexInput.set(v)}
                 />
-                <FieldInput
-                  label={t("onboarding.passcode")}
-                  placeholder={t("common.enterWalletPasscode")}
-                  value={passcodeInput()}
-                  masked={true}
-                  onChange={(v) => passcodeInput.set(v)}
-                />
+                <AppPassphraseFields fields={protection} existing={requiresExistingAppPassphrase()} />
                 <FresnicaButton
                   label={t("onboarding.deriveExisting")}
                   icon="gitFork"
@@ -287,13 +285,7 @@ export function OnboardingScreen(props: {
                 <If when={invalidScan() === "phrase"}>
                   <Text style={{ color: appTheme().colors.negative }}>{t("accounts.add.import.invalidMnemonicFormat")}</Text>
                 </If>
-                <FieldInput
-                  label={t("onboarding.passcode")}
-                  placeholder={t("onboarding.choosePasscodePlaceholder")}
-                  value={passcodeInput()}
-                  masked={true}
-                  onChange={(v) => passcodeInput.set(v)}
-                />
+                <AppPassphraseFields fields={protection} existing={requiresExistingAppPassphrase()} />
                 <SecurityNote
                   icon="lockKeyhole"
                   text={t("onboarding.phraseNotice")}
@@ -301,8 +293,9 @@ export function OnboardingScreen(props: {
                 <FresnicaButton
                   label={t("onboarding.importPhraseBtn")}
                   icon="keyRound"
+                  disabled={!protection.ready(requiresExistingAppPassphrase())}
                   onPress={() => {
-                    if (importMnemonicWallet(labelInput(), phraseInput(), passcodeInput())) finish();
+                    if (importMnemonicWallet(labelInput(), phraseInput(), passcodeInput(), protection.confirmation(), protection.shortRiskAccepted())) finish();
                   }}
                 />
               </FresnicaCard>
@@ -342,13 +335,7 @@ export function OnboardingScreen(props: {
                 <If when={invalidScan() === "import"}>
                   <Text style={{ color: appTheme().colors.negative }}>{t("accounts.add.import.invalidSecretFormat")}</Text>
                 </If>
-                <FieldInput
-                  label={t("onboarding.passcode")}
-                  placeholder={t("onboarding.choosePasscodePlaceholder")}
-                  value={passcodeInput()}
-                  masked={true}
-                  onChange={(v) => passcodeInput.set(v)}
-                />
+                <AppPassphraseFields fields={protection} existing={requiresExistingAppPassphrase()} />
                 <SecurityNote
                   icon="shieldCheck"
                   text={t("onboarding.secretNotice")}
@@ -356,8 +343,9 @@ export function OnboardingScreen(props: {
                 <FresnicaButton
                   label={t("onboarding.importSecretTitle")}
                   icon="lockKeyhole"
+                  disabled={!protection.ready(requiresExistingAppPassphrase())}
                   onPress={() => {
-                    if (importSecretWallet(labelInput(), secretInput(), passcodeInput())) finish();
+                    if (importSecretWallet(labelInput(), secretInput(), passcodeInput(), protection.confirmation(), protection.shortRiskAccepted())) finish();
                   }}
                 />
               </FresnicaCard>

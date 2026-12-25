@@ -1,9 +1,11 @@
-import { Scroll, Text, View, computed, signal } from "nsh";
+import { Scroll, Text, View, computed, cleanup, effect, lifecycle, signal } from "nsh";
 import { t } from "../i18n";
 import { activeTab, homeStack, inspectedWalletName } from "../state/navigation";
 import {
   appTheme,
   attachWalletMnemonic,
+  requiresExistingAppPassphrase,
+  protectionErrorText,
   attachWalletSecret,
   copySecretWithAutoClear,
   detachWalletSigner,
@@ -20,6 +22,7 @@ import {
   walletDisplayName,
   wallets,
 } from "../state/wallet";
+import { AppPassphraseFields, createAppPassphraseFields } from "../ui/AppPassphraseFields";
 import { ResumeBackupSheet } from "./ResumeBackupSheet";
 import type { RevealedBackup } from "../types";
 import {
@@ -74,7 +77,14 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const attachOpen = signal(false);
   const attachKind = signal<"secret" | "mnemonic">("secret");
   const attachMaterial = signal("");
-  const attachPasscode = signal("");
+  const attachProtection = createAppPassphraseFields();
+  const attachPasscode = attachProtection.value;
+  cleanup(attachProtection.reset);
+  effect(() => {
+    if (lifecycle() === "background") queueMicrotask(() => {
+      if (lifecycle() === "background") attachProtection.reset();
+    });
+  });
 
   const detachOpen = signal(false);
   const detachPasscode = signal("");
@@ -119,15 +129,15 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     sheetMsg.set(null);
     try {
       if (attachKind() === "secret") {
-        attachWalletSecret(attachMaterial(), attachPasscode());
+        attachWalletSecret(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted());
       } else {
-        attachWalletMnemonic(attachMaterial(), attachPasscode());
+        attachWalletMnemonic(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted());
       }
       attachMaterial.set("");
-      attachPasscode.set("");
+      attachProtection.reset();
       attachOpen.set(false);
     } catch (err) {
-      sheetMsg.set(String(err));
+      sheetMsg.set(protectionErrorText(err));
     }
   };
 
@@ -408,7 +418,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
         title={t("account.addSigningKey")}
         onClose={() => {
           attachMaterial.set("");
-          attachPasscode.set("");
+          attachProtection.reset();
           attachOpen.set(false);
         }}
       >
@@ -438,15 +448,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
             masked={true}
             onChange={(v) => attachMaterial.set(v)}
           />
-          <FieldInput
-            label={t("onboarding.passcode")}
-            placeholder="••••••"
-            value={attachPasscode()}
-            masked={true}
-            onChange={(v) => attachPasscode.set(v)}
-          />
+          <AppPassphraseFields fields={attachProtection} existing={requiresExistingAppPassphrase()} />
           <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-          <FresnicaButton label={t("common.confirm")} onPress={handleAttach} />
+          <FresnicaButton label={t("common.confirm")} disabled={!attachProtection.ready(requiresExistingAppPassphrase())} onPress={handleAttach} />
         </View>
       </BottomSheet>
 

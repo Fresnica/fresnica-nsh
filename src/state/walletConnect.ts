@@ -143,7 +143,7 @@ function receiveWcSignRequest(session: WcSession, id: number, params: Record<str
     return;
   }
 
-  const scope = JSON.stringify([session.network, session.walletName, session.walletAddress]);
+  const scope = JSON.stringify([session.network, session.walletName, session.walletAddress, walletSigningEpoch()]);
   const deadline = Math.floor(Math.min(sessionExpiryMs, requestExpiryMs, now + REQUEST_REVIEW_TTL_MS) / 1000);
   const authorization = stampReviewAuthorization(scope, deadline, now, performance.now());
   if (!authorization) { fail(8000, "Request expired"); return; }
