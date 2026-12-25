@@ -1,10 +1,11 @@
 import { ErrorBoundary, Image, Scroll, Text, View, cleanup, effect, lifecycle, mount, network as systemNetwork, signal, untracked } from "nsh";
 import { Button, NavPage, NavStack } from "nsh/base";
 import { BackHandler } from "nsh/mobile";
+import { RequestDeepLinkSheet } from "./src/ui/RequestDeepLinkSheet";
 import { routeGlobalScan } from "./src/core/globalScan";
 import type { DappBrowserChrome } from "./src/core/dappBrowserChrome";
 import { WALLET_CONNECT_ENABLED } from "./src/core/walletConnectPolicy";
-import { flushQueuedDeepLinks, handleIncomingDeepLink, initDeepLinkListener } from "./src/state/deepLink";
+import { flushQueuedDeepLinks, handleIncomingDeepLink, handleScannedRequest, initDeepLinkListener, syncDeepLinkLifecycle } from "./src/state/deepLink";
 import { loadWcSessions, stopWcRelayLifetime, syncWcRelayLifetime } from "./src/state/walletConnect";
 import { Window } from "nsh/desktop";
 import { FresnicaUiProvider, enUS, themes as uiThemes, zhCN, zhTW } from "fresnica-ui-nsh";
@@ -45,7 +46,6 @@ import {
   globalScannerOpen,
   homeStack,
   isOnRootRoute,
-  navigateToSend,
   openFexShortcut,
   networkSheetOpen,
   openDappInBrowser,
@@ -71,6 +71,7 @@ import {
   hiddenWallets,
   isWalletBackupDeferred,
   network,
+  networkConfig,
   selectWallet,
   selectedWallet,
   setDiscreet,
@@ -197,7 +198,9 @@ function TabButton(props: {
 
 function FresnicaApp() {
   let disposed = false;
+  let stopDeepLinks: (()=>void)|undefined;
   cleanup(() => {
+    stopDeepLinks?.();
     disposed = true;
     stopLedgerReadLifecycle();
     if (WALLET_CONNECT_ENABLED) stopWcRelayLifetime();
@@ -205,7 +208,7 @@ function FresnicaApp() {
   void bootstrapWallet().then(() => {
     if (disposed) return;
     if (WALLET_CONNECT_ENABLED) loadWcSessions();
-    initDeepLinkListener();
+    stopDeepLinks=initDeepLinkListener();
   });
   const unlockInteraction = createSessionUnlockInteraction(flushQueuedDeepLinks);
   const walletConnectReviewEntry = createWalletConnectReviewEntry();
@@ -235,9 +238,14 @@ function FresnicaApp() {
       if(lifecycleChanged && st==="background") recordAppBackground();
       else if(lifecycleChanged && st==="active") resumeAppFromBackground();
       syncLedgerReadLifecycle();
+      syncDeepLinkLifecycle();
     });
   });
 
+  effect(()=>{
+    network();selectedWallet();networkConfig();appLocked();lifecycle();
+    queueMicrotask(()=>{if(!disposed)syncDeepLinkLifecycle();});
+  });
   effect(()=>{
     activeTab();homeStack.routes();settingsStack.routes();network();selectedWallet();fiatCurrency();externalAccountAvatarsEnabled();avatarConsentAccepted();requestFiatQuoteActive();lifecycle();systemNetwork();appLocked();
     queueMicrotask(()=>{if(!disposed)syncDisplayMediaLifecycle();});
@@ -861,6 +869,7 @@ function FresnicaApp() {
                 </BottomSheet>
 
                 <NetworkSwitchSheet />
+                <RequestDeepLinkSheet />
 
                 <QrScannerSheet
                   open={globalScannerOpen()}
@@ -871,7 +880,7 @@ function FresnicaApp() {
                     invalidSite: () => errorBanner.set(t("dapps.invalidHttpsUrl")),
                     unsupported: () => errorBanner.set(t("deeplink.unsupported")),
                     pair: (uri) => { handleIncomingDeepLink(uri); },
-                    send: navigateToSend,
+                    send: (raw) => { handleScannedRequest(raw); },
                   })}
                 />
               </View>

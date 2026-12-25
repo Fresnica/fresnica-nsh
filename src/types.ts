@@ -274,6 +274,7 @@ export interface ContactRecord {
 }
 
 export interface DappGrant {
+  walletAddress?:string|null; // legacy name-only rows cannot authorize a new identity
   network: NetworkId;
   walletName: string;
   origin: string;

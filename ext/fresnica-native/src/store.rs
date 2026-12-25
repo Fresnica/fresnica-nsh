@@ -56,6 +56,8 @@ pub fn now_unix_ms() -> u64 {
 pub struct DappGrantRecord {
     pub network: String,
     pub wallet_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_address: Option<String>,
     pub origin: String,
     pub scopes: Vec<String>,
     pub granted_at: u64,
@@ -199,6 +201,11 @@ impl DappStore {
         raw_origin: &str,
         scopes: Vec<String>,
     ) -> Result<DappGrantRecord, String> {
+        self.grant_dapp_origin_bound(network,wallet_name,None,raw_origin,scopes)
+    }
+
+    pub fn grant_dapp_origin_bound(&self,network:&str,wallet_name:&str,wallet_address:Option<&str>,raw_origin:&str,scopes:Vec<String>)->Result<DappGrantRecord,String>{
+
         let net = normalize_network(network)?;
         if wallet_name.trim().is_empty() {
             return Err("wallet name required".to_owned());
@@ -207,6 +214,7 @@ impl DappStore {
         let record = DappGrantRecord {
             network: net.clone(),
             wallet_name: wallet_name.to_owned(),
+            wallet_address: wallet_address.map(str::to_owned),
             origin: origin.clone(),
             scopes,
             granted_at: now_ms(),
@@ -286,6 +294,36 @@ impl DappStore {
             table.insert(key, value_json).map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // Bound the new public-media records independently of ledger/UI cache.
+    // Evict oldest entries in the same atomic write; unrelated keys untouched.
+    pub fn set_bounded_public_media_cache(&self,key:&str,value:&str,prefix:&str,marker:&str,max_count:usize,max_bytes:usize)->Result<(),String>{
+        let _:Value=serde_json::from_str(value).map_err(|_|"invalid cache json")?;
+        if !key.starts_with(prefix)||!key.contains(marker)||value.len()>max_bytes{return Err("public-media-cache-limit".into())}
+        let txn=self.db.begin_write().map_err(|e|e.to_string())?;
+        {
+            let mut table=txn.open_table(CACHE).map_err(|e|e.to_string())?;
+            table.insert(key,value).map_err(|e|e.to_string())?;
+            let mut rows=Vec::new();
+            for item in table.iter().map_err(|e|e.to_string())?{
+                let (k,v)=item.map_err(|e|e.to_string())?;
+                if k.value().starts_with(prefix)&&k.value().contains(marker){
+                    let raw=v.value();
+                    let at=serde_json::from_str::<Value>(raw).ok().and_then(|v|v["savedAt"].as_u64().or_else(||v["fetchedAtMs"].as_u64()).or_else(||v.as_u64())).unwrap_or(0);
+                    rows.push((k.value().to_owned(),at,raw.len()));
+                }
+            }
+            rows.sort_by_key(|(k,at,_)|(k==key,*at));
+            let mut count=rows.len();let mut bytes=rows.iter().map(|r|r.2).sum::<usize>();
+            for (k,_,size) in rows{
+                if count<=max_count&&bytes<=max_bytes{break}
+                table.remove(k.as_str()).map_err(|e|e.to_string())?;
+                count-=1;bytes=bytes.saturating_sub(size);
+            }
+        }
+        txn.commit().map_err(|e|e.to_string())?;
         Ok(())
     }
 

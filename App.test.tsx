@@ -333,7 +333,7 @@ test("Watch-only Send cannot accept an unverified payment request", async () => 
 
   // Original SEP-7 requires an explicit memo type and an eligible signer.
   await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&memo=invoice-8`);
-  expect(app.texts().join("\n")).toContain("This is not a valid supported Stellar payment request");
+  expect(app.texts().join("\n")).toContain("This link is not a valid supported Stellar payment request.");
   await app.openWithUrl(`web+stellar:pay?destination=${CONTACT_ADDRESS}&memo=invoice-8&memo_type=MEMO_TEXT`);
   expect(app.texts().join("\n")).toContain("No verified account on this network can send this request");
   expect(app.texts().join("\n")).not.toContain("Memo (TEXT)");
@@ -1132,7 +1132,7 @@ test("32. dappBridgeScript extracts strict HTTPS origins and injects Freighter m
   expect(replyJs).toContain("42");
 });
 
-test("33. DappDiscoverScreen preserves catalog category order and DappBrowserScreen opens compact browser menu", async () => {
+test("33. DappDiscoverScreen never substitutes curated directory and custom HTTPS browser opens compact menu", async () => {
   const app = await open("./App.tsx");
   await app.press("Watch an address");
   await app.type("Account label", "DappWallet");
@@ -1141,16 +1141,15 @@ test("33. DappDiscoverScreen preserves catalog category order and DappBrowserScr
 
   await app.press("dApps");
   const discTexts = app.texts();
-  const defiIdx = discTexts.indexOf("defi");
-  const bridgeIdx = discTexts.indexOf("bridge");
-  expect(defiIdx).toBeGreaterThan(-1);
-  expect(bridgeIdx).toBeGreaterThan(defiIdx);
-
-  // Opening Blend launches browser immediately (no pre-grant gate) with compact header
-  await app.press("Blend");
+  expect(discTexts).not.toContain("Blend");
+  expect(discTexts).not.toContain("Cross Mesh");
+  // Opening an explicit public HTTPS URL is independent of catalog availability.
+  await app.press("Open custom URL");
+  await app.clear("HTTPS URL");
+  await app.type("HTTPS URL", "https://mainnet.blend.capital");
+  await app.press("Open in browser");
   const browserTexts = app.texts().join("\n");
-  expect(browserTexts).toContain("Blend");
-  expect(browserTexts).toContain("https://mainnet.blend.capital");
+  expect(browserTexts).toContain("mainnet.blend.capital");
   // Old cramped toolbar buttons are gone from top header
   expect(browserTexts).not.toContain("Disconnect");
 

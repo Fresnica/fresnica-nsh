@@ -20,6 +20,8 @@ import { pendingWcPairUri } from "../state/deepLink";
 import { WALLET_CONNECT_ENABLED, isWalletConnectUri } from "../core/walletConnectPolicy";
 import { createDappBackNavigation } from "../core/dappBackNavigation";
 import { createDappSigningLifetime } from "../core/dappSigningLifetime";
+import { createDappNotificationOwner, type NotificationReview } from "../core/dappNotificationOwner";
+import { getNativeTrustedDappTransport, readTrustedDappMessage, replyTrustedDappMessage, type TrustedDappMessage } from "../core/dappTrustedTransport";
 import {
   DAPP_BROWSER_BACKGROUND_SAMPLE,
   dappBrowserNetworkDot,
@@ -35,11 +37,12 @@ import {
   wcPendingProposal,
 } from "../state/walletConnect";
 import {
-  buildBridgeReplyJs,
   buildNshFreighterInjectionScript,
   extractStrictHttpsOrigin,
-  normalizeDappLaunchUrl,
 } from "../core/dappBridgeScript";
+import { normalizeUntrustedDappUrl } from "../core/ref/externalDappUrl";
+import { decodeDappDetail, filterDappRows, savedCatalogDapp, savedDappListing, uniqueDappByOrigin, validDisplayIconUrl, type SavedDapp } from "../core/scopedDappDirectory";
+import type { DappCatalogItem, NetworkId } from "../types";
 import { bytesToHex, fromBase64 } from "../core/ref/bytes";
 import {
   createFreighterSession,
@@ -66,9 +69,13 @@ import {
   dappIconCache,
   clearRecentDappUrls,
   ensureDappIcon,
-  favoriteDappUrls,
+  favoriteDappEntries,
+  dappCatalogState,
+  getBridge,
+  hydrateDappCatalog,
+  ledgerReadScopeKey,
   fetchDappCatalog,
-  toggleFavoriteDappUrl,
+  toggleFavoriteDapp,
   grantDapp,
   inspectAuthEntryXdr,
   inspectExternalXdr,
@@ -83,6 +90,7 @@ import {
   isDappOriginGranted,
   network,
   recentDappUrls,
+  recentDappUnavailable,
   recordRecentDapp,
   remoteDappIconsEnabled,
   revokeDapp,
@@ -128,57 +136,19 @@ interface CuratedDappMeta {
   iconUrl?: string;
 }
 
-const CURATED_LIST: CuratedDappMeta[] = [
-  {
-    id: "blend",
-    name: "Blend",
-    category: "defi",
-    origin: "https://mainnet.blend.capital",
-    url: "https://mainnet.blend.capital",
-    description: "dapps.descBlend",
-    color: "#1B8A5A",
-  },
-  {
-    id: "crossmesh",
-    name: "Cross Mesh",
-    category: "bridge",
-    origin: "https://app.stellar.org",
-    url: "https://app.stellar.org",
-    description: "dapps.descCrossMesh",
-    color: "#2563EB",
-  },
-  {
-    id: "soroswap",
-    name: "Soroswap",
-    category: "defi",
-    origin: "https://app.soroswap.finance",
-    url: "https://app.soroswap.finance",
-    description: "dapps.descSoroswap",
-    color: "#6956C8",
-  },
-];
-
 const FREIGHTER_BRIDGE_JS = buildNshFreighterInjectionScript();
 
-function resolveCatalogMeta(rawUrl: string): CuratedDappMeta | undefined {
-  const origin = extractStrictHttpsOrigin(rawUrl) ?? rawUrl.trim().replace(/\/+$/, "");
-  const lower = origin.toLowerCase();
-  const liveMatch = dappCatalog().find(
-    (d) => (extractStrictHttpsOrigin(d.origin) ?? d.origin).toLowerCase() === lower,
-  );
-  if (liveMatch) {
-    return {
-      id: liveMatch.id,
-      name: liveMatch.name,
-      category: liveMatch.category || "defi",
-      origin: extractStrictHttpsOrigin(liveMatch.origin) ?? liveMatch.origin,
-      url: liveMatch.url || liveMatch.origin,
-      description: liveMatch.description || origin.replace(/^https:\/\//, ""),
-      color: "#0F7954",
-      iconUrl: liveMatch.iconUrl ?? undefined,
-    };
-  }
-  return CURATED_LIST.find((d) => d.origin.toLowerCase() === lower);
+function directoryMeta(row: DappCatalogItem): CuratedDappMeta {
+  return {id:row.id,name:row.name,category:row.category,origin:row.origin,url:row.url,
+    description:row.description,color:"#0F7954",iconUrl:row.iconUrl??undefined};
+}
+function resolveCatalogMeta(rawUrl:string):CuratedDappMeta|undefined {
+ const origin=extractStrictHttpsOrigin(rawUrl);
+ const row=origin&&uniqueDappByOrigin(dappCatalog(),origin);
+ return row?directoryMeta(row):undefined;
+}
+function directoryLaunch(raw:string):string|undefined {
+ try{return normalizeUntrustedDappUrl(raw).url;}catch{return;}
 }
 
 function originHost(rawUrl: string): string {
@@ -230,9 +200,10 @@ function DappIconTile(props: {
   const size = () => props.size ?? 44;
   const radius = () => props.radius ?? 12;
   const cachedUri = () =>
-    remoteDappIconsEnabled() && props.iconUrl ? dappIconCache()[props.iconUrl] : undefined;
+    remoteDappIconsEnabled() && validDisplayIconUrl(props.iconUrl) ? dappIconCache()[validDisplayIconUrl(props.iconUrl)!] : undefined;
   effect(() => {
-    const url = props.iconUrl;
+    const url = validDisplayIconUrl(props.iconUrl);
+    ledgerReadScopeKey(); lifecycle();
     if (remoteDappIconsEnabled() && url && !dappIconCache()[url]) {
       void Promise.resolve().then(() => ensureDappIcon(url));
     }
@@ -286,8 +257,6 @@ function DappIconTile(props: {
   );
 }
 
-const autoLoadedNetworks = new Set<string>();
-
 export function DappDiscoverScreen() {
   const segment = signal<DappTab>("discover");
   const query = signal("");
@@ -302,6 +271,12 @@ export function DappDiscoverScreen() {
   const wcUriInput = signal("");
   const wcError = signal<string | null>(null);
   const dirBusy = signal(false);
+  const scopeKey=()=>JSON.stringify([network(),ledgerReadScopeKey(),lifecycle(),appLocked()]);
+  let seenScope="";
+  let refreshTicket=0;
+  const detailView=signal<ReturnType<typeof decodeDappDetail>>(undefined);
+  const detailFailed=signal(false);
+  let detailEpoch=0;
   const menuTarget = signal<{
     name: string;
     origin: string;
@@ -309,18 +284,16 @@ export function DappDiscoverScreen() {
     description: string;
     color: string;
     iconUrl?: string;
+    favorite?: SavedDapp;
+    scope:string; net:NetworkId; listing?:DappCatalogItem;
   } | null>(null);
 
   const handleLoadDirectory = async () => {
+    const mine=++refreshTicket,scope=scopeKey();
     dirBusy.set(true);
-    try {
-      const list = await fetchDappCatalog();
-      statusBanner.set(t("dapps.loadedCount", { count: list.length }));
-    } catch {
-      statusBanner.set(t("dapps.directoryFallback"));
-    } finally {
-      dirBusy.set(false);
-    }
+    try { await fetchDappCatalog(true); }
+    catch { /* directory view reports unavailable, never substitutes another network */ }
+    finally { if(mine===refreshTicket&&scope===scopeKey())dirBusy.set(false); }
   };
 
   effect(() => {
@@ -336,55 +309,25 @@ export function DappDiscoverScreen() {
   });
 
   effect(() => {
-    const net = network();
-    if (dappCatalog().length === 0 && !autoLoadedNetworks.has(net)) {
-      autoLoadedNetworks.add(net);
-      void Promise.resolve()
-        .then(() => fetchDappCatalog())
-        .catch(() => {
-          // Offline fallback uses curated default list silently
-        });
+    const scope=scopeKey(),visible=activeTab()==="dapps";
+    if(seenScope!==scope){
+      seenScope=scope;refreshTicket++;dirBusy.set(false);menuTarget.set(null);clearRecentOpen.set(false);
+      category.set("All");
+      hydrateDappCatalog();
     }
+    if(visible&&lifecycle()==="active"&&!appLocked())
+      void Promise.resolve().then(()=>fetchDappCatalog(false)).catch(()=>{});
   });
 
-  const catalogItems = computed<CuratedDappMeta[]>(() => {
-    const live = dappCatalog().map((d) => ({
-      id: d.id,
-      name: d.name,
-      category: d.category || "defi",
-      origin: extractStrictHttpsOrigin(d.origin) ?? d.origin,
-      url: d.url || d.origin,
-      description: d.description.startsWith("dapps.desc") ? t(d.description) : (d.description || originHost(d.origin)),
-      color: "#0F7954",
-      iconUrl: d.iconUrl ?? undefined,
-    }));
-    return live.length > 0 ? live : CURATED_LIST;
-  });
-
-  const discoverItems = computed(() => {
-    const source = catalogItems();
-    const cat = category();
-    const q = query().trim().toLowerCase();
-    return source.filter((item) => {
-      if (cat !== "All" && item.category.toLowerCase() !== cat.toLowerCase()) return false;
-      if (
-        q &&
-        !item.name.toLowerCase().includes(q) &&
-        !item.description.toLowerCase().includes(q) &&
-        !item.origin.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  });
+  const catalogItems=computed(()=>dappCatalog().map(directoryMeta));
+  const discoverItems=computed(()=>filterDappRows(dappCatalog(),category()==="All"?undefined:category(),query()).map(directoryMeta));
 
   // Preserve catalog category ordering (All, defi, bridge, ...) matching ref-mobile
   const availableCategories = computed(() => {
     const seen = new Set<string>();
     const ordered: string[] = [];
     for (const item of catalogItems()) {
-      const key = item.category?.trim().toLowerCase();
+      const key = item.category?.trim();
       if (key && !seen.has(key)) {
         seen.add(key);
         ordered.push(key);
@@ -393,75 +336,55 @@ export function DappDiscoverScreen() {
     return ["All", ...ordered];
   });
 
-  const openApp = (rawUrl: string) => {
-    const normalized = normalizeDappLaunchUrl(rawUrl);
-    if (!normalized) {
-      originError.set(t("dapps.invalidHttpsUrl"));
-      return;
-    }
+  const openApp=(rawUrl:string)=>{
+    const normalized=directoryLaunch(rawUrl);
+    if(!normalized){originError.set(t("dapps.invalidHttpsUrl"));return;}
     originError.set(null);
-    void recordRecentDapp(normalized);
+    // Only a successful browser load records a recent origin.
     openDappInBrowser(normalized);
   };
-
-  const openDetailFor = (rawUrl: string, fallbackName?: string, fallbackDesc?: string) => {
-    const meta = resolveCatalogMeta(rawUrl);
-    const origin = extractStrictHttpsOrigin(rawUrl) ?? rawUrl;
-    menuTarget.set({
-      name: meta?.name ?? fallbackName ?? originHost(rawUrl),
-      origin,
-      url: meta?.url ?? rawUrl,
-      description: meta?.description ?? fallbackDesc ?? originHost(rawUrl),
-      color: meta?.color ?? "#0F7954",
-      iconUrl: meta?.iconUrl,
-    });
+  const openDetailFor=(rawUrl:string,fallbackName?:string,fallbackDesc?:string,catalogId?:string,saved?:SavedDapp)=>{
+    const url=directoryLaunch(rawUrl);if(!url)return;
+    const origin=extractStrictHttpsOrigin(url);if(!origin)return;
+    const row=saved?savedDappListing(saved,dappCatalog()):catalogId?
+      dappCatalog().find(item=>item.id===catalogId&&item.origin===origin):
+      uniqueDappByOrigin(dappCatalog(),origin);
+    const meta=row?directoryMeta(row):undefined;
+    menuTarget.set({name:meta?.name??fallbackName??originHost(url),origin,url,
+      description:meta?.description??fallbackDesc??originHost(url),color:meta?.color??"#0F7954",
+      iconUrl:meta?.iconUrl,favorite:saved??(row?savedCatalogDapp(row):undefined),scope:scopeKey(),net:network(),listing:row});
   };
-
-  const myAppsItems = computed(() => {
-    const q = query().trim().toLowerCase();
-    return favoriteDappUrls()
-      .map((url) => {
-        const meta = resolveCatalogMeta(url);
-        const origin = extractStrictHttpsOrigin(url) ?? url;
-        return {
-          key: `fav:${url}`,
-          name: meta?.name ?? originHost(url),
-          origin,
-          url: meta?.url ?? url,
-          description: meta?.description ?? originHost(url),
-          color: meta?.color ?? "#0F7954",
-          iconUrl: meta?.iconUrl,
-        };
-      })
-      .filter(
-        (item) =>
-          !q ||
-          item.name.toLowerCase().includes(q) ||
-          item.origin.toLowerCase().includes(q),
-      );
+  const menuCurrent=()=>{const x=menuTarget();return x&&x.net===network()&&x.scope===scopeKey()?x:undefined;};
+  effect(()=>{
+    const target=menuTarget(),ticket=++detailEpoch;
+    detailView.set(undefined);detailFailed.set(false);
+    if(!target?.listing||!menuCurrent()||appLocked()||lifecycle()!=="active")return;
+    const row=target.listing,net=target.net;
+    const same=()=>ticket===detailEpoch&&menuCurrent()===target&&dappCatalog().some(item=>item.id===row.id&&item.url===row.url&&item.origin===row.origin);
+    try{
+      const cached=decodeDappDetail(JSON.parse(getBridge().getCachedDappPublicDetail(net,row.id)),net,row);
+      if(cached&&same())detailView.set(cached);
+    }catch{}
+    void Promise.resolve().then(async()=>{
+      if(!same())return;
+      try{
+        const value=decodeDappDetail(JSON.parse(await getBridge().fetchDappPublicDetail(net,row.id)),net,row);
+        if(same()){if(value)detailView.set(value);else detailFailed.set(true);}
+      }catch{if(same())detailFailed.set(true);}
+    });
   });
-
-  const recentItems = computed(() => {
-    const q = query().trim().toLowerCase();
-    return recentDappUrls()
-      .map((url) => {
-        const meta = resolveCatalogMeta(url);
-        return {
-          url,
-          name: meta?.name ?? originHost(url),
-          origin: extractStrictHttpsOrigin(url) ?? url,
-          description: meta?.description ?? originHost(url),
-          color: meta?.color ?? "#0F7954",
-          iconUrl: meta?.iconUrl,
-        };
-      })
-      .filter(
-        (item) =>
-          !q ||
-          item.name.toLowerCase().includes(q) ||
-          item.url.toLowerCase().includes(q),
-      );
-  });
+  const matches=(fields:string[])=>query().normalize("NFKC").trim().toLowerCase().split(/\s+/).every(
+    word=>fields.some(field=>field.normalize("NFKC").toLowerCase().includes(word)));
+  const myAppsItems=computed(()=>favoriteDappEntries().map(saved=>{
+    const row=savedDappListing(saved,dappCatalog()),meta=row?directoryMeta(row):undefined;
+    return {key:saved.key,name:meta?.name??saved.title??originHost(saved.origin),origin:saved.origin,url:saved.launchUrl,
+      description:meta?.description??originHost(saved.origin),color:meta?.color??"#0F7954",iconUrl:meta?.iconUrl,saved};
+  }).filter(item=>matches([item.name,item.origin])));
+  const recentItems=computed(()=>recentDappUrls().map(url=>{
+    const meta=resolveCatalogMeta(url);
+    return {url,name:meta?.name??originHost(url),origin:extractStrictHttpsOrigin(url)??url,
+      description:meta?.description??originHost(url),color:meta?.color??"#0F7954",iconUrl:meta?.iconUrl};
+  }).filter(item=>matches([item.name,item.origin])));
 
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
@@ -519,6 +442,12 @@ export function DappDiscoverScreen() {
                 </Each>
               </View>
 
+              <If when={dappCatalogState().status==="cached"}>
+                <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.catalog.stale")}</Text>
+              </If>
+              <If when={dappCatalogState().status==="failed"}>
+                <StateView icon="link2" title={t("dapps.catalog.unavailable")} message={t("dapps.catalog.refresh")}/>
+              </If>
               <GroupedCard>
                 <Each of={discoverItems()} key={(item) => item.id}>
                   {(item) => (
@@ -538,7 +467,7 @@ export function DappDiscoverScreen() {
                           size={19}
                           color={appTheme().colors.textSecondary}
                           accessibilityLabel={t("dapps.moreFor", { name: item().name })}
-                          onPress={() => openDetailFor(item().url, item().name, item().description)}
+                          onPress={() => openDetailFor(item().url, item().name, item().description,item().id)}
                         />
                       }
                       onPress={() => openApp(item().url)}
@@ -579,7 +508,7 @@ export function DappDiscoverScreen() {
                           size={19}
                           color={appTheme().colors.textSecondary}
                           accessibilityLabel={t("dapps.moreFor", { name: grant().name })}
-                          onPress={() => openDetailFor(grant().origin, grant().name, grant().description)}
+                          onPress={() => openDetailFor(grant().url, grant().name, grant().description,grant().saved.catalogId,grant().saved)}
                         />
                       }
                       onPress={() => openApp(grant().url)}
@@ -591,6 +520,7 @@ export function DappDiscoverScreen() {
           </If>
 
           <If when={segment() === "recent"}>
+            <If when={recentDappUnavailable()}><Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.website.recentUnavailable")}</Text></If>
             <If
               when={recentItems().length > 0}
               else={
@@ -666,7 +596,7 @@ export function DappDiscoverScreen() {
             <FresnicaButton
               label={t("dapps.openInBrowser")}
               onPress={() => {
-                const normalized = normalizeDappLaunchUrl(originInput());
+                const normalized = directoryLaunch(originInput());
                 if (!normalized) {
                   originError.set(t("dapps.invalidHttpsUrl"));
                   return;
@@ -702,7 +632,7 @@ export function DappDiscoverScreen() {
           label={t("dapps.clearRecent")}
           variant="danger"
           onPress={() => {
-            void clearRecentDappUrls();
+            void clearRecentDappUrls(network());
             clearRecentOpen.set(false);
           }}
         />
@@ -819,26 +749,33 @@ export function DappDiscoverScreen() {
                 </View>
               </View>
               <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
-                {target().description.startsWith("dapps.desc") ? t(target().description) : target().description}
+                {detailView()?.detail.longDescription??(target().description.startsWith("dapps.desc")?t(target().description):target().description)}
               </Text>
+              <If when={detailView()}>
+                {(info)=><View style={{gap:4}}>
+                  <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.developer")}</Text>
+                  <Text style={{fontSize:13,color:appTheme().colors.textPrimary}}>{info().detail.developerName}</Text>
+                  <If when={info().stale}><Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.cached")}</Text></If>
+                </View>}
+              </If>
+              <If when={detailFailed()&&!detailView()}>
+                <Text style={{fontSize:12,color:appTheme().colors.textSecondary}}>{t("dapps.details.unavailable")}</Text>
+              </If>
               <FresnicaButton
                 label={t("dapps.openInBrowser")}
                 onPress={() => {
-                  const url = target().url;
+                  const x=menuCurrent();if(!x)return;
                   menuTarget.set(null);
-                  openApp(url);
+                  openApp(x.url);
                 }}
               />
-              <FresnicaButton
-                label={
-                  favoriteDappUrls().includes(target().url)
-                    ? t("dapps.removeFavorite")
-                    : t("dapps.addFavorite")
-                }
-                variant="secondary"
-                icon="star"
-                onPress={() => void toggleFavoriteDappUrl(target().url)}
-              />
+              <If when={target().favorite}>
+                <FresnicaButton
+                  label={favoriteDappEntries().some(row=>row.key===target().favorite?.key)?t("dapps.removeFavorite"):t("dapps.addFavorite")}
+                  variant="secondary" icon="star"
+                  onPress={()=>{const x=menuCurrent();if(x?.favorite)void toggleFavoriteDapp(x.favorite,x.net);}}
+                />
+              </If>
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1 }}>
                   <FresnicaButton
@@ -870,7 +807,7 @@ export function DappDiscoverScreen() {
                   label={t("dapps.disconnect")}
                   variant="danger"
                   onPress={() => {
-                    revokeDapp(target().origin);
+                    const x=menuCurrent();if(!x)return;revokeDapp(x.origin);
                     menuTarget.set(null);
                   }}
                 />
@@ -908,12 +845,15 @@ export function DappDiscoverScreen() {
 
 interface PendingPermissionUi {
   revision: number;
+  target: TrustedDappMessage;
   messageId: string | number;
   origin: string;
 }
 
 interface PendingSignUi {
   kind: "transaction" | "message" | "authorization";
+  target: TrustedDappMessage;
+  deadline: number;
   origin: string;
   transactionXdr?: string;
   messageId?: string | number;
@@ -959,7 +899,18 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   const signError = signal<string | null>(null);
   const signBusy = signal(false);
   const bridgeStatus = signal<string | null>(null);
-  const connectedFlag = signal(isDappOriginGranted(strictOrigin));
+  const nativeTransport = getNativeTrustedDappTransport();
+  const pendingNotification = signal<NotificationReview|null>(null);
+  const notificationOwner = createDappNotificationOwner({native:nativeTransport?.notification,publish:value=>pendingNotification.set(value)});
+  // Saved connection is still manageable in Settings, but it cannot indicate a
+  // live privileged connection on an unverified embedded transport.
+  const connectedFlag = signal(false);
+  let signTimer: ReturnType<typeof setTimeout>|undefined;
+  let permissionTimer: ReturnType<typeof setTimeout>|undefined;
+  const targetLive=(target:TrustedDappMessage)=>{
+    try{return target.isCurrent()&&target.deadlineMonotonicMs>performance.now();}catch{return false;}
+  };
+  const clearPermission=()=>{if(permissionTimer!==undefined)clearTimeout(permissionTimer);permissionTimer=undefined;pendingPermission.set(null);};
 
   let webViewRef: WebViewRef | null = null;
   let appearanceRequest = 0;
@@ -997,6 +948,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
 
   const retirePendingSign = () => {
     signLifetime.retire();
+    if(signTimer!==undefined)clearTimeout(signTimer);signTimer=undefined;
     pendingSign.set(null);
     dappPasscode.set("");
     txReviewPacket.set(null);
@@ -1010,32 +962,37 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     const signingSession = session;
     const view = webViewRef;
     const url = currentUrl();
-    const stillCurrent = signLifetime.capture(() => browserUsable() && pendingSign() === req &&
+    const stillCurrent = signLifetime.capture(() => browserUsable() && pendingSign() === req && targetLive(req.target) && req.deadline>performance.now() &&
       view !== null && webViewRef === view && signingSession !== null && signingSession === session &&
       currentUrl() === url && extractStrictHttpsOrigin(url) === req.origin &&
       signingSession.isLive() && signingSession.isReadConnected());
     const sendCompletion = (result: Parameters<NonNullable<typeof signingSession>["finishSign"]>[0]) => {
       if (!stillCurrent()) return;
       const reply = signingSession?.finishSign(result);
-      if (reply && (req.messageId === undefined || reply.messagedId === req.messageId)) sendReply(reply);
+      if (reply && (req.messageId === undefined || reply.messagedId === req.messageId)) sendReply(reply,req.target);
     };
     return { stillCurrent, sendCompletion };
   };
 
   cleanup(() => {
     disposed = true;
-    signLifetime.retire();
+    notificationOwner.retire();clearPermission();retirePendingSign();
     session?.revoke();
     session = null;
   });
 
   effect(() => {
     if (browserUsable()) return;
-    signLifetime.retire();
+    // Retire the native session synchronously, even if foreground resumes
+    // before the next microtask. UI teardown never restores old authority.
+    signLifetime.retire();session?.revoke();session=null;
+    const oldNotification=pendingNotification(),oldPermission=pendingPermission(),oldSign=pendingSign();
     queueMicrotask(() => {
-      if (disposed || browserUsable()) return;
-      session?.reset();
-      retirePendingSign();
+      if(disposed)return;
+      if(pendingNotification()===oldNotification)notificationOwner.retire();
+      if(pendingPermission()===oldPermission)clearPermission();
+      if(pendingSign()===oldSign)retirePendingSign();
+      if(!session)connectedFlag.set(false);
     });
   });
 
@@ -1049,14 +1006,27 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   });
   const displayOrigin = computed(() => strictOrigin || launchUrl);
 
-  const sendReply = (response: BridgeResponse) => {
-    if (!webViewRef) return;
-    webViewRef.injectJavaScript(buildBridgeReplyJs(response));
+  const sendReply = (response: BridgeResponse,target:TrustedDappMessage) => {
+    if(!browserUsable())return;
+    replyTrustedDappMessage(target,response);
+  };
+  const startSign = (request:PendingSignUi) => {
+    if(signTimer!==undefined)clearTimeout(signTimer);
+    pendingSign.set(request);
+    const expire=()=>{
+      if(pendingSign()!==request)return;
+      const remaining=request.deadline-performance.now();
+      if(remaining>0&&targetLive(request.target)){signTimer=setTimeout(expire,remaining);return;}
+      const reply=session?.finishSign({status:"failed",error:"request-expired"});
+      if(reply)sendReply(reply,request.target);
+      retirePendingSign();bridgeStatus.set(t("dapps.signMessage.expired"));
+    };
+    expire();
   };
 
   const ensureSession = () => {
     const sel = buildDappSelection(selectionRevision);
-    if (!sel || !strictOrigin) {
+    if (!nativeTransport || !sel || !strictOrigin) {
       session = null;
       return null;
     }
@@ -1070,25 +1040,33 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
       initial: sel,
       current: () => buildDappSelection(selectionRevision),
       persistedAllowed: () => isDappOriginGranted(strictOrigin),
-      persistedNotificationAllowed: () => false,
+      persistedNotificationAllowed: () => isDappOriginGranted(strictOrigin),
+      notificationNow: nativeTransport.notification?.now,
     });
     return session;
   };
 
   // Initialize session on mount and recreate if wallet or network changes (no signal writes inside effect)
   let lastWalletKey = JSON.stringify([network(), selectedWallet()?.name, selectedWallet()?.address, activeHorizonUrl()]);
+  let lastRememberedGrant=isDappOriginGranted(strictOrigin);
   ensureSession();
   effect(() => {
     const w = selectedWallet();
     const net = network();
     const key = JSON.stringify([net, w?.name, w?.address, activeHorizonUrl()]);
-    if (key !== lastWalletKey) {
+    const remembered=isDappOriginGranted(strictOrigin),revoked=lastRememberedGrant&&!remembered;
+    lastRememberedGrant=remembered;
+    if (key !== lastWalletKey || revoked) {
       selectionRevision += 1;
       lastWalletKey = key;
       signLifetime.retire();
-      const retired = pendingSign();
+      const retired=pendingSign(),oldNotification=pendingNotification(),oldPermission=pendingPermission();
       queueMicrotask(() => {
-        if (!disposed && pendingSign() === retired) retirePendingSign();
+        if(disposed)return;
+        if(pendingSign()===retired)retirePendingSign();
+        if(pendingNotification()===oldNotification)notificationOwner.retire();
+        if(pendingPermission()===oldPermission)clearPermission();
+        connectedFlag.set(Boolean(session?.isReadConnected()));
       });
       session?.revoke();
       session = null;
@@ -1096,19 +1074,32 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     }
   });
 
-  const handleDecision = (decision: BridgeDecision) => {
-    if (decision.kind === "drop") return;
+  const handleDecision = (decision: BridgeDecision,target:TrustedDappMessage) => {
+    if (decision.kind === "drop" || !targetLive(target)) return;
+    if(decision.kind==="notification"){
+      const currentSession=session;
+      notificationOwner.receive(decision,{
+        origin:target.origin,
+        isCurrent:()=>browserUsable()&&targetLive(target)&&session===currentSession&&currentUrl()!==""&&extractStrictHttpsOrigin(currentUrl())===target.origin&&Boolean(currentSession?.isLive()),
+        allowed:()=>Boolean(currentSession?.notificationAllowed()),
+        reply:response=>{replyTrustedDappMessage(target,response);},
+      });
+      return;
+    }
     if (decision.kind === "respond") {
-      sendReply(decision.response);
+      sendReply(decision.response,target);
       if (session) connectedFlag.set(session.isReadConnected());
       return;
     }
     if (decision.kind === "permission") {
-      pendingPermission.set({
-        revision: selectionRevision,
-        messageId: decision.messageId,
-        origin: decision.origin,
-      });
+      const permission={revision:selectionRevision,messageId:decision.messageId,origin:decision.origin,target};
+      clearPermission();pendingPermission.set(permission);
+      const expire=()=>{
+        if(pendingPermission()!==permission)return;
+        const remaining=target.deadlineMonotonicMs-performance.now();
+        if(remaining>0&&targetLive(target)){permissionTimer=setTimeout(expire,remaining);return;}
+        session?.resolvePermission(false);clearPermission();
+      };expire();
       return;
     }
     if (decision.kind === "sign-transaction") {
@@ -1120,7 +1111,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
       try {
         const info = inspectExternalXdr(decision.transactionXdrBase64);
         const request: PendingSignUi = {
-          kind: "transaction",
+          kind: "transaction",target,deadline:Math.min(target.deadlineMonotonicMs,performance.now()+120_000),
           origin: decision.origin,
           messageId: decision.messageId,
           transactionXdr: decision.transactionXdrBase64,
@@ -1134,7 +1125,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
             operationSummaries: (info.operationDetails ?? []).map((d) => d.summary),
           },
         };
-        pendingSign.set(request);
+        startSign(request);
         const { stillCurrent } = captureSigning(request);
         void prepareDappTxReview(decision.transactionXdrBase64, decision.origin).then((pkt) => {
           if (!stillCurrent()) return;
@@ -1158,7 +1149,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         });
       } catch (err) {
         const reply = session?.finishSign({ status: "failed", error: "invalid-transaction" });
-        if (reply) sendReply(reply);
+        if (reply) sendReply(reply,target);
         bridgeStatus.set(t("dapps.invalidTx", { message: err instanceof Error ? err.message : String(err) }));
       }
       return;
@@ -1166,8 +1157,8 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     if (decision.kind === "sign-message") {
       signError.set(null);
       dappPasscode.set("");
-      pendingSign.set({
-        kind: "message",
+      startSign({
+        kind: "message",target,deadline:target.deadlineMonotonicMs,
         origin: decision.origin,
         message: decision.message,
         encoding: decision.encoding,
@@ -1188,8 +1179,8 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
       }
       try {
         const authInfo = inspectAuthEntryXdr(decision.preimage);
-        pendingSign.set({
-          kind: "authorization",
+        startSign({
+          kind: "authorization",target,deadline:Math.min(target.deadlineMonotonicMs,performance.now()+120_000),
           origin: decision.origin,
           authEntryXdr: decision.preimage,
           authDecoded: {
@@ -1202,23 +1193,26 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         });
       } catch (err) {
         const reply = session?.finishSign({ status: "failed", error: "invalid-authorization" });
-        if (reply) sendReply(reply);
+        if (reply) sendReply(reply,target);
         bridgeStatus.set(t("dapps.invalidAuth", { message: err instanceof Error ? err.message : String(err) }));
       }
       return;
     }
-    // Cleanly decline unsupported advanced requests so the dApp never hangs waiting for a reply
-    const reply = session?.finishSign({ status: "declined" });
-    if (reply) sendReply(reply);
+    // No mutation for advanced requests lacking the reviewed domain adapter.
+    // A native-proven document gets the reference typed asset error; legacy
+    // untrusted WebView messages cannot reach this branch or receive a reply.
+    const reply = session?.finishSign({ status: "failed", error: "asset-failed" });
+    if (reply) sendReply(reply,target);
   };
 
-  const handleWebViewMessage = (raw: string) => {
-    if (!browserUsable()) return;
-    const s = ensureSession();
-    if (!s) return;
-    const msgUrl = currentUrl() || launchUrl;
-    const decision = s.receive(raw, msgUrl);
-    handleDecision(decision);
+  const handleWebViewMessage = (event: unknown) => {
+    if (!browserUsable() || navLoading()) return;
+    const origin=extractStrictHttpsOrigin(currentUrl());
+    if(!origin||origin!==strictOrigin)return;
+    const target=readTrustedDappMessage(nativeTransport,event,origin);
+    if(!target)return;
+    const s=ensureSession();if(!s)return;
+    handleDecision(s.receive(target.raw,target.origin),target);
   };
 
   const updateNav = (e: WebViewNavigation) => {
@@ -1236,7 +1230,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
 
   const navigateBrowser = (action: "back" | "forward" | "reload") => {
     if (!webViewRef) return;
-    retirePendingSign();
+    notificationOwner.retire();clearPermission();retirePendingSign();
     session?.reset();
     if (action === "back") webViewRef.goBack();
     if (action === "forward") webViewRef.goForward();
@@ -1247,8 +1241,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     clearChrome();
     session?.revoke();
     session = null;
-    pendingPermission.set(null);
-    retirePendingSign();
+    notificationOwner.retire();clearPermission();retirePendingSign();
     menuOpen.set(false);
     const ret = fexReturnTab();
     fexReturnTab.set(null);
@@ -1273,10 +1266,12 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           handleRejectSign();
           return true;
         }
+        if(pendingNotification()){notificationOwner.answer(pendingNotification()!,false);return true;}
         if (pendingPermission()) {
+          const perm=pendingPermission()!;
           const dec = session?.resolvePermission(false);
-          if (dec && dec.kind === "respond") sendReply(dec.response);
-          pendingPermission.set(null);
+          if (dec && dec.kind === "respond") sendReply(dec.response,perm.target);
+          clearPermission();
           return true;
         }
         if (accountPickerOpen()) {
@@ -1304,8 +1299,8 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
 
   const allowPermission = (persist: boolean) => {
     const perm = pendingPermission();
-    pendingPermission.set(null);
-    if (!perm || !session || !session.isLive() || perm.revision !== selectionRevision ||
+    clearPermission();
+    if (!perm || !browserUsable() || !targetLive(perm.target) || !session || !session.isLive() || perm.revision !== selectionRevision ||
         perm.origin !== extractStrictHttpsOrigin(currentUrl())) return;
     // Resolve the live request before touching durable permissions. A reset/closed
     // session or an old sheet must never grant the newly selected wallet access.
@@ -1318,15 +1313,15 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     }
     if (persist && !grantDapp(perm.origin)) {
       session.disconnectAccess();
-      sendReply({source: "FREIGHTER_EXTERNAL_MSG_RESPONSE", messagedId: perm.messageId, error: "permission-not-saved"});
-    } else sendReply(decision.response);
+      sendReply({source: "FREIGHTER_EXTERNAL_MSG_RESPONSE", messagedId: perm.messageId, error: "permission-not-saved"},perm.target);
+    } else sendReply(decision.response,perm.target);
     connectedFlag.set(session.isReadConnected());
   };
 
   const handleRejectPermission = () => {
-    const dec = session?.resolvePermission(false);
-    pendingPermission.set(null);
-    if (dec && dec.kind === "respond") sendReply(dec.response);
+    const perm=pendingPermission();const dec = session?.resolvePermission(false);
+    clearPermission();
+    if (perm && dec && dec.kind === "respond") sendReply(dec.response,perm.target);
     if (session) connectedFlag.set(session.isReadConnected());
   };
 
@@ -1429,7 +1424,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   };
 
   const handleDisconnect = () => {
-    retirePendingSign();
+    notificationOwner.retire();clearPermission();retirePendingSign();
     session?.disconnectAccess();
     if (strictOrigin) revokeDapp(strictOrigin);
     connectedFlag.set(false);
@@ -1563,11 +1558,10 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           injectedJavaScriptBeforeContentLoaded={FREIGHTER_BRIDGE_JS}
           injectedJavaScript={FREIGHTER_BRIDGE_JS}
           onLoadStart={(e) => {
-            retirePendingSign();
+            notificationOwner.retire();clearPermission();retirePendingSign();
             clearChrome();
             navLoading.set(true);
             updateNav(e);
-            pendingPermission.set(null);
             session?.reset();
             if (extractStrictHttpsOrigin(e.url)) {
               webViewRef?.injectJavaScript(FREIGHTER_BRIDGE_JS);
@@ -1579,21 +1573,22 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
             if (extractStrictHttpsOrigin(e.url)) {
               webViewRef?.injectJavaScript(FREIGHTER_BRIDGE_JS);
               void sampleChrome(e.url);
+              if(extractStrictHttpsOrigin(e.url)===strictOrigin)void recordRecentDapp(e.url);
             }
           }}
           onNavigationStateChange={(e) => {
             const urlChanged = Boolean(e.url) && currentUrl() !== e.url;
             if (urlChanged) {
-              retirePendingSign();
+              notificationOwner.retire();clearPermission();retirePendingSign();
               session?.reset();
               clearChrome();
             }
             updateNav(e);
             if (urlChanged && !e.loading && !navLoading()) void sampleChrome(e.url);
           }}
-          onMessage={(e) => handleWebViewMessage(e.data)}
+          onMessage={handleWebViewMessage}
           onError={(e) => {
-            retirePendingSign();
+            notificationOwner.retire();clearPermission();retirePendingSign();
             session?.reset();
             clearChrome();
             navLoading.set(false);
@@ -1920,6 +1915,16 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
             </View>
           )}
         </If>
+      </BottomSheet>
+
+      <BottomSheet open={pendingNotification()!==null} title={t("dapps.notification.title")} onClose={()=>{const request=pendingNotification();if(request)notificationOwner.answer(request,false);}}>
+        <If when={pendingNotification()}>{request=><View style={{gap:12}}>
+          <Text style={{color:appTheme().colors.textPrimary}}>{request().origin}</Text>
+          <Text style={{color:appTheme().colors.textPrimary}}>{request().title}</Text>
+          <Text style={{color:appTheme().colors.textSecondary}}>{request().body}</Text>
+          <FresnicaButton label={t("dapps.notification.allow")} onPress={()=>notificationOwner.answer(request(),true)}/>
+          <FresnicaButton label={t("common.cancel")} variant="secondary" onPress={()=>notificationOwner.answer(request(),false)}/>
+        </View>}</If>
       </BottomSheet>
 
       {/* Official-style DappSignSheet */}

@@ -1,157 +1,249 @@
-// Phase 2 P2-8: OS-level deep link router for `web+stellar:`, `fresnica:`, and `wc:` URIs.
-import { signal, UrlScheme } from "nsh";
+// NSH adapter of dd4227b7 startRequestDeepLinkIntake / requestDeepLinkRouting.
+// One session-only request, exact capture scope, bounded lifetime, explicit payer selection.
+import { lifecycle, signal, UrlScheme } from "nsh";
 import { WALLET_CONNECT_ENABLED, isWalletConnectUri } from "../core/walletConnectPolicy";
 import { t } from "../i18n";
+import { activeTab, dappsStack, homeStack, settingsStack, navigateToAcceptedRequest } from "./navigation";
 import {
-  activeTab,
-  dappsStack,
-  homeStack,
-  sendPrefillUri,
-  settingsStack,
-} from "./navigation";
-import {
-  errorBanner,
-  getBridge,
-  network,
-  parseSep7Uri,
-  selectedWallet,
-  sessionLocked,
-  statusBanner,
+  activeHorizonUrl, checkRequestPayer, errorBanner, getBridge, network, selectedWallet,
+  selectWallet, sessionLocked, statusBanner, visibleWallets, walletSigningEpoch,
 } from "./wallet";
+import type { ParsedSep7Uri, WalletSummary } from "../types";
 
-export type IncomingTxRequest = {
-  xdr: string;
-  network?: "mainnet" | "testnet";
-  originDomain?: string;
-  message?: string;
-};
+export type RequestBlockedReason = "invalid"|"unsupported"|"network-mismatch"|"no-account"|"account-ineligible"|"lookup-failed";
+type CaptureScope = Readonly<{network:string;wallet:string|null;address:string|null;endpoint:string}>;
+type Deadline = Readonly<{wall:number;mono:number}>;
+type Capture = Readonly<{raw:string;scope:CaptureScope;deadline:Deadline;carrier:"link"|"scan";
+  intent?:ParsedSep7Uri;blocked?:RequestBlockedReason;route?:string;pair?:true}>;
+type Presented = Readonly<{capture:Capture;epoch:number;id:number}>;
+type Selection =
+  | Readonly<{kind:"checking"}>
+  | Readonly<{kind:"blocked";reason:RequestBlockedReason}>
+  | Readonly<{kind:"ready";payers:readonly WalletSummary[];incomplete:boolean}>;
+export const pendingRequest = signal<Presented|null>(null);
+export const requestSelection = signal<Selection>({kind:"checking"});
+export const requestChoosing = signal(false);
+export const pendingWcPairUri = signal<string|null>(null);
 
-export const pendingDeepLinkTx = signal<IncomingTxRequest | null>(null);
-export const pendingWcPairUri = signal<string | null>(null);
+const ALLOWED_FRESNICA_ROUTES = new Set(["send","receive","swap","dapps","settings","home","activity"]);
+const CAPTURE_TTL_MS=60_000;
+const MAX_URL=8192;
+let queued:Capture|null=null;
+let timer:ReturnType<typeof setTimeout>|null=null;
+let listenerStop:(()=>void)|null=null;
+let serial=0;
+let attempt=0;
+let selectedForRequest=false;
 
-const ALLOWED_FRESNICA_ROUTES = new Set(["send", "receive", "swap", "dapps", "settings", "home", "activity"]);
-let queuedUrls: string[] = [];
-let listenerStop: (() => void) | null = null;
+export function captureScope():CaptureScope {
+  const wallet=selectedWallet();
+  return {network:network(),wallet:wallet?.name??null,address:wallet?.address??null,endpoint:activeHorizonUrl()};
+}
+export function sameCaptureScope(a:CaptureScope,b:CaptureScope):boolean {
+  return a.network===b.network&&a.wallet===b.wallet&&a.address===b.address&&a.endpoint===b.endpoint;
+}
+export function validCaptureDeadline(d:Deadline,wall:number,mono:number):boolean {
+  return wall<d.wall && mono<d.mono;
+}
+const liveDeadline=(capture:Capture)=>validCaptureDeadline(capture.deadline,Date.now(),performance.now());
+const unlocked=()=>!sessionLocked()&&lifecycle()==="active";
+const captureCurrent=(capture:Capture)=>liveDeadline(capture)&&sameCaptureScope(capture.scope,captureScope());
+function current(request:Presented):boolean {
+  return pendingRequest()===request && unlocked() && captureCurrent(request.capture) && request.epoch===walletSigningEpoch();
+}
+function clearTimer(){if(timer!==null)clearTimeout(timer);timer=null;}
+function retirePresentation(){
+  ++attempt;
+  pendingRequest.set(null);
+  requestChoosing.set(false);
+  requestSelection.set({kind:"checking"});
+}
+export function dismissDeepLinkRequest(){
+  retirePresentation();
+  queued=null;
+  clearTimer();
+}
+function scheduleExpiry(capture:Capture){
+  clearTimer();
+  timer=setTimeout(()=>{
+    if(queued===capture)queued=null;
+    if(pendingRequest()?.capture===capture)retirePresentation();
+    timer=null;
+  },Math.max(0,Math.min(capture.deadline.wall-Date.now(),capture.deadline.mono-performance.now())));
+}
+function blockedReason(error:unknown):RequestBlockedReason{
+  const msg=String(error);
+  return msg.includes("request-network-mismatch")?"network-mismatch":
+    msg.includes("request-unsupported")?"unsupported":"invalid";
+}
+function makeCapture(raw:string,carrier:"link"|"scan"):Capture|null {
+  if(!raw || raw.length>MAX_URL || /[\u0000-\u001f\u007f]/.test(raw))return null;
+  const scope=captureScope(),deadline={wall:Date.now()+CAPTURE_TTL_MS,mono:performance.now()+CAPTURE_TTL_MS};
+  const base={raw,scope,deadline,carrier};
+  if(isWalletConnectUri(raw)){
+    if(!WALLET_CONNECT_ENABLED)return null;
+    // Validate actual pairing URI syntax before retaining secret-bearing URI
+    // in memory; never persist/log it.
+    try{getBridge().wcParseUri(raw);}catch{return null;}
+    return {...base,pair:true};
+  }
+  if(/^web\+stellar:/i.test(raw)||carrier==="scan"){
+    if(/^web\+stellar:tx(?:\?|$)/i.test(raw))return {...base,raw:"",blocked:"unsupported"};
+    try{
+      const parsed=JSON.parse(getBridge().parseSep7Uri(raw)) as ParsedSep7Uri;
+      if(parsed.kind==="address"&&carrier==="scan"){
+        return {...base,intent:{kind:"pay",asset:"XLM",network:network(),networkPassphrase:network()==="mainnet"?
+          "Public Global Stellar Network ; September 2015":"Test SDF Network ; September 2015",destination:parsed.destination}};
+      }
+      if(parsed.kind!=="pay")return {...base,raw:"",blocked:"unsupported"};
+      if(parsed.network!==scope.network)return {...base,raw:"",blocked:"network-mismatch"};
+      return {...base,intent:Object.freeze(parsed)};
+    }catch(error){
+      // Failed or sensitive raw input must not survive parsing, even while locked.
+      return {...base,raw:"",blocked:blockedReason(error)};
+    }
+  }
+  if(raw.toLowerCase().startsWith("fresnica://")){
+    const route=raw.slice("fresnica://".length).toLowerCase();
+    if(ALLOWED_FRESNICA_ROUTES.has(route))return {...base,route};
+  }
+  return null;
+}
 
-/** Bring the proposal review into view without granting access. */
-export function showWalletConnectApprovalRoute(): void {
+export function showWalletConnectApprovalRoute():void{
   dappsStack.popToRoot();
   activeTab.set("dapps");
 }
-
-/** Processes a single untrusted OS link (`web+stellar:`, `wc:`, `fresnica://`). */
-export function handleIncomingDeepLink(rawUrl: string): boolean {
-  const url = (rawUrl || "").trim();
-  if (!url) return false;
-  if (isWalletConnectUri(url) && !WALLET_CONNECT_ENABLED) {
-    // Never store a disabled pairing URI, including while the wallet is locked.
-    if (!sessionLocked()) errorBanner.set(t("deeplink.unsupported"));
+async function resolvePayers(request:Presented){
+  const myAttempt=++attempt;
+  const live=()=>myAttempt===attempt&&current(request);
+  if(!live())return;
+  const intent=request.capture.intent;
+  if(!intent)return;
+  requestSelection.set({kind:"checking"});
+  const candidates=visibleWallets().filter(w=>w.network===intent.network&&!w.hidden);
+  if(!candidates.length){if(live())requestSelection.set({kind:"blocked",reason:"no-account"});return;}
+  const payers:WalletSummary[]=[];
+  let incomplete=false;
+  // Verbatim original policy: ordered sequential reads, stop when the request
+  // retires, classify unavailable RPC separately from ineligible account.
+  for(const w of candidates){
+    if(!live())return;
+    if(!w.protected)continue;
+    const result=await checkRequestPayer(w,intent,live).catch(()=>"lookup-failed" as const);
+    if(!live())return;
+    if(result==="eligible")payers.push(w);
+    else if(result==="lookup-failed")incomplete=true;
+  }
+  if(!live())return;
+  requestSelection.set(payers.length?{kind:"ready",payers,incomplete}:{kind:"blocked",reason:incomplete?"lookup-failed":"account-ineligible"});
+}
+export function retryDeepLinkRequest(){
+  const request=pendingRequest();
+  if(request&&current(request)&&!requestChoosing())void resolvePayers(request);
+}
+export async function chooseDeepLinkPayer(payer:WalletSummary){
+  const request=pendingRequest(),selection=requestSelection();
+  if(!request||!current(request)||selection.kind!=="ready"||requestChoosing()||
+    !selection.payers.some(w=>w.name===payer.name&&w.address===payer.address))return;
+  const intent=request.capture.intent;
+  if(!intent)return;
+  const myAttempt=++attempt;
+  const live=()=>myAttempt===attempt&&current(request);
+  requestChoosing.set(true);
+  try{
+    const exact=()=>visibleWallets().find(w=>w.name===payer.name&&w.address===payer.address&&w.network===payer.network&&w.protected&&!w.hidden);
+    const candidate=exact();
+    if(!candidate){if(live())requestSelection.set({kind:"blocked",reason:"account-ineligible"});return;}
+    const outcome=await checkRequestPayer(candidate,intent,live).catch(()=>"lookup-failed" as const);
+    if(!live())return;
+    if(outcome!=="eligible"||!exact()){
+      requestSelection.set({kind:"blocked",reason:outcome==="lookup-failed"?outcome:"account-ineligible"});return;
+    }
+    // Only this explicit click + successful live recheck can change selection.
+    // Selecting retires old ledger tickets. The accepted one-shot form payload
+    // is bound to the newly selected exact account, never a signing capability.
+    selectedForRequest=true;
+    try{
+      selectWallet(candidate.name);
+      if(!unlocked()||network()!==candidate.network||selectedWallet()?.name!==candidate.name||
+        selectedWallet()?.address!==candidate.address||!liveDeadline(request.capture))return;
+      navigateToAcceptedRequest(intent,candidate,request.capture.deadline,walletSigningEpoch());
+      dismissDeepLinkRequest();
+    }finally{selectedForRequest=false;}
+  }finally{
+    if(pendingRequest()===request&&myAttempt===attempt)requestChoosing.set(false);
+  }
+}
+function present(capture:Capture):boolean{
+  if(!unlocked()||!captureCurrent(capture))return false;
+  queued=null;
+  if(capture.pair){
+    dismissDeepLinkRequest();pendingWcPairUri.set(capture.raw);showWalletConnectApprovalRoute();return true;
+  }
+  if(capture.route){
+    dismissDeepLinkRequest();
+    const path=capture.route;
+    if(path==="send"||path==="receive"||path==="swap"){
+      if(selectedWallet()){
+        activeTab.set("home");
+        homeStack.setRoutes(["home",path==="send"?"send-form":path==="receive"?"request":"swap"]);
+      }
+    }else if(path==="settings"){
+      activeTab.set("settings");settingsStack.popToRoot();
+    }else activeTab.set(path==="home"?"home":path==="activity"?"activity":"dapps");
+    return true;
+  }
+  const request={capture,epoch:walletSigningEpoch(),id:++serial};
+  pendingRequest.set(request);
+  scheduleExpiry(capture);
+  if(capture.blocked)requestSelection.set({kind:"blocked",reason:capture.blocked});
+  else void resolvePayers(request);
+  return true;
+}
+function handle(rawUrl:string,carrier:"link"|"scan"):boolean{
+  const raw=(rawUrl||"").trim();
+  if(!raw)return false;
+  const existing=pendingRequest();
+  if((existing?.capture.raw===raw&&current(existing))||
+    (queued?.raw===raw&&captureCurrent(queued)))return true;
+  const capture=makeCapture(raw,carrier);
+  dismissDeepLinkRequest();
+  if(!capture){
+    if(unlocked())errorBanner.set(t("deeplink.unsupported"));
     return false;
   }
-
-  // Defer sensitive routing while locked so cold-start/background links never leak before unlock
-  if (sessionLocked()) {
-    if (queuedUrls.length < 16) queuedUrls.push(url);
-    statusBanner.set(t("deeplink.queuedLocked"));
+  if(!unlocked()){
+    queued=capture; scheduleExpiry(capture);
     return true;
   }
-
-  const lower = url.toLowerCase();
-  if (isWalletConnectUri(url)) {
-    pendingWcPairUri.set(url);
-    showWalletConnectApprovalRoute();
-    return true;
-  }
-
-  if (lower.startsWith("web+stellar:pay?") || lower.startsWith("web+stellar:tx?")) {
-    try {
-      const parsed = (lower.startsWith("web+stellar:pay?") ? parseSep7Uri(url) : JSON.parse(getBridge().parseSep7Uri(url))) as {
-        kind: "pay" | "tx" | "address";
-        xdr?: string;
-        network?: "mainnet" | "testnet";
-        originDomain?: string;
-        message?: string;
-      };
-      if (parsed.kind === "pay") {
-        // A valid payment must never route an ineligible payer to a payment draft.
-        if (!selectedWallet()?.protected || selectedWallet()?.hidden) {
-          errorBanner.set(t("request.deepLink.blocked.account-ineligible"));
-          return true;
-        }
-        sendPrefillUri.set(url);
-        activeTab.set("home");
-        homeStack.setRoutes(["home", "send-form"]);
-        return true;
-      }
-      if (parsed.kind === "tx" && parsed.xdr) {
-        if (!selectedWallet()) {
-          errorBanner.set(t("wallet.errNoWallet"));
-          return true;
-        }
-        pendingDeepLinkTx.set({
-          xdr: parsed.xdr,
-          network: parsed.network ?? network(),
-          originDomain: parsed.originDomain,
-          message: parsed.message,
-        });
-        activeTab.set("dapps");
-        return true;
-      }
-    } catch (err) {
-      errorBanner.set(err instanceof Error ? err.message : String(err));
-      return true;
-    }
-  }
-
-  if (lower.startsWith("fresnica://")) {
-    const path = url.slice("fresnica://".length).split(/[/?#]/)[0]?.toLowerCase() ?? "";
-    if (!ALLOWED_FRESNICA_ROUTES.has(path)) {
-      errorBanner.set(t("deeplink.unsupported"));
-      return false;
-    }
-    if (path === "send" || path === "receive" || path === "swap") {
-      if (selectedWallet()) {
-        activeTab.set("home");
-        homeStack.setRoutes(["home", path === "send" ? "send-form" : path === "receive" ? "request" : "swap"]);
-      }
-      return true;
-    }
-    if (path === "settings") {
-      activeTab.set("settings");
-      settingsStack.popToRoot();
-      return true;
-    }
-    activeTab.set(path === "home" ? "home" : path === "activity" ? "activity" : "dapps");
-    return true;
-  }
-
-  errorBanner.set(t("deeplink.unsupported"));
-  return false;
+  return present(capture);
 }
+export function handleIncomingDeepLink(rawUrl:string):boolean{return handle(rawUrl,"link");}
+export function handleScannedRequest(raw:string):boolean{return handle(raw,"scan");}
 
-/** Drains any deeplinks that arrived while the wallet was locked. */
-export function flushQueuedDeepLinks(): void {
-  if (sessionLocked() || queuedUrls.length === 0) return;
-  const batch = queuedUrls;
-  queuedUrls = [];
-  for (const u of batch) {
-    handleIncomingDeepLink(u);
-  }
+export function flushQueuedDeepLinks():void{
+  if(!unlocked()||!queued)return;
+  const capture=queued;queued=null;
+  if(captureCurrent(capture))present(capture);
+  else clearTimer();
 }
-
-/** Starts listening for OS `UrlScheme` events (idempotent). */
-export function initDeepLinkListener(): () => void {
-  if (listenerStop) return listenerStop;
-  const initial = UrlScheme.url();
-  if (initial) {
-    handleIncomingDeepLink(initial);
-  }
-  const stop = UrlScheme.on("open", (ev) => {
-    handleIncomingDeepLink(ev.url);
-  });
-  listenerStop = () => {
-    stop();
-    listenerStop = null;
+export function syncDeepLinkLifecycle():void{
+  if(selectedForRequest)return;
+  if(queued&&!captureCurrent(queued)){queued=null;clearTimer();}
+  const request=pendingRequest();
+  if(request&&!current(request)){retirePresentation();clearTimer();}
+  flushQueuedDeepLinks();
+}
+export function initDeepLinkListener():()=>void{
+  if(listenerStop)return listenerStop;
+  let warm=false;
+  const stop=UrlScheme.on("open",ev=>{warm=true;handleIncomingDeepLink(ev.url);});
+  // Listen before asking for initial URL: a newer warm delivery wins.
+  const initial=UrlScheme.url();
+  if(!warm&&initial)handleIncomingDeepLink(initial);
+  listenerStop=()=>{
+    stop();listenerStop=null;dismissDeepLinkRequest();pendingWcPairUri.set(null);
   };
   return listenerStop;
 }
