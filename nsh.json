@@ -156,6 +156,9 @@
       "git": "https://github.com/Fresnica/fresnica-ui-nsh.git",
       "tag": "v1.3.0",
       "version": "^1.3.0"
+    },
+    "nsh-trusted-webview": {
+      "path": "ext/nsh-trusted-webview"
     }
   },
   "theme": {

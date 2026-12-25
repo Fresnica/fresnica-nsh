@@ -30,3 +30,18 @@ Primary platform references:
 - https://developer.android.com/reference/androidx/webkit/JavaScriptReplyProxy
 - https://developer.apple.com/documentation/webkit/wkframeinfo
 - https://developer.apple.com/documentation/webkit/wkscriptmessagehandlerwithreply
+
+## Android implementation status (`ext/nsh-trusted-webview`)
+
+- Standalone native view extension: `ext/nsh-trusted-webview` (`<TrustedWebView>` + `TrustedWebViewNative`, registered in `nsh.json` and `nsh.lock`).
+- Pinned AndroidX WebKit artifact: `ext/nsh-trusted-webview/android/webkit-1.14.0.aar` (SHA-256 `265604786ea1c9679e3f860f7f13072375c141f46db9092ed8ef5ecd599a516d`), packaged into APK `classes2.dex` alongside `nsh-trusted-webview.aar` (verified via `dexdump`).
+- Runtime channel: checks `WebViewFeature.WEB_MESSAGE_LISTENER`, registers `WebViewCompat.addWebMessageListener` and `WebViewCompat.addDocumentStartJavaScript` scoped to exact canonical HTTPS `allowedOrigin` (`Collections.singleton(origin)`), validates native `isMainFrame == true` and `sourceOrigin` in Java, stores bounded (`MAX_LEASES = 128`) one-shot `JavaScriptReplyProxy` leases bound to `(viewId, documentGeneration, origin)`, retires all leases on main-document navigation/reload/renderer-loss/teardown, and uses `SystemClock.elapsedRealtime()` for monotonic timestamps. Never falls back to `addJavascriptInterface` or `evaluateJavascript` for replies.
+- Verified APK: `.nsh/out/Fresnica.apk` (`arm64-v8a` + `x86_64`, SHA-256 `2a6fbc5b34312c918d123234f80d53b63b8d532abc89a3736e8d6903b75b04f6`, `apksigner` v2+v3 verified, `zipalign -c -P 16` passed).
+- Android 35 live verification (`emulator-5554`, `https://mainnet.blend.capital` via `Varial` / Freighter protocol):
+  - `WEB_MESSAGE_LISTENER=true`, `DOCUMENT_START_SCRIPT=true`, exact origin bound (`https://mainnet.blend.capital`).
+  - `trustedMessage accepted` (`leaseId=v1:g7:n1`) -> Fresnica native explicit consent sheet (`Allow once` / `Allow always`) -> `trustedReply delivered` (`v1:g7:n1`, `v1:g7:n2`) -> Blend connected and displayed `GDTH...ZEQL`, browser menu showed `Connected` / `Disconnect`.
+  - Reload incremented document generation (`gen=7` -> `gen=10`), retired prior leases, and issued fresh lease `v1:g10:n3` cleanly with `0` crashes and `0` NSH errors.
+- Still `Pending` (not closed by Android emulator proof alone):
+  - iOS native `WKScriptMessageHandlerWithReply` extension + iOS device acceptance.
+  - Android device/WebView provider matrix without `WEB_MESSAGE_LISTENER` (fail-closed read-only navigation verification on older WebView).
+  - Physical 16 KB page-size Android device & hardware biometric prompt verification.

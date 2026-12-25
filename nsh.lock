@@ -63,6 +63,12 @@
         "nsh-secure-storage/memory": "tsx/memory.ts",
         "nsh-secure-storage/rust": "tsx/rust.ts"
       }
+    },
+    {
+      "name": "nsh-trusted-webview",
+      "version": "0.1.0",
+      "path": "ext/nsh-trusted-webview",
+      "module": "nsh-trusted-webview"
     }
   ]
 }

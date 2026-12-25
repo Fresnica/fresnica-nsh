@@ -23,6 +23,7 @@ import { createDappBackNavigation } from "../core/dappBackNavigation";
 import { createDappSigningLifetime } from "../core/dappSigningLifetime";
 import { createDappNotificationOwner, type NotificationReview } from "../core/dappNotificationOwner";
 import { getNativeTrustedDappTransport, readTrustedDappMessage, replyTrustedDappMessage, type TrustedDappMessage } from "../core/dappTrustedTransport";
+import { TrustedWebView, TrustedWebViewNative } from "nsh-trusted-webview";
 import {
   DAPP_BROWSER_BACKGROUND_SAMPLE,
   dappBrowserNetworkDot,
@@ -974,6 +975,17 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   const clearPermission=()=>{if(permissionTimer!==undefined)clearTimeout(permissionTimer);permissionTimer=undefined;pendingPermission.set(null);};
 
   let webViewRef: WebViewRef | null = null;
+  let trustedViewId: number | null = null;
+  const useTrustedWebView = Boolean(nativeTransport);
+  const retireNativeView = () => {
+    if (trustedViewId !== null) {
+      try {
+        TrustedWebViewNative.retire(trustedViewId);
+      } catch {
+        // Ignore if native view already torn down
+      }
+    }
+  };
   let appearanceRequest = 0;
   const clearChrome = () => {
     appearanceRequest++;
@@ -1043,9 +1055,10 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   const captureSigning = (req: PendingSignUi) => {
     const signingSession = session;
     const view = webViewRef;
+    const tView = trustedViewId;
     const url = currentUrl();
     const stillCurrent = signLifetime.capture(() => browserUsable() && pendingSign() === req && targetLive(req.target) && req.deadline>performance.now() &&
-      view !== null && webViewRef === view && signingSession !== null && signingSession === session &&
+      (useTrustedWebView ? (tView !== null && trustedViewId === tView) : (view !== null && webViewRef === view)) && signingSession !== null && signingSession === session &&
       currentUrl() === url && extractStrictHttpsOrigin(url) === req.origin &&
       signingSession.isLive() && signingSession.isReadConnected());
     const sendCompletion = (result: Parameters<NonNullable<typeof signingSession>["finishSign"]>[0]) => {
@@ -1058,6 +1071,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
 
   cleanup(() => {
     disposed = true;
+    retireNativeView();
     notificationOwner.retire();clearPermission();retirePendingSign();
     session?.revoke();
     session = null;
@@ -1067,6 +1081,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     if (browserUsable()) return;
     // Retire the native session synchronously, even if foreground resumes
     // before the next microtask. UI teardown never restores old authority.
+    retireNativeView();
     signLifetime.retire();session?.revoke();session=null;
     const oldNotification=pendingNotification(),oldPermission=pendingPermission(),oldSign=pendingSign();
     queueMicrotask(() => {
@@ -1311,6 +1326,14 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   };
 
   const navigateBrowser = (action: "back" | "forward" | "reload") => {
+    if (useTrustedWebView) {
+      if (trustedViewId === null) return;
+      retireNativeView();
+      notificationOwner.retire();clearPermission();retirePendingSign();
+      session?.reset();
+      TrustedWebViewNative.navigate(trustedViewId, action, "");
+      return;
+    }
     if (!webViewRef) return;
     notificationOwner.retire();clearPermission();retirePendingSign();
     session?.reset();
@@ -1320,6 +1343,7 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
   };
 
   const closeBrowser = () => {
+    retireNativeView();
     clearChrome();
     session?.revoke();
     session = null;
@@ -1343,7 +1367,8 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
     }
     try {
       const stopPress = BackHandler.on("press", () => {
-        const action = back.consume(Boolean(webViewRef && canGoBack()), Boolean(webViewRef && canGoForward()));
+        const hasView = useTrustedWebView ? trustedViewId !== null : Boolean(webViewRef);
+        const action = back.consume(Boolean(hasView && canGoBack()), Boolean(hasView && canGoForward()));
         if (pendingSign()) {
           handleRejectSign();
           return true;
@@ -1630,6 +1655,9 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           </View>
         }
       >
+        <If
+          when={useTrustedWebView}
+          else={
         <WebView
           ref={(node) => {
             webViewRef = node;
@@ -1678,6 +1706,60 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
           }}
           style={{ flex: 1 }}
         />
+          }
+        >
+          <TrustedWebView
+            allowedOrigin={strictOrigin}
+            injectedJavaScript={FREIGHTER_BRIDGE_JS}
+            url={launchUrl}
+            onReady={(e) => {
+              trustedViewId = e.viewId;
+            }}
+            onLoadStart={(e) => {
+              trustedViewId = e.viewId;
+              notificationOwner.retire();clearPermission();retirePendingSign();
+              clearChrome();
+              navLoading.set(true);
+              if (e.url) currentUrl.set(e.url);
+              session?.reset();
+            }}
+            onLoadEnd={(e) => {
+              trustedViewId = e.viewId;
+              navLoading.set(false);
+              if (e.url) {
+                currentUrl.set(e.url);
+                if (extractStrictHttpsOrigin(e.url) === strictOrigin) void recordRecentDapp(e.url);
+              }
+            }}
+            onNavigation={(e) => {
+              trustedViewId = e.viewId;
+              const urlChanged = Boolean(e.url) && currentUrl() !== e.url;
+              if (urlChanged) {
+                notificationOwner.retire();clearPermission();retirePendingSign();
+                session?.reset();
+                clearChrome();
+              }
+              navLoading.set(Boolean(e.loading));
+              updateNav({
+                url: e.url,
+                title: e.title,
+                canGoBack: e.canGoBack,
+                canGoForward: e.canGoForward,
+                loading: e.loading,
+              });
+            }}
+            onTrustedMessage={handleWebViewMessage}
+            onError={(e) => {
+              trustedViewId = e.viewId;
+              notificationOwner.retire();clearPermission();retirePendingSign();
+              session?.reset();
+              clearChrome();
+              navLoading.set(false);
+              bridgeStatus.set(t("dapps.webviewError", { code: e.code ?? "err", message: e.message }));
+            }}
+            style={{ flex: 1 }}
+          />
+        </If>
       </If>
 
       {/* Browser Menu Sheet matching ref-mobile */}

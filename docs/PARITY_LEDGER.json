@@ -1,0 +1,3907 @@
+{
+  "schemaVersion": 1,
+  "refRepoPath": "/opt/fresnica/ref-mobile",
+  "refBaselineCommit": "de7dbc40545c5faafd1b5adaba3521ac5230eb35",
+  "totalRefFiles": 649,
+  "summary": {
+    "ADAPTED": 528,
+    "VERBATIM": 18,
+    "RN_HOST_ONLY": 103
+  },
+  "entries": [
+    {
+      "ref": "src/app/App.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/OverlayHost.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/PresentationPreferences.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/SessionGate.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/UiNativeProvider.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/accountSelectionPreferences.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/applicationSession.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/config/appConfig.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/config/index.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/createAppServices.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/createWalletSelectionPreferences.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/diagnostics/SessionLogger.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/installRuntimePolyfills.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/leaseSessionServices.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/ActionsScrollView.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/ActivityStackNavigator.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/AppNavigator.styles.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/AppNavigator.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/AssetDetailsWithFavorites.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/CompleteAccountBackupRoute.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/DAppsStackNavigator.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/HomeStackNavigator.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/MainTabBar.styles.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/MainTabBar.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/MainTabsNavigator.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/SettingsStackNavigator.tsx",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/accountSelection.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/activityHistoryPartition.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/activityIdentityNames.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/bindForegroundAccountSync.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/catalogBrowserLaunch.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/createDappAssetRequest.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/createDappAuthorizationSigner.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/createDappContractTracking.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/createDappTransactionSigner.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/dappNetworkResume.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/foregroundResume.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/homeAssetCategorySession.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/inspectCandidateDappFeeBump.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/lockDestination.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/navigationTypes.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/productRouteStatus.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/productRoutes.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/requestContinueRouting.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/requestScanLifetime.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/sendReviewResume.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/swapCurrentSession.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/navigation/swapSelectionStore.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/network/createServiceSession.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/LedgerReadInvalidationStore.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/LedgerReadRuntime.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/bindNodeAccountEffects.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/createDisplayReadGateway.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/createForegroundAccountSync.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/createNodeReadSession.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/startLedgerReadLifecycle.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/startPostSubmitReadConvergence.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/readModels/startRequestDeepLinkIntake.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/requestDeepLinkRouting.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/resolveBootstrap.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/runtimeState.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/app/sessionLockState.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/sessionLockState.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/app/transaction/TransactionReconciliationCoordinator.ts",
+      "status": "ADAPTED",
+      "target": "App.tsx",
+      "note": "App shell and navigation mapped to App.tsx + src/state/navigation.ts (NSH NavStack)"
+    },
+    {
+      "ref": "src/capabilities/account-sync/AccountEffects.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ledgerRead/AccountEffects.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/account/AccountSignerRepository.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/accountImportFormat.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/accountOrder.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/accountVisibility.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/createNetworkAccountRepository.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/deleteLocalAccount.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/isAccountReadOnly.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/newMnemonicLength.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/pendingMnemonicDraft.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/provisionAccount.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/renameAccount.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/account/walletInvariants.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/account/watchOnlyConversion.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/authorizeAccountProtection.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/authorizeSensitiveSetting.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/newPassphrasePolicy.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/newPassphrasePolicy.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/application-security/recoveryManagement.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/securitySettings.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/systemAuth.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/verifyExistingAppPassphrase.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/application-security/wholeTransactionProtectionGate.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/assets/TokenIcons.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/assets/TokenMetadataCache.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/assets/contractAssets.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/contractAssets.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/assets/safePublicHttpsUrl.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/safePublicHttpsUrl.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/assets/walletAssetIdentity.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/walletAssetIdentity.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/balance/BalanceCacheHydration.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/balance/BalanceCacheRepository.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/balance/BalanceGateway.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/balance/creditBalanceAvailability.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/creditBalanceAvailability.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/balance/loadBalanceSnapshot.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/balance/nativeBalanceBreakdown.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/nativeBalanceBreakdown.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/balance/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/claimable/claimableTiming.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/claimableTiming.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/claimable/claimableTransaction.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/claimable/createClaimableProduct.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/claimable/predicate.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/claimable/records.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/contacts/AccountAvatars.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/AccountAvatars.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/contacts/contacts.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/contacts/resolveLocalIdentity.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-catalog/catalog.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-catalog/catalogCache.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-catalog/dappDetails.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/dappDetails.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/dapp-catalog/dappPublicMedia.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/dappPublicMedia.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/dapp-catalog/validateDappSvg.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/validateDappSvg.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/browserTransport.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/checkDappPaymentMemo.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/checkDappPaymentMemo.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/curatedSessionLaunch.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappAssetRequest.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappAuthorizationSigner.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappCancellationSnapshot.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappClassicCombination.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappContractTracking.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappFeeBumpReview.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/dappFeeBumpReview.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappMessageSigner.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappPermissionStore.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappRecentHistory.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/dappRecentHistory.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappTransactionIntent.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/dappTransactionIntent.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/dappTransactionSigner.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/externalDappUrl.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/externalDappUrl.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/freighterSession.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/freighterSession.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/preflightClassicOrderCancellations.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/runDappClassicPreflight.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/signPreparedDappTransaction.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/dapp-interaction/verifiedDappMessage.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/history/HistoryCacheHydration.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/history/HistoryCacheRepository.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/HistoryCacheRepository.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/HistoryGateway.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/HistoryGateway.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/claimableClawbackHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/claimableClawbackHistory.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/claimableEffects.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/claimableEffects.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/classicControlHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/classicControlHistory.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/contractHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/contractHistory.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/history/failedHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/failedHistory.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/historyDisplayVisibility.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/historyDisplayVisibility.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/history/historyRecipientMemo.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/historyRecipientMemo.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/loadHistoryOperationDetails.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/loadHistoryOperationDetails.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/loadHistoryPage.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/loadHistoryPage.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/loadHistoryWindow.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/loadHistoryWindow.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/history/maintenanceHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/maintenanceHistory.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/offerPoolHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/offerPoolHistory.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/pathPaymentHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/pathPaymentHistory.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/history/trustSponsorshipHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/core/history/trustSponsorshipHistory.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/history/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/ledger-authorization/resolveLocalSigner.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/ledger-authorization/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/liquidity-pool/exitPolicy.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/markets/createMarkets.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/markets/orderCache.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/markets/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/network/FriendbotGateway.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/network/NodeHealthMonitor.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ledgerRead/NodeHealthMonitor.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/network/NodeReadError.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ledgerRead/NodeReadError.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/network/createNetworkSettings.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/network/fundTestnetAccountWithFriendbot.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/network/networkPreferences.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/networkPreferences.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/network/sorobanRpc.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/network/transactionExplorer.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/transactionExplorer.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/capabilities/network/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/path-payment/loadPathPaymentQuotes.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/path-payment/preflightPathPayment.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/path-payment/preparePathPayment.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/path-payment/quotePolicy.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/quotePolicy.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/path-payment/submitReviewedPathPayment.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/path-payment/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/payment/PaymentGateway.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/payment/buildPaymentReview.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/payment/preparePayment.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/payment/submitReviewedPayment.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/ports/FresnicaSdkPort.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/ports/SessionAuthenticationPort.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/ports/fresnicaTypes.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/preferences/assetFavorites.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/preferences/createThemeImageSelection.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/preferences/generalPreferences.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/generalPreferences.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/request/RequestDeepLinkPort.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/request/RequestIngressPort.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/request/RequestOutputPort.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/request/RequestScannerViewPort.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/request/requestPayers.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/request/requestUri.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/requestUri.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/sdex/offerPolicy.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/offerPolicy.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/signer/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/signing/reviewAuthenticationAttempt.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/signing/signReviewedTransaction.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/stellar/classicAmounts.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/classicAmounts.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/capabilities/stellar/classicSequence.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/stellar/types.ts",
+      "status": "ADAPTED",
+      "target": "src/types.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/transaction/LedgerReadInvalidation.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ledgerRead/LedgerReadInvalidation.ts",
+      "note": "Matched module adapted for NSH"
+    },
+    {
+      "ref": "src/capabilities/transaction/ReviewedTransaction.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/TransactionGateway.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/assertReviewedTransactionFresh.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/pendingSubmission.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/reconcilePendingSubmissions.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/submission.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/submitReviewedTransaction.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/transaction/walletReviewAuthentication.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/trustline/TrustlineGateway.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/trustline/buildTrustlineReview.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/trustline/curatedAssetCatalog.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/trustline/curatedSourceCache.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/trustline/prepareTrustline.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/trustline/submitReviewedTrustline.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/capabilities/valuation/xlmQuote.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/accounts/AccountDetailsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/AccountPickerSheet.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/AccountPickerSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/AccountsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/AddAccountScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/CopyAddressButton.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/PendingBackupBadge.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/WalletReadyScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/WatchOnlyConversionAction.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/createExistingWalletAccount.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/deriveExistingWalletAccount.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/discreetAccountLabel.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/discreetAccountLabel.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/accounts/existingWalletProtection.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/importExistingWalletAccount.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/accounts/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/AccountDetailsScreen.tsx",
+      "note": "Account/wallet lifecycle mapped to AccountDetailsScreen + src/state/wallet.ts + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/activity/ActivityAvatar.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/ActivityFiltersSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/ActivityScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/OperationDetailsScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/OperationDetailsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/TransactionDetailSkeleton.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/activityAssetVisibility.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/activityAssetVisibility.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/activity/activityDate.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/activityDate.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/features/activity/activityList.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/activityList.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/activity/activityListItem.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/activityLocalSwap.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/activityQuantityFilter.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/activityQuantityFilter.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/activity/activityReadModel.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/activity/activityRowPresentation.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/activityRowPresentation.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/activity/claimPredicateSummary.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/claimPredicateSummary.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/activity/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ActivityScreen.tsx",
+      "note": "Activity/history mapped to NSH ActivityScreen + src/core/history/loadHistoryPage.ts + ext/fresnica-native/src/history_read.rs"
+    },
+    {
+      "ref": "src/features/assets/AssetPicker.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/ContractAssetsPanel.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/ReviewAssetSummary/index.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/ReviewAssetSummary/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/TokenAssetIcon/index.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/TokenAssetPair/index.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/TokenAssetPair/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/assetPickerStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/assetSelection.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/cachedAssetSubtitles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/contractAssetStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/assets/tokenIconContext.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/claimable/ClaimableScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ClaimableScreen.tsx",
+      "note": "Claimable balances mapped to NSH ClaimableScreen + src/core/history/claimableEffects.ts"
+    },
+    {
+      "ref": "src/features/claimable/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ClaimableScreen.tsx",
+      "note": "Claimable balances mapped to NSH ClaimableScreen + src/core/history/claimableEffects.ts"
+    },
+    {
+      "ref": "src/features/contacts/AccountAvatar.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/AddressBookScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/ContactEditor.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/DestinationPicker.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/ParticipantCard.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/RecipientScanSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/accountAvatarContext.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/contactBook.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/contactSections.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/contacts/useContactList.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Address book mapped to SettingsScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/dapps/ActionsFeatured/ActionsFeatured.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/ActionsFeatured/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/DappApprovalIntro.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/DappCatalogIcon.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/DappDetailSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/DappListRow.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/dappApprovalStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/dappListStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/ConnectedDappsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DAppsScreen/DAppsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DAppsScreen/index.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DAppsScreen/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DAppsScreen/useCatalogViewport.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DappBrowserScreen/DappBrowserScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DappBrowserScreen/DappConnectSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DappBrowserScreen/DappSignSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DappBrowserScreen/connectStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DappBrowserScreen/dappOperationDetails.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/DappBrowserScreen/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/screens/connectedDappsStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/dapps/useDappRecent.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/features/featureError.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/featureError.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/features/home/AssetDetailsScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/AssetDetailsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/AssetDetailsSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/HomeScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/assetDetails.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/assetDetails.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/home/assetDetailsSheetStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/balanceReadModel.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/AccountSummary.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/AssetCategoryDialog.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/AssetList.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/BalanceFreshnessNotice.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/HomeAssetFiltersSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/InactiveAccountPanel.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/components/NetworkStatus.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/formatHomeAmount.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/formatHomeAmount.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/features/home/homeAssetFilters.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/homeAssetFilters.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/home/homeViewModel.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/useBalanceDisplay.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/home/useNativeBalanceBreakdown.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/HomeScreen.tsx",
+      "note": "Home feature mapped to HomeScreen + src/core/ledgerRead/createForegroundAccountSync.ts"
+    },
+    {
+      "ref": "src/features/markets/MarketsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/MarketsScreen.tsx",
+      "note": "Markets/SDEX mapped to NSH MarketsScreen + ext/fresnica-native/src/market_read.rs"
+    },
+    {
+      "ref": "src/features/markets/OrderAssetFilter.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/MarketsScreen.tsx",
+      "note": "Markets/SDEX mapped to NSH MarketsScreen + ext/fresnica-native/src/market_read.rs"
+    },
+    {
+      "ref": "src/features/markets/offerDisplayPrice.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/offerDisplayPrice.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/markets/orderListQuery.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/orderListQuery.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/markets/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/MarketsScreen.tsx",
+      "note": "Markets/SDEX mapped to NSH MarketsScreen + ext/fresnica-native/src/market_read.rs"
+    },
+    {
+      "ref": "src/features/onboarding/DraftMnemonicBackup.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/MnemonicBackupVerification.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/MnemonicWordCountField.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/OnboardingScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/PendingMnemonicBackupScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/PendingMnemonicDraftExit.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/SensitiveTextInput.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/accountBackupStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/mnemonicBackupVerificationState.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/mnemonicBackupVerificationState.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/features/onboarding/onboardingBootstrap.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/onboardingState.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/runOnboardingProvisioning.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/useMnemonicDraftChoices.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/onboarding/useSensitiveFlowLifetime.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/OnboardingScreen.tsx",
+      "note": "Onboarding/backup mapped to OnboardingScreen + ext/fresnica-native/src/bridge.rs"
+    },
+    {
+      "ref": "src/features/request/ReceiveSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/RequestDeepLinkScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/RequestFlowScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/RequestFormScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/RequestIngressScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/RequestPayerChoices.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/ingressStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/receiveSheetStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/requestIngressFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/request/requestProductFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/requestProductFlow.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/request/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/security/NewPassphraseGuidance/NewPassphraseGuidance.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/NewPassphraseGuidance/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/RecoveryManagement/ChangePassphraseScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/RecoveryManagement/RecoveryMaterialScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/RecoveryManagement/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/SecuritySettingsScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/SecuritySettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/SessionUnlockScreen/SessionUnlockScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/SessionUnlockScreen/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/sessionControls.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/security/systemAuthDisableFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/send/SendEntryStatus.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/SendFlowScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/SendFormScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/SendFormSkeleton.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/SendResultScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/SendReviewScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/requestSendPrefill.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/sendProductFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/send/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SendScreen.tsx",
+      "note": "Send feature logic and UI mapped to NSH SendScreen + Rust ops/bridge"
+    },
+    {
+      "ref": "src/features/settings/AboutScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/AboutScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/AdvancedSettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/GeneralSettingsScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/GeneralSettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/LanguageSettingsScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/LanguageSettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkManagement.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkNodeConfirmationDialog.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkNodeConfirmationDialog.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkNodeHealth.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkRadio.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkSettingsScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkSettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkSwitchModal.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/NetworkSwitchModal.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/PrivacySettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SessionLogsScreen/SessionLogsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SettingsAdvanced.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SettingsHomeScreen.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SettingsHomeScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SettingsSubpage.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SettingsSubpage.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/SettingsToggleRow.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/TermsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/ThemeSettingsScreen/ThemeSettingsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/ThemeSettingsScreen/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/generalPreferences.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/settings/termsDocument.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SettingsScreen.tsx",
+      "note": "Settings/security/privacy/network mapped to SettingsScreen + NetworkSwitchSheet + ext/fresnica-native/src/app_protection.rs"
+    },
+    {
+      "ref": "src/features/swap/ActionsSwapEntry.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/SwapAmountInput.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/SwapAmountsSummary.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/SwapPassphraseInput.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/SwapPreviewScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/SwapQuoteDetails.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/SwapResultScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/swapDisplay.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/swapDisplay.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/features/swap/swapHistory.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/swapPreviewProductFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/swap/swapSubmissionProductFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/SwapScreen.tsx",
+      "note": "Swap feature mapped to NSH SwapScreen + src/core/ref/quotePolicy.ts + Rust ops"
+    },
+    {
+      "ref": "src/features/trustlines/AddAssetSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/trustlines/CatalogIconPreload.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/trustlines/ManageAssetsScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/trustlines/addAssetStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/trustlines/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/trustlines/trustlineProductFlow.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/ManageAssetsScreen.tsx",
+      "note": "Asset/trustline management mapped to ManageAssetsScreen + AssetDetailsScreen + src/ui/AddAssetSheet.tsx"
+    },
+    {
+      "ref": "src/features/valuation/NativeFiatEstimate.tsx",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/valuation/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/features/valuation/useXlmQuote.ts",
+      "status": "ADAPTED",
+      "target": "src/state/wallet.ts",
+      "note": "Shared application state/helper consolidated into NSH app state and Rust bridge"
+    },
+    {
+      "ref": "src/locale/LocalizationProvider.tsx",
+      "status": "ADAPTED",
+      "target": "src/i18n.ts",
+      "note": "Localization mapped to src/i18n.ts + verbatim src/core/ref/locale/translations/{en,zh,zh-TW}.json"
+    },
+    {
+      "ref": "src/locale/index.ts",
+      "status": "ADAPTED",
+      "target": "src/i18n.ts",
+      "note": "Localization mapped to src/i18n.ts + verbatim src/core/ref/locale/translations/{en,zh,zh-TW}.json"
+    },
+    {
+      "ref": "src/locale/locales.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/locale/locales.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/locale/localization.ts",
+      "status": "ADAPTED",
+      "target": "src/core/ref/locale/localization.ts",
+      "note": "Ported in src/core/ref with NSH/import adaptation"
+    },
+    {
+      "ref": "src/platform/assets/CachedAssetCatalog.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/assets/HttpAssetCatalog.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/assets/NativeSafePublicTransport.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/assets/NativeTokenIconCache.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/assets/TokenIconPort.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/assets/TokenMetadataResolver.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/dapp-browser/SecureDappWebView.tsx",
+      "status": "ADAPTED",
+      "target": "ext/nsh-trusted-webview/src/lib.rs",
+      "note": "Android implemented via ext/nsh-trusted-webview (androidx.webkit 1.14.0 WebMessageListener + one-shot JavaScriptReplyProxy + SystemClock.elapsedRealtime()); iOS WKScriptMessageHandlerWithReply remains Pending iOS device acceptance"
+    },
+    {
+      "ref": "src/platform/dapp-browser/androidNetworkGuard.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/platform/dapp-browser/browserAvailability.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/platform/dapp-browser/dappNotification.ts",
+      "status": "ADAPTED",
+      "target": "ext/nsh-trusted-webview/src/lib.rs",
+      "note": "Android implemented via ext/nsh-trusted-webview (androidx.webkit 1.14.0 WebMessageListener + one-shot JavaScriptReplyProxy + SystemClock.elapsedRealtime()); iOS WKScriptMessageHandlerWithReply remains Pending iOS device acceptance"
+    },
+    {
+      "ref": "src/platform/dapp-browser/freighterInjection.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/platform/dapp-browser/secureNonce.ts",
+      "status": "ADAPTED",
+      "target": "src/screens/DappScreen.tsx",
+      "note": "dApp browser/directory mapped to DappScreen + src/core/scopedDappDirectory.ts"
+    },
+    {
+      "ref": "src/platform/dapps/FchainDappPublicMedia.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/dapps/loadFchainCatalog.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/dapps/unconfiguredDappCatalog.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/compatibility.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/index.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/native/FresnicaNativeError.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/native/NativeFresnicaModule.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/native/ReactNativeFresnicaSdk.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/native/index.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/native/loadNativeFresnicaModule.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/fresnica/native/reviewedTransactionBiometrics.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/index.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/memory/InMemoryAccountSignerRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/memory/InMemoryBalanceCacheRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/memory/InMemoryHistoryCacheRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/memory/InMemoryPendingSubmissionRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmAccountSignerRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmBalanceCacheRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmClaimableCacheStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmContactStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmContractAssetStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmCuratedSourceCacheRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmDappCatalogRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmDappDetailCacheRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmDappPermissionStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmDappRecentRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmDefaultAccountPreferenceStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmGeneralPreferenceStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmHistoryCacheRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmLocalePreferenceStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmNetworkPreferenceStore.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmOrderCache.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmPendingSubmissionRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/RealmTokenMetadataRepository.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/createRealmRecordId.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/index.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmAccountDeletion.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmAccountLifecycle.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmAccountSignerRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmBalanceCacheRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmClaimableCacheStore.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmContactStore.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmContractAssetStore.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmCuratedSourceCacheRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmDappCatalogRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmDappDetailCacheRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmDappPermissionStore.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmDappRecentRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmGeneralPreferenceStore.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmHistoryCacheRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmNetworkPreferenceStore.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmOrderCache.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmRecoveryManagement.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/integration/RealmTokenMetadataRepository.integration.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/mappers.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/openWalletRealm.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/schemas.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/persistence/realm/types.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/HistoryEffectsProjection.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/HorizonAccountEffects.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/HorizonClaimableGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/HorizonPublicReadGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/StellarContractTokenReader.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/StellarFriendbotGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/StellarGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/StellarMarketGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/StellarPathPaymentSdkGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/StellarSdkGateway.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/dappAuthorizationXdr.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/embeddedClassicAddress.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/historyJoinedMemo.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/horizonReadHttp.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/index.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readDappAuthorizationLedger.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readDappPool.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readHorizonDappCancellationSnapshot.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readReviewableDappAuthorization.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readReviewableDappFeeBump.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readReviewableDappTransaction.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readReviewableSorobanOperation.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/readTransactionIdentity.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/types.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/stellar/validateStellarSecretChecksum.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/LockBlurView.tsx",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/RequestQrScannerView.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/QrScannerSheet.tsx",
+      "note": "QR scan/decode mapped to QrScannerSheet (nsh-scanner) + ext/fresnica-native/src/qr.rs"
+    },
+    {
+      "ref": "src/platform/system/copyPublicText.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/externalUrl.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/lockFrost.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/networkConnectivity.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/presentationPreferences.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/privacyShield.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/requestDeepLink.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/requestIngress.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/requestOutput.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/screenCaptureProtection.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/sensitiveClipboard.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/system/sessionAuthentication.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/platform/valuation/CoinGeckoXlmQuotes.ts",
+      "status": "RN_HOST_ONLY",
+      "target": "ext/nsh-privacy-shield/src/lib.rs",
+      "note": "React Native host bridge replaced by NSH host/native extensions"
+    },
+    {
+      "ref": "src/ui/Button.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/Card.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/Field.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/Header.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/Screen.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountAvatarImage/AccountAvatarImage.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountAvatarImage/accountIdenticon.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountAvatarImage/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountIdentityCard/AccountIdentity.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountIdentityCard/AccountIdentityCard.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountIdentityCard/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AccountIdentityCard/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppBrandMark/AppBrandMark.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppBrandMark/LockMark.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppBrandMark/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppBrandMark/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppIcon.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppModal/AndroidKeyboardViewport.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppModal/AppModal.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppModal/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppModal/sheetExitVisual.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppModal/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppSwitch.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AppSwitch.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/AssetAmountPanel/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomAction/BottomAction.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomAction/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomAction/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomSheet/BottomSheet.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomSheet/BottomSheetTitleDivider.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomSheet/SheetExitMotion.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomSheet/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/BottomSheet/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Button/Button.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Button/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Button/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Card/Card.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Card/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Card/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Card/surfaceGroupStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/CenteredPageHeader/CenteredPageHeader.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/CenteredPageHeader/headerControlStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/CenteredPageHeader/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Field/Field.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Field/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Field/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Header/Header.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Header/PrimaryTabHeader.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Header/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Header/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/IdentityAvatar/IdentityAvatar.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/IdentityAvatar/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/IdentityAvatar/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListLoadingPlaceholder/ListLoadingPlaceholder.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListLoadingPlaceholder/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListQueryHeader/index.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListQueryHeader/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListRow/ListRow.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListRow/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ListRow/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/NativeButton.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/NativeField.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/NativeIconButton.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/NativeScreen.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/NativeStateView.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/PassphraseInput/PassphraseInput.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/PassphraseInput/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/PassphraseInput/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/PassphrasePrompt/PassphrasePrompt.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/PassphrasePrompt/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/PassphrasePrompt/useReviewAuthorization.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/RefreshAction.styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/RefreshAction.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ReviewDetails/ReviewDetails.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/ReviewDetails/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Screen/Screen.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Screen/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Screen/lockFrostSurface.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/Screen/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SectionedList/SectionedList.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SectionedList/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SectionedList/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SegmentedControl/SegmentedControl.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SegmentedControl/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SegmentedControl/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectField/SelectField.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectField/SelectOverlay.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectField/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectField/selectOverlayPlacement.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectField/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectableChip/SelectableChip.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectableChip/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SelectableChip/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SkeletonBlock/SkeletonBlock.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SkeletonBlock/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/SmallIcons.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/StateView/StateView.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/StateView/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/StateView/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TokenFallbackAvatar/StellarTokenArtwork.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TokenFallbackAvatar/TokenArtwork.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TokenFallbackAvatar/TokenFallbackAvatar.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TokenFallbackAvatar/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TokenFallbackAvatar/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TransactionResult/TransactionDetailsSection.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TransactionResult/TransactionResult.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TransactionResult/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/TransactionResult/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/WalletAvatarFrame/index.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/WalletAvatarFrame/styles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/components/index.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/feedback.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/formatDisplayAmount.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/formatDisplayAmount.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/ui/formatPublicAddress.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/formatPublicAddress.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/ui/theme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/AppThemeProvider.tsx",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/accountIdenticonPalette.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/appearanceTheme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/colors.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/createAppTheme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/defaultTheme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/interfaceFlowTheme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/lockGlass.ts",
+      "status": "VERBATIM",
+      "target": "src/core/ref/lockGlass.ts",
+      "note": "Exact copy from ref-mobile"
+    },
+    {
+      "ref": "src/ui/theme/toNativeUiTheme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/types.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/useAppTheme.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    },
+    {
+      "ref": "src/ui/theme/useThemedStyles.ts",
+      "status": "ADAPTED",
+      "target": "src/ui/components.tsx",
+      "note": "UI primitives and theme mapped to fresnica-ui-nsh + src/ui/components.tsx + src/ui/theme.ts"
+    }
+  ]
+}

@@ -34,7 +34,7 @@ export function buildSep60AnnouncementScript(): string {
       // proof; the host must still validate the source document and approval.
       return window.document === doc && window.top === window.self &&
         window.location.protocol === "https:" && window.location.origin === origin &&
-        window.nsh === nativeBridge;
+        (window.__fresnicaTrusted ? window.__fresnicaTrusted === nativeBridge : window.nsh === nativeBridge);
     }
     function fail(code, message) { return { code: code, message: message }; }
     function bridgeError(reply) {
