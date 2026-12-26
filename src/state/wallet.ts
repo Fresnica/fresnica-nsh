@@ -45,6 +45,12 @@ import {
   type LocalAuthLike,
   type ReviewedBiometricAttempt,
 } from "./security/credentialStore";
+import { createNshProvisioningAdapter } from "./accounts/nshProvisioningAdapter";
+import type { GeneratedMnemonicDraft, GeneratedMnemonicDrafts } from "../core/ref/capabilities/account/provisionAccount";
+import {
+  DEFAULT_NEW_MNEMONIC_OPTION as REF_DEFAULT_NEW_MNEMONIC_OPTION,
+  type NewMnemonicLanguage as RefNewMnemonicLanguage,
+} from "../core/ref/capabilities/account/newMnemonicLength";
 import {
   createAccountOperationsController,
   stellarHdPath,
@@ -311,6 +317,7 @@ const accountOps = createAccountOperationsController({
   rollbackAccountMutationRevocation: (staged) => credentialStore.rollbackAccountMutationRevocation(staged),
   reconcilePendingBiometricRevocations: () => reconcilePendingBiometricRevocations(),
   clearDeferredBackupFor: (walletName) => clearDeferredBackupFor(walletName),
+  hasEnrolledBiometricSlot: (walletName) => credentialStore.isWalletBiometricEnrolled(walletName),
   onAccountRenamed: (updated) => {
     statusBanner.set(t("wallet.statusUpdatedLabel", { name: walletDisplayName(updated) }));
     logEvent("wallet", `Renamed wallet ${updated.name} -> ${updated.label ?? ""}`);
@@ -358,6 +365,323 @@ const accountOps = createAccountOperationsController({
 
 export type { DeleteAccountOutcome, ExistingWalletHdSourceCandidate, WatchOnlyConversionOutcome };
 export { stellarHdPath };
+
+const provisioningAdapter = createNshProvisioningAdapter({
+  getBridge,
+  getNetwork: () => network(),
+  getWallets: () => wallets(),
+  getWalletOrder: () => walletOrder(),
+  commitWalletOrder: (nextOrder) => {
+    const previous = walletOrder();
+    walletOrder.set(nextOrder);
+    try {
+      writePrefsStrict();
+    } catch (err) {
+      walletOrder.set(previous);
+      throw err;
+    }
+  },
+  getScopeEpoch: () => scopeEpoch,
+  getAuthGeneration: () => credentialStore.getAuthGeneration(),
+  onWalletCommitted: (saved, kind) => {
+    if (kind === "upgrade") {
+      reloadWalletScopedState();
+    } else {
+      activateSavedWallet(saved);
+    }
+  },
+});
+
+export type NewMnemonicLanguage = RefNewMnemonicLanguage;
+export const DEFAULT_NEW_MNEMONIC_LANGUAGE: NewMnemonicLanguage = REF_DEFAULT_NEW_MNEMONIC_OPTION.language;
+export const NEW_MNEMONIC_LANGUAGES: readonly NewMnemonicLanguage[] = ["english", "chinese_simplified", "chinese_traditional"];
+export const NEW_MNEMONIC_WORD_COUNTS: readonly NewMnemonicWordCount[] = ["24", "12"];
+export type { GeneratedMnemonicDraft, GeneratedMnemonicDrafts };
+
+export type GeneratedMnemonicDraftSession = Readonly<{
+  sessionId: string;
+  networkId: NetworkId;
+  drafts: GeneratedMnemonicDrafts;
+  initialCount: NewMnemonicWordCount;
+  initialLanguage: NewMnemonicLanguage;
+}>;
+
+let draftSessionSeq = 1;
+export const generatedMnemonicDraftSession = signal<GeneratedMnemonicDraftSession | null>(null);
+
+export function discardGeneratedMnemonicDraftSession(sessionId?: string): void {
+  const cur = generatedMnemonicDraftSession();
+  if (!cur) return;
+  if (sessionId && cur.sessionId !== sessionId) return;
+  generatedMnemonicDraftSession.set(null);
+}
+
+export function canUpgradeWatchOnlyAccountFor(target?: WalletTarget | null): boolean {
+  if (!target) return false;
+  const w = exactWallet(wallets(), target, network());
+  if (!w) return false;
+  return provisioningAdapter.canUpgradeWatchOnlyWallet(w);
+}
+
+export async function registerWatchOnlyAccountAsync(
+  addressInput: string,
+  nameInput: string,
+): Promise<boolean> {
+  if (appLocked()) return false;
+  errorBanner.set(null);
+  statusBanner.set(null);
+  try {
+    const created = await provisioningAdapter.registerWatchOnly({
+      address: addressInput.trim(),
+      label: nameInput.trim() || defaultWalletName("Watch"),
+    });
+    statusBanner.set(t("wallet.statusAddedWatch", { name: created.label || created.address, addr: shortAddress(created.address) }));
+    logEvent("wallet", `Added watch-only via verbatim provisionAccount`);
+    return true;
+  } catch (err) {
+    errorBanner.set(err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+export async function prepareGeneratedMnemonicDraftsAsync(
+  nameInput: string,
+  passcode: string,
+  initialCount: NewMnemonicWordCount = DEFAULT_NEW_MNEMONIC_WORD_COUNT,
+  confirmation = "",
+  shortRiskAccepted = false,
+): Promise<string | null> {
+  if (appLocked()) {
+    errorBanner.set(protectionErrorText(securityCodeError("app-locked")));
+    return null;
+  }
+  errorBanner.set(null);
+  statusBanner.set(null);
+  const net = network();
+  const epochAtStart = backupScreenEpoch();
+  const assertCurrent = () => {
+    if (appLocked() || network() !== net || backupScreenEpoch() !== epochAtStart) {
+      throw securityCodeError("mnemonic-draft-no-longer-current");
+    }
+  };
+  try {
+    const label = nameInput.trim() || defaultWalletName("Wallet");
+    const { networkId, drafts } = await provisioningAdapter.prepareGeneratedDrafts(
+      {
+        label,
+        appPassphrase: passcode,
+        confirmAppPassphrase: confirmation,
+        shortPassphraseRiskAccepted: shortRiskAccepted,
+      },
+      assertCurrent,
+    );
+    assertCurrent();
+    const sessionId = `draft-session-${draftSessionSeq++}`;
+    generatedMnemonicDraftSession.set({
+      sessionId,
+      networkId,
+      drafts,
+      initialCount,
+      initialLanguage: DEFAULT_NEW_MNEMONIC_LANGUAGE,
+    });
+    return sessionId;
+  } catch (err) {
+    errorBanner.set(protectionErrorText(err));
+    return null;
+  }
+}
+
+export async function refreshGeneratedMnemonicDraftAsync(
+  sessionId: string,
+  language: NewMnemonicLanguage,
+  count: NewMnemonicWordCount,
+  appPassphrase: string,
+): Promise<boolean> {
+  const cur = generatedMnemonicDraftSession();
+  if (!cur || cur.sessionId !== sessionId) return false;
+  const epochAtStart = backupScreenEpoch();
+  const draft = cur.drafts[language][count];
+  const assertCurrent = () => {
+    if (
+      appLocked() ||
+      network() !== cur.networkId ||
+      backupScreenEpoch() !== epochAtStart ||
+      generatedMnemonicDraftSession()?.sessionId !== sessionId
+    ) {
+      throw securityCodeError("mnemonic-draft-no-longer-current");
+    }
+  };
+  try {
+    const nextDraft = await provisioningAdapter.refreshGeneratedDraft(
+      cur.networkId,
+      draft,
+      appPassphrase,
+      assertCurrent,
+    );
+    assertCurrent();
+    generatedMnemonicDraftSession.set({
+      ...cur,
+      drafts: {
+        ...cur.drafts,
+        [language]: {
+          ...cur.drafts[language],
+          [count]: nextDraft,
+        },
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function commitGeneratedMnemonicDraftAsync(
+  sessionId: string,
+  language: NewMnemonicLanguage,
+  count: NewMnemonicWordCount,
+  backupState: "pending" | "confirmed" | "deferred",
+): Promise<boolean> {
+  const cur = generatedMnemonicDraftSession();
+  if (!cur || cur.sessionId !== sessionId) return false;
+  errorBanner.set(null);
+  statusBanner.set(null);
+  const epochAtStart = backupScreenEpoch();
+  const draft = cur.drafts[language][count];
+  const assertCurrent = () => {
+    if (
+      appLocked() ||
+      network() !== cur.networkId ||
+      backupScreenEpoch() !== epochAtStart ||
+      generatedMnemonicDraftSession()?.sessionId !== sessionId
+    ) {
+      throw securityCodeError("mnemonic-draft-no-longer-current");
+    }
+  };
+  try {
+    const result = await provisioningAdapter.commitGeneratedDraft(
+      cur.networkId,
+      draft,
+      backupState,
+      assertCurrent,
+    );
+    generatedMnemonicDraftSession.set(null);
+    const savedName = result.account.label || defaultWalletName("Wallet");
+    if (backupState === "deferred") {
+      // Find actual saved wallet name matching committed address
+      const committed = wallets().find((w) => w.network === cur.networkId && w.address === result.account.address);
+      const trackName = committed?.name ?? savedName;
+      if (!deferredBackupWalletNames().includes(trackName)) {
+        deferredBackupWalletNames.set([...deferredBackupWalletNames(), trackName]);
+        void savePrefs();
+      }
+      statusBanner.set(t("home.pendingBackup"));
+    } else {
+      const committed = wallets().find((w) => w.network === cur.networkId && w.address === result.account.address);
+      const trackName = committed?.name ?? savedName;
+      statusBanner.set(t("wallet.statusBackupVerified", { name: trackName }));
+    }
+    return true;
+  } catch (err) {
+    errorBanner.set(protectionErrorText(err));
+    return false;
+  }
+}
+
+export async function importExistingWalletAsync(
+  input:
+    | {
+        kind: "secret";
+        secret: string;
+        appPassphrase: string;
+        confirmAppPassphrase?: string;
+        shortPassphraseRiskAccepted?: boolean;
+        label?: string;
+      }
+    | {
+        kind: "mnemonic";
+        mnemonic: string;
+        mnemonicPassphrase: string;
+        index: number;
+        language?: string;
+        appPassphrase: string;
+        confirmAppPassphrase?: string;
+        shortPassphraseRiskAccepted?: boolean;
+        label?: string;
+      },
+): Promise<boolean> {
+  if (appLocked()) return false;
+  errorBanner.set(null);
+  statusBanner.set(null);
+  try {
+    const label = input.label?.trim() || defaultWalletName(input.kind === "secret" ? "Imported" : "Mnemonic");
+    const res = await provisioningAdapter.importExisting({ ...input, label });
+    const committed = wallets().find((w) => w.network === network() && w.address === res.account.account.address);
+    statusBanner.set(t("wallet.statusImported", { name: committed?.name ?? label }));
+    logEvent("wallet", `Imported ${input.kind} wallet via verbatim importExistingWalletAccount`);
+    return true;
+  } catch (err) {
+    errorBanner.set(protectionErrorText(err));
+    return false;
+  }
+}
+
+export async function deriveExistingWalletAsync(input: {
+  sourceSignerId: string;
+  index: number;
+  appPassphrase: string;
+  label?: string;
+}): Promise<boolean> {
+  if (appLocked()) return false;
+  errorBanner.set(null);
+  statusBanner.set(null);
+  try {
+    const res = await provisioningAdapter.deriveExisting(input);
+    const committed = wallets().find((w) => w.network === network() && w.address === res.account.account.address);
+    statusBanner.set(t("wallet.statusDerivedHd", { name: committed?.name ?? (input.label?.trim() || `HD${input.index}`), index: input.index }));
+    logEvent("wallet", `Derived HD wallet idx=${input.index} via verbatim deriveExistingWalletAccount`);
+    return true;
+  } catch (err) {
+    errorBanner.set(protectionErrorText(err));
+    return false;
+  }
+}
+
+export async function upgradeWatchOnlyAccountAsync(
+  target: WalletTarget,
+  input:
+    | {
+        kind: "secret";
+        secret: string;
+        appPassphrase: string;
+        confirmAppPassphrase?: string;
+        shortPassphraseRiskAccepted?: boolean;
+      }
+    | {
+        kind: "mnemonic";
+        mnemonic: string;
+        mnemonicPassphrase: string;
+        index: number;
+        language?: string;
+        appPassphrase: string;
+        confirmAppPassphrase?: string;
+        shortPassphraseRiskAccepted?: boolean;
+      },
+): Promise<WalletSummary> {
+  if (appLocked()) throw securityCodeError("app-locked");
+  const net = network();
+  const w = exactWallet(wallets(), target, net);
+  if (!w) throw securityCodeError("watch-only-upgrade-unavailable");
+  const assertCurrent = () => {
+    if (appLocked() || network() !== net) {
+      throw securityCodeError("watch-only-upgrade-unavailable");
+    }
+  };
+  await provisioningAdapter.upgradeWatchOnly(w, input, assertCurrent);
+  const refreshed = wallets().find((item) => item.network === net && item.name === w.name && item.address === w.address);
+  if (!refreshed) throw securityCodeError("watch-only-upgrade-unavailable");
+  statusBanner.set(t(input.kind === "secret" ? "wallet.statusAttachedSecret" : "wallet.statusAttachedPhrase", { name: refreshed.name }));
+  return refreshed;
+}
 export const {
   pendingAccountCleanups,
   isWalletReadOnly,
@@ -780,6 +1104,7 @@ export function discardNewWalletDraft(draftId: string): void {
 function discardBackupScreen(): void {
   const id = newWalletDraft()?.draftId;
   if (id) discardNewWalletDraft(id);
+  discardGeneratedMnemonicDraftSession();
   backupScreenEpoch.set(backupScreenEpoch() + 1);
 }
 

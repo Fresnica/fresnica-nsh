@@ -115,3 +115,46 @@ Following external review of `ecc4705`, all four invariant categories were harde
 - Rust: `cargo test` **91/91** (including new `batch2_r2_identity_uniqueness_hd_eligibility_and_backup_guards` and updated `classic_wallets_shared_across_networks_and_rename_hide`).
 - TS: `nsh test .` **662/662** (including 4 new `Batch2 R2 (Cat 1–4)` tests in `src/core/accountParity.test.ts`).
 - `git diff --name-only vendor/`: empty.
+
+---
+
+## Round 3 — True Upstream Source Reuse & Behavioral Alignment
+
+Triggered by external source-reuse audit (`de7dbc4 -> a3c49e0`, `BLOCKED`).
+Remediated all source-reuse gaps, minimally-adapted files, unreachable legacy misclassifications, and 3 confirmed behavioral discrepancies without modifying `vendor/`, `/opt/fresnica/ref-mobile`, or `/opt/fresnica/review/`, and without weakening any Batch 1 or Batch 2 Round 2 security invariant.
+
+### 1. 4 Minimally-Adapted Upstream Files (import lines only; bodies 100% unchanged)
+- `src/core/ref/ui/components/Card/surfaceGroupStyles.ts` (2 import edits; outside Batch 2 30-file scope, verified directly in Round 3 tests & live in `AccountDetailsScreen.tsx`)
+- `src/core/ref/features/accounts/AccountPickerSheet.styles.ts` (2 import edits; live in `src/features/accounts/AccountPickerSheet.tsx`)
+- `src/core/ref/features/accounts/styles.ts` (3 import edits; live in `PendingBackupBadge.tsx`, `CopyAddressButton.tsx`, `SettingsScreen.tsx`)
+- `src/core/ref/features/accounts/PendingBackupBadge.tsx` (host/theme/locale imports only; exact JSX & `[styles.hiddenBadge, styles.backupBadge]` array; verified light/dark × `en`/`zh`/`zh-TW`)
+
+Supported by `src/ui/refHostAdapter.ts` (`StyleSheet` typed with `NamedStyles`, `useAppTheme`, Proxy-backed reactive `useThemedStyles`, `useLocalization`) and `negativeStrong` added to `src/ui/theme.ts`.
+
+### 2. Rust Staged Atomic Provisioning FFI (`ext/fresnica-native/src/bridge.rs`)
+- Added `StagedWalletProvision` (`MAX_STAGED_PROVISIONS = 32`, cleared on `lock_session()`) and 6 synchronous methods:
+  - `prepare_protected_secret`
+  - `prepare_protected_mnemonic`
+  - `prepare_generated_mnemonic` (`english`, `chinese_simplified`, `chinese_traditional` × 12/24 words)
+  - `prepare_derived_mnemonic_signer` (HD eligibility verified before passphrase; index `0..=0x7fffffff`)
+  - `verify_protected_signer_passphrase` (handles both `nsh-staged:...` and stored wallet identity without colon-splitting ambiguity)
+  - `commit_staged_wallet_provision` (single-use atomic commit enforcing lock gate, protection inventory, HD source re-check, address uniqueness, and visible watch-only upgrade preserving metadata)
+- Rust unit test `batch2_r3_staged_provision_3lang_verify_upgrade_and_lock_guards` added; total Rust suite: **92/92 PASS**.
+
+### 3. 30-File Batch 2 Reuse Breakdown (Machine-Verified by `scripts/check_parity_ledger.py --strict`)
+- **18 `VERBATIM`** (byte-identical to `ref-mobile`, live value/type-reachable from `App.tsx`):
+  - 12 previously accepted (`AccountSignerRepository`, `accountImportFormat`, `accountOrder`, `accountVisibility`, `createNetworkAccountRepository`, `isAccountReadOnly`, `newMnemonicLength`, `pendingMnemonicDraft`, `renameAccount`, `account/types`, `walletInvariants`, `signer/types`)
+  - 6 newly live-wired orchestration modules (`deleteLocalAccount`, `watchOnlyConversion`, `provisionAccount`, `importExistingWalletAccount`, `deriveExistingWalletAccount`, `existingWalletProtection`) via cached per-network `AccountSignerRepository` in `src/state/accounts/nshProvisioningAdapter.ts` and `src/state/accounts/accountOperations.ts`
+- **4 `ADAPTED`**: `AccountPickerSheet.styles.ts`, `styles.ts`, `PendingBackupBadge.tsx`, `discreetAccountLabel.ts`
+- **6 `PORTED`**: `CopyAddressButton.tsx`, `AccountPickerSheet.tsx`, `AccountsScreen.tsx` (`SettingsScreen.tsx`), `AccountDetailsScreen.tsx`, `AddAccountScreen.tsx` (`OnboardingScreen.tsx` + `GeneratedWalletBackup.tsx`), `WatchOnlyConversionAction.tsx`
+- **2 `UPSTREAM_UNREACHABLE`** (machine-verified 0 non-test importers in `/opt/fresnica/ref-mobile/src/`, `targets: []`, no fake routes): `createExistingWalletAccount.ts`, `WalletReadyScreen.tsx`
+
+### 4. 3 Restored Behavioral Gaps
+1. **Collision & duplicate-label address disambiguation**: extracted pure-TS `findReviewValueCollisions` into `src/core/ref/reviewValueCollisions.ts` and `computeAccountDisplayDisambiguation` in `AccountPickerSheet.tsx`, expanding full 56-char addresses in both `AccountPickerSheet` and `AccountsSettingsPage` (discreet mode still hides addresses completely).
+2. **`CopyAddressButton.tsx`**: full `'idle' | 'copying' | 'copied' | 'error'` state machine, busy double-tap guard, error/retry without leaking native details, mounted cleanup, all 3 forms (`iconOnly`, `buttonOnly`, default row) across `address` / `transaction-hash` / `order-id`, using upstream `.success` / `.error` i18n keys.
+3. **3-language + 12/24 + Regenerate mnemonic drafts**: `GeneratedWalletBackup.tsx` exposes `English` / `简体中文` / `繁體中文` selector, `24 words` / `12 words` switch, and passphrase-gated `Regenerate` powered by verbatim `prepareGeneratedMnemonicDrafts`, `refreshGeneratedMnemonicDraft`, and `commitGeneratedMnemonicDraft`.
+
+### 5. Status & Explicit Non-Claims
+- **L5 hardware E2E**: `PENDING_HARDWARE` (not executed on physical Android device in this round).
+- **Batch 3 (`features/onboarding`)**: NOT started.
+- **Note on `vendor/fresnica/reference/rust-client/src/wallet.rs`**: `import_watch_record` remains unchanged and rejects `C...` watch-only addresses (`watch-only wallet requires a Classic G address`).

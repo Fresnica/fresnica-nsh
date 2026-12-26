@@ -118,6 +118,18 @@ struct MnemonicWalletDraft {
     protection_inventory: Vec<WalletRecord>,
 }
 
+struct StagedWalletProvision {
+    seq: u64,
+    network: String,
+    record: WalletRecord,
+    protection_inventory: Vec<WalletRecord>,
+    source_name: Option<String>,
+    source_address: Option<String>,
+    source_slot_id: Option<String>,
+}
+
+const MAX_STAGED_PROVISIONS: usize = 32;
+
 fn ensure_custom_review_live(unsigned_xdr: &[u8]) -> Result<(), String> {
     let envelope = TransactionEnvelope::from_xdr(unsigned_xdr, Limits::none())
         .map_err(|error| error.to_string())?;
@@ -155,6 +167,7 @@ struct BridgeInner {
     swap_quotes: Mutex<HashMap<String, SwapQuoteLease>>,
     active_submits: Mutex<HashMap<String, usize>>,
     mnemonic_draft: Mutex<Option<MnemonicWalletDraft>>,
+    staged_provisions: Mutex<HashMap<String, StagedWalletProvision>>,
     protection_gate: Mutex<()>,
     protection_generation: AtomicU64,
     // Guarded by ledger_reads mutex; read-only inactive pauses do not retire signing approval.
@@ -235,6 +248,7 @@ impl BridgeInner {
             swap_quotes: Mutex::new(HashMap::new()),
             active_submits: Mutex::new(HashMap::new()),
             mnemonic_draft: Mutex::new(None),
+            staged_provisions: Mutex::new(HashMap::new()),
             protection_gate: Mutex::new(()),
             protection_generation: AtomicU64::new(0),
             review_scope_generation: AtomicU64::new(0),
@@ -943,6 +957,93 @@ fn validate_mnemonic_import_options<'a>(
         return Err("invalid-mnemonic-language".to_owned());
     }
     Ok(Some(trimmed))
+}
+
+fn insert_staged_provision(
+    inner: &BridgeInner,
+    network: &str,
+    record: WalletRecord,
+    protection_inventory: Vec<WalletRecord>,
+    source: Option<(String, String, String)>,
+) -> Result<String, String> {
+    let seq = inner.prep_seq.fetch_add(1, Ordering::Relaxed);
+    let handle = format!("nsh-staged:{seq}:{}", record.address);
+    let (source_name, source_address, source_slot_id) = match source {
+        Some((n, a, s)) => (Some(n), Some(a), Some(s)),
+        None => (None, None, None),
+    };
+    let mut map = inner
+        .staged_provisions
+        .lock()
+        .map_err(|_| "staged-provision-unavailable".to_owned())?;
+    while map.len() >= MAX_STAGED_PROVISIONS {
+        if let Some(oldest_key) = map
+            .iter()
+            .min_by_key(|(_, v)| v.seq)
+            .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest_key);
+        } else {
+            break;
+        }
+    }
+    map.insert(
+        handle.clone(),
+        StagedWalletProvision {
+            seq,
+            network: network.to_owned(),
+            record,
+            protection_inventory,
+            source_name,
+            source_address,
+            source_slot_id,
+        },
+    );
+    Ok(handle)
+}
+
+fn find_wallet_by_envelope_identity(
+    storage: &WalletStorage,
+    network: &str,
+    envelope_json: &str,
+    expected_public_key: &str,
+) -> Result<Option<WalletRecord>, String> {
+    let expected_pk = expected_public_key.trim();
+    if expected_pk.is_empty() || envelope_json.is_empty() {
+        return Ok(None);
+    }
+    for w in storage.list()? {
+        if w.watch_only() || !wallet_available_on_network(&w, network) || w.address != expected_pk {
+            continue;
+        }
+        let Ok(slot) = system_auth_slot(&w) else {
+            continue;
+        };
+        let identity = format!("{}:{}:{}:{}", w.name, w.address, network, slot.storage_id());
+        if identity == envelope_json {
+            return Ok(Some(w));
+        }
+    }
+    Ok(None)
+}
+
+fn unique_wallet_name(storage: &WalletStorage, requested: &str) -> Result<String, String> {
+    let existing: std::collections::HashSet<String> =
+        storage.list()?.into_iter().map(|w| w.name).collect();
+    let base = {
+        let trimmed = requested.trim();
+        if trimmed.is_empty() { "Stellar account" } else { trimmed }
+    };
+    if !existing.contains(base) {
+        return Ok(base.to_owned());
+    }
+    for idx in 2..=10_000 {
+        let candidate = format!("{base} {idx}");
+        if !existing.contains(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err("unable to allocate unique wallet name".to_owned())
 }
 
 fn save_or_upgrade_visible_watch_only(
@@ -5373,6 +5474,7 @@ impl FresnicaBridge {
         if let Ok(mut prepared)=self.inner.prepared.lock(){prepared.clear();}
         if let Ok(mut reviews) = self.inner.fee_bump_reviews.lock() { reviews.clear(); }
         if let Ok(mut quotes) = self.inner.swap_quotes.lock() { quotes.clear(); }
+        if let Ok(mut staged) = self.inner.staged_provisions.lock() { staged.clear(); }
         if let Ok(mut slot) = draft { *slot = None; }
         self.inner.lock_gate.is_locked()
     }
@@ -5967,6 +6069,357 @@ impl FresnicaBridge {
     /// Removes a WalletConnect v2 session from `redb`.
     pub fn wc_remove_session(&self, topic: String) -> Result<bool, String> {
         self.inner.dapp_store.remove_wc_session(topic.trim())
+    }
+
+    /// Stages a protected Classic secret signer in memory for verbatim `provisionAccount` orchestration.
+    /// Returns JSON `{ "signerPublicKey": "...", "envelopeJson": "nsh-staged:..." }`.
+    pub fn prepare_protected_secret(
+        &self,
+        network: String,
+        secret: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let secret = Zeroizing::new(secret);
+        let passcode = Zeroizing::new(passcode);
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let inventory = storage.list()?;
+        let record = import_secret_record(
+            "__staged__",
+            &network,
+            secret.as_str().trim(),
+            passcode.as_str(),
+        )?;
+        let public_key = record.address.clone();
+        let handle = insert_staged_provision(&self.inner, &network, record, inventory, None)?;
+        Ok(json!({
+            "signerPublicKey": public_key,
+            "envelopeJson": handle,
+        })
+        .to_string())
+    }
+
+    /// Stages a protected BIP-39 mnemonic signer with explicit passphrase, derivation index, and language.
+    /// Returns JSON `{ "signerPublicKey": "...", "envelopeJson": "nsh-staged:..." }`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_protected_mnemonic(
+        &self,
+        network: String,
+        mnemonic: String,
+        mnemonic_passphrase: String,
+        index: u32,
+        language: String,
+        passcode: String,
+    ) -> Result<String, String> {
+        let lang_opt = validate_mnemonic_import_options(index, &language)?;
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let mnemonic = Zeroizing::new(mnemonic);
+        let mnemonic_passphrase = Zeroizing::new(mnemonic_passphrase);
+        let passcode = Zeroizing::new(passcode);
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let inventory = storage.list()?;
+        let record = import_mnemonic_record(
+            "__staged__",
+            &network,
+            mnemonic.as_str().trim(),
+            mnemonic_passphrase.as_str(),
+            index as usize,
+            lang_opt,
+            passcode.as_str(),
+        )?;
+        let public_key = record.address.clone();
+        let handle = insert_staged_provision(&self.inner, &network, record, inventory, None)?;
+        Ok(json!({
+            "signerPublicKey": public_key,
+            "envelopeJson": handle,
+        })
+        .to_string())
+    }
+
+    /// Generates and stages a protected BIP-39 mnemonic draft in `english`, `chinese_simplified`, or `chinese_traditional`.
+    /// The phrase is returned once and NOT retained inside `staged_provisions`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_generated_mnemonic(
+        &self,
+        network: String,
+        language: String,
+        strength: u32,
+        mnemonic_passphrase: String,
+        index: u32,
+        passcode: String,
+    ) -> Result<String, String> {
+        let lang = language.trim();
+        if !matches!(lang, "english" | "chinese_simplified" | "chinese_traditional") {
+            return Err("invalid-mnemonic-language".to_owned());
+        }
+        if !matches!(strength, 128 | 256) {
+            return Err("invalid-mnemonic-word-count".to_owned());
+        }
+        if index > 0x7fff_ffff {
+            return Err("invalid-derivation-index".to_owned());
+        }
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let mnemonic_passphrase = Zeroizing::new(mnemonic_passphrase);
+        let passcode = Zeroizing::new(passcode);
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let inventory = storage.list()?;
+        let (record, phrase) = create_mnemonic_record(
+            "__staged__",
+            &network,
+            mnemonic_passphrase.as_str(),
+            index as usize,
+            lang,
+            strength as usize,
+            passcode.as_str(),
+        )?;
+        let public_key = record.address.clone();
+        let handle = insert_staged_provision(&self.inner, &network, record, inventory, None)?;
+        Ok(json!({
+            "signer": {
+                "signerPublicKey": public_key,
+                "envelopeJson": handle,
+            },
+            "mnemonic": phrase.as_str(),
+            "language": lang,
+            "index": index,
+        })
+        .to_string())
+    }
+
+    /// Derives and stages a protected HD sub-account signer (`index` 0..=0x7fffffff).
+    /// Enforces all source eligibility checks BEFORE passphrase verification.
+    pub fn prepare_derived_mnemonic_signer(
+        &self,
+        network: String,
+        source_envelope_json: String,
+        expected_source_public_key: String,
+        index: u32,
+        passcode: String,
+    ) -> Result<String, String> {
+        if index > 0x7fff_ffff {
+            return Err("invalid-derivation-index".to_owned());
+        }
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let passcode = Zeroizing::new(passcode);
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let inventory = storage.list()?;
+        let Some(source) = find_wallet_by_envelope_identity(
+            &storage,
+            &network,
+            source_envelope_json.trim(),
+            expected_source_public_key.trim(),
+        )?
+        else {
+            return Err("hd-source-not-eligible".to_owned());
+        };
+        if source.watch_only()
+            || source.wallet_type != "mnemonic"
+            || is_hidden(&source)
+            || needs_backup(&source)
+            || inventory.iter().filter(|w| w.address == source.address).count() != 1
+        {
+            return Err("hd-source-not-eligible".to_owned());
+        }
+        let actual_slot = system_auth_slot(&source)
+            .map(|s| s.storage_id())
+            .map_err(|_| "hd-source-not-eligible".to_owned())?;
+        let source_name = source.name.clone();
+        let source_address = source.address.clone();
+        let RevealedSigningMaterial::Mnemonic {
+            mnemonic,
+            mnemonic_passphrase,
+            language,
+            ..
+        } = reveal_record(&source, passcode.as_str()).map_err(|_| "invalid-passcode".to_owned())?
+        else {
+            return Err("hd-source-not-eligible".to_owned());
+        };
+        let derived = import_mnemonic_record(
+            "__staged__",
+            &network,
+            mnemonic.as_str(),
+            mnemonic_passphrase.as_str(),
+            index as usize,
+            Some(&language),
+            passcode.as_str(),
+        )?;
+        let public_key = derived.address.clone();
+        let handle = insert_staged_provision(
+            &self.inner,
+            &network,
+            derived,
+            inventory,
+            Some((source_name, source_address, actual_slot)),
+        )?;
+        Ok(json!({
+            "signerPublicKey": public_key,
+            "envelopeJson": handle,
+        })
+        .to_string())
+    }
+
+    /// Verifies an App Passphrase against either a staged provision handle or a stored wallet envelope identity.
+    pub fn verify_protected_signer_passphrase(
+        &self,
+        network: String,
+        envelope_json: String,
+        expected_public_key: String,
+        passcode: String,
+    ) -> Result<bool, String> {
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let passcode = Zeroizing::new(passcode);
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
+        let env = envelope_json.trim();
+        let expected_pk = expected_public_key.trim();
+        if env.starts_with("nsh-staged:") {
+            let map = self
+                .inner
+                .staged_provisions
+                .lock()
+                .map_err(|_| "staged-provision-unavailable".to_owned())?;
+            let Some(staged) = map.get(env) else {
+                return Err("staged-provision-not-found".to_owned());
+            };
+            if staged.network != network || staged.record.address != expected_pk {
+                return Ok(false);
+            }
+            return Ok(fresnica_client::wallet::verify_passcode(&staged.record, passcode.as_str()).is_ok());
+        }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let Some(record) = find_wallet_by_envelope_identity(&storage, &network, env, expected_pk)? else {
+            return Ok(false);
+        };
+        Ok(fresnica_client::wallet::verify_passcode(&record, passcode.as_str()).is_ok())
+    }
+
+    /// Atomically commits a single-use staged provision into `WalletStorage`.
+    /// Enforces lock gate, protection inventory, HD source re-check, address uniqueness, and visible watch-only upgrade.
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_staged_wallet_provision(
+        &self,
+        network: String,
+        staged_handle: String,
+        expected_address: String,
+        label: String,
+        backup_state: String,
+        upgrade_wallet_name: String,
+        upgrade_expected_address: String,
+    ) -> Result<String, String> {
+        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
+        let backup_verified = match backup_state.trim() {
+            "confirmed" | "not-required" => true,
+            "pending" | "deferred" => false,
+            _ => return Err("invalid-backup-state".to_owned()),
+        };
+        let mut staged = {
+            let mut map = self
+                .inner
+                .staged_provisions
+                .lock()
+                .map_err(|_| "staged-provision-unavailable".to_owned())?;
+            map.remove(staged_handle.trim())
+                .ok_or_else(|| "staged-provision-not-found".to_owned())?
+        };
+        if staged.network != network || staged.record.address != expected_address.trim() {
+            return Err("staged-provision-mismatch".to_owned());
+        }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let existing = storage.list()?;
+        if existing != staged.protection_inventory {
+            return Err("protection-context-changed".to_owned());
+        }
+        if let (Some(src_name), Some(src_addr), Some(src_slot)) = (
+            staged.source_name.as_deref(),
+            staged.source_address.as_deref(),
+            staged.source_slot_id.as_deref(),
+        ) {
+            let source = storage
+                .load(src_name)
+                .map_err(|_| "hd-source-not-eligible".to_owned())?;
+            if !wallet_available_on_network(&source, &network)
+                || source.address != src_addr
+                || source.watch_only()
+                || source.wallet_type != "mnemonic"
+                || is_hidden(&source)
+                || needs_backup(&source)
+                || existing.iter().filter(|w| w.address == source.address).count() != 1
+            {
+                return Err("hd-source-not-eligible".to_owned());
+            }
+            let actual_slot = system_auth_slot(&source)
+                .map(|s| s.storage_id())
+                .map_err(|_| "hd-source-not-eligible".to_owned())?;
+            if actual_slot != src_slot {
+                return Err("hd-source-not-eligible".to_owned());
+            }
+        }
+        if staged.record.wallet_type == "mnemonic" {
+            store_backup_state(&mut staged.record, backup_verified);
+        }
+        let upgrade_name = upgrade_wallet_name.trim();
+        let mut reads = self
+            .inner
+            .ledger_reads
+            .lock()
+            .map_err(|_| "node-read-unavailable".to_owned())?;
+        let saved = if !upgrade_name.is_empty() {
+            if upgrade_expected_address.trim() != staged.record.address {
+                return Err("watch-only-address-mismatch".to_owned());
+            }
+            let target = storage
+                .load(upgrade_name)
+                .map_err(|_| "watch-only-upgrade-unavailable".to_owned())?;
+            if !wallet_available_on_network(&target, &network)
+                || target.address != staged.record.address
+                || !target.watch_only()
+                || is_hidden(&target)
+            {
+                return Err("watch-only-upgrade-unavailable".to_owned());
+            }
+            let (upgraded, _) = save_or_upgrade_visible_watch_only(&storage, staged.record)?;
+            upgraded
+        } else {
+            if existing.iter().any(|w| w.address == staged.record.address) {
+                return Err("duplicate-account-identity".to_owned());
+            }
+            let trimmed_label = label.trim();
+            let name = unique_wallet_name(&storage, trimmed_label)?;
+            staged.record.name = name;
+            if !trimmed_label.is_empty() {
+                staged
+                    .record
+                    .metadata
+                    .insert("label".to_owned(), json!(trimmed_label));
+            }
+            storage.save(&staged.record, false)?;
+            staged.record
+        };
+        self.inner.retire_review_scope(&mut reads);
+        let _ = self.inner.protection_generation.fetch_add(1, Ordering::Relaxed);
+        serde_json::to_string(&wallet_to_json_for_network(&saved, &network)).map_err(|e| e.to_string())
     }
 }
 
@@ -8186,5 +8639,221 @@ mod tests {
         let mut unknown = import_watch_record("UnknownKind", "mainnet", CONTACT_ADDR).unwrap();
         unknown.wallet_type = "future-hardware".to_owned();
         assert!(needs_backup(&unknown));
+    }
+
+    #[test]
+    fn batch2_r3_staged_provision_3lang_verify_upgrade_and_lock_guards() {
+        let b = FresnicaBridge::new().unwrap();
+        let pass = "batch2-r3-strong-passphrase".to_owned();
+
+        // 1. 3-language x 12/24 mnemonic generation
+        for (lang, strength, expected_words) in [
+            ("english", 128u32, 12usize),
+            ("english", 256u32, 24usize),
+            ("chinese_simplified", 128u32, 12usize),
+            ("chinese_simplified", 256u32, 24usize),
+            ("chinese_traditional", 128u32, 12usize),
+            ("chinese_traditional", 256u32, 24usize),
+        ] {
+            let generated: serde_json::Value = serde_json::from_str(
+                &b.prepare_generated_mnemonic(
+                    "mainnet".to_owned(),
+                    lang.to_owned(),
+                    strength,
+                    "".to_owned(),
+                    0,
+                    pass.clone(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(generated["language"].as_str().unwrap(), lang);
+            assert_eq!(generated["index"].as_u64().unwrap(), 0);
+            let words: Vec<_> = generated["mnemonic"].as_str().unwrap().split_whitespace().collect();
+            assert_eq!(words.len(), expected_words);
+            let pk = generated["signer"]["signerPublicKey"].as_str().unwrap().to_owned();
+            let handle = generated["signer"]["envelopeJson"].as_str().unwrap().to_owned();
+            assert!(handle.starts_with("nsh-staged:"));
+            assert!(!b.verify_protected_signer_passphrase("mainnet".to_owned(), handle.clone(), pk.clone(), "wrong".to_owned()).unwrap());
+            assert!(b.verify_protected_signer_passphrase("mainnet".to_owned(), handle, pk, pass.clone()).unwrap());
+        }
+        assert_eq!(
+            b.prepare_generated_mnemonic("mainnet".to_owned(), "french".to_owned(), 128, "".to_owned(), 0, pass.clone()).unwrap_err(),
+            "invalid-mnemonic-language"
+        );
+        assert_eq!(
+            b.prepare_generated_mnemonic("mainnet".to_owned(), "english".to_owned(), 160, "".to_owned(), 0, pass.clone()).unwrap_err(),
+            "invalid-mnemonic-word-count"
+        );
+
+        // 2. Commit confirmed Chinese mnemonic & verify single-use handle
+        let zh_gen: serde_json::Value = serde_json::from_str(
+            &b.prepare_generated_mnemonic(
+                "mainnet".to_owned(),
+                "chinese_simplified".to_owned(),
+                128,
+                "".to_owned(),
+                0,
+                pass.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let zh_pk = zh_gen["signer"]["signerPublicKey"].as_str().unwrap().to_owned();
+        let zh_handle = zh_gen["signer"]["envelopeJson"].as_str().unwrap().to_owned();
+        let committed: serde_json::Value = serde_json::from_str(
+            &b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                zh_handle.clone(),
+                zh_pk.clone(),
+                "Primary ZH".to_owned(),
+                "confirmed".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(committed["address"].as_str().unwrap(), zh_pk);
+        assert_eq!(committed["backupPending"].as_bool().unwrap(), false);
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                zh_handle,
+                zh_pk.clone(),
+                "Replay".to_owned(),
+                "confirmed".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            )
+            .unwrap_err(),
+            "staged-provision-not-found"
+        );
+
+        // 3. Stored envelope identity verification (valid, wrong pass, tampered slot)
+        let zh_name = committed["name"].as_str().unwrap().to_owned();
+        let zh_slot = b.system_auth_slot_id("mainnet".to_owned(), zh_name.clone()).unwrap();
+        let zh_env = format!("{zh_name}:{zh_pk}:mainnet:{zh_slot}");
+        assert!(b.verify_protected_signer_passphrase("mainnet".to_owned(), zh_env.clone(), zh_pk.clone(), pass.clone()).unwrap());
+        assert!(!b.verify_protected_signer_passphrase("mainnet".to_owned(), zh_env.clone(), zh_pk.clone(), "bad-pass".to_owned()).unwrap());
+        assert!(!b.verify_protected_signer_passphrase("mainnet".to_owned(), format!("{zh_name}:{zh_pk}:mainnet:tampered"), zh_pk.clone(), pass.clone()).unwrap());
+
+        // 4. HD derive from confirmed mnemonic (index 0 valid, index > max rejected)
+        assert_eq!(
+            b.prepare_derived_mnemonic_signer("mainnet".to_owned(), zh_env.clone(), zh_pk.clone(), 0x8000_0000, pass.clone()).unwrap_err(),
+            "invalid-derivation-index"
+        );
+        let d0: serde_json::Value = serde_json::from_str(
+            &b.prepare_derived_mnemonic_signer("mainnet".to_owned(), zh_env.clone(), zh_pk.clone(), 0, pass.clone()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(d0["signerPublicKey"].as_str().unwrap(), zh_pk);
+        let d1: serde_json::Value = serde_json::from_str(
+            &b.prepare_derived_mnemonic_signer("mainnet".to_owned(), zh_env.clone(), zh_pk.clone(), 1, pass.clone()).unwrap(),
+        )
+        .unwrap();
+        let d1_pk = d1["signerPublicKey"].as_str().unwrap().to_owned();
+        let d1_handle = d1["envelopeJson"].as_str().unwrap().to_owned();
+        assert_ne!(d1_pk, zh_pk);
+        let d1_saved: serde_json::Value = serde_json::from_str(
+            &b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                d1_handle,
+                d1_pk.clone(),
+                "HD Child 1".to_owned(),
+                "not-required".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(d1_saved["address"].as_str().unwrap(), d1_pk);
+
+        // 5. Watch-only upgrade via staged mnemonic preserving metadata
+        const TEST_MNEM: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let staged_mnem: serde_json::Value = serde_json::from_str(
+            &b.prepare_protected_mnemonic(
+                "mainnet".to_owned(),
+                TEST_MNEM.to_owned(),
+                "extra-pass".to_owned(),
+                2,
+                "english".to_owned(),
+                pass.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mnem_pk = staged_mnem["signerPublicKey"].as_str().unwrap().to_owned();
+        let mnem_handle = staged_mnem["envelopeJson"].as_str().unwrap().to_owned();
+        b.add_watch_wallet("mainnet".to_owned(), "KeepLabel".to_owned(), mnem_pk.clone()).unwrap();
+        // Watch-only addition changes storage inventory, so stale handle is rejected!
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                mnem_handle,
+                mnem_pk.clone(),
+                "NewLabel".to_owned(),
+                "not-required".to_owned(),
+                "KeepLabel".to_owned(),
+                mnem_pk.clone(),
+            )
+            .unwrap_err(),
+            "protection-context-changed"
+        );
+        let fresh_mnem: serde_json::Value = serde_json::from_str(
+            &b.prepare_protected_mnemonic(
+                "mainnet".to_owned(),
+                TEST_MNEM.to_owned(),
+                "extra-pass".to_owned(),
+                2,
+                "english".to_owned(),
+                pass.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let fresh_handle = fresh_mnem["envelopeJson"].as_str().unwrap().to_owned();
+        let upgraded: serde_json::Value = serde_json::from_str(
+            &b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                fresh_handle,
+                mnem_pk.clone(),
+                "IgnoredLabel".to_owned(),
+                "not-required".to_owned(),
+                "KeepLabel".to_owned(),
+                mnem_pk.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(upgraded["name"].as_str().unwrap(), "KeepLabel");
+        assert_eq!(upgraded["protected"].as_bool().unwrap(), true);
+        assert_eq!(upgraded["address"].as_str().unwrap(), mnem_pk);
+
+        // 6. Lock session clears all in-memory staged provisions
+        let sec = b.prepare_protected_secret(
+            "mainnet".to_owned(),
+            stellar_strkey::Unredacted(&stellar_strkey::ed25519::PrivateKey([42u8; 32])).to_string().as_str().to_owned(),
+            pass.clone(),
+        );
+        let sec_val: serde_json::Value = serde_json::from_str(&sec.unwrap()).unwrap();
+        let sec_pk = sec_val["signerPublicKey"].as_str().unwrap().to_owned();
+        let sec_handle = sec_val["envelopeJson"].as_str().unwrap().to_owned();
+        b.lock_session();
+        let _ = b.unlock_session_with_passcode("mainnet".to_owned(), zh_name, pass.clone());
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                sec_handle,
+                sec_pk,
+                "AfterLock".to_owned(),
+                "not-required".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            )
+            .unwrap_err(),
+            "staged-provision-not-found"
+        );
     }
 }

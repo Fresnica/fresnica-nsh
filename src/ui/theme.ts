@@ -53,6 +53,7 @@ export interface ThemeColors {
   onSurfaceStrongMuted: string;
   overlayBackdrop: string;
   negative: string;
+  negativeStrong: string;
   negativeMuted: string;
   onDanger: string;
   incoming: string;
@@ -124,6 +125,7 @@ export function appThemeOf(mode: ThemeMode, accent: ThemeAccentId = "emerald"): 
         onSurfaceStrongMuted: dk.contentMuted,
         overlayBackdrop: dk.overlay,
         negative: dk.negative,
+        negativeStrong: dk.negative,
         negativeMuted: "#331A1D",
         onDanger: dk.onDanger ?? "#FFFFFF",
         incoming: dk.accentBlue,
@@ -164,6 +166,7 @@ export function appThemeOf(mode: ThemeMode, accent: ThemeAccentId = "emerald"): 
       onSurfaceStrongMuted: "#C5CEC8",
       overlayBackdrop: lt.overlay,
       negative: lt.negative,
+      negativeStrong: lt.negative,
       negativeMuted: "#FCEBEC",
       onDanger: lt.onDanger ?? "#FFFFFF",
       incoming: lt.accentBlue,

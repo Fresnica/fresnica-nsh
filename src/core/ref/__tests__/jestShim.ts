@@ -1,3 +1,4 @@
+let __mockCallOrderSeq = 0;
 // Thin Jest compatibility shim over nsh/test for verbatim ref-mobile pure-TS unit tests.
 import {
   afterAll,
@@ -90,6 +91,7 @@ export interface MockFn<T extends (...args: any[]) => any = (...args: any[]) => 
   (...args: Parameters<T>): ReturnType<T>;
   mock: {
     calls: any[][];
+    invocationCallOrder: number[];
     results: Array<{ type: "return" | "throw"; value: any }>;
   };
   mockReturnValue: (value: any) => MockFn<T>;
@@ -111,10 +113,12 @@ function createMockFn<R = any, A extends any[] = any[]>(
   let impl: ((...args: any[]) => any) | undefined = defaultImpl;
   let onceQueue: Array<(...args: any[]) => any> = [];
   const calls: any[][] = [];
+  const invocationCallOrder: number[] = [];
   const results: Array<{ type: "return" | "throw"; value: any }> = [];
 
   const mockFn = function (...args: any[]) {
     calls.push(args);
+    invocationCallOrder.push(++__mockCallOrderSeq);
     const active = onceQueue.length > 0 ? onceQueue.shift()! : impl;
     try {
       const value = active ? active(...args) : undefined;
@@ -126,7 +130,7 @@ function createMockFn<R = any, A extends any[] = any[]>(
     }
   } as MockFn<(...args: A) => R>;
 
-  mockFn.mock = { calls, results };
+  mockFn.mock = { calls, results, invocationCallOrder };
   mockFn.mockReturnValue = (value: any) => {
     impl = () => value;
     return mockFn;
@@ -161,11 +165,13 @@ function createMockFn<R = any, A extends any[] = any[]>(
   };
   mockFn.mockClear = () => {
     calls.length = 0;
+    invocationCallOrder.length = 0;
     results.length = 0;
     return mockFn;
   };
   mockFn.mockReset = () => {
     calls.length = 0;
+    invocationCallOrder.length = 0;
     results.length = 0;
     onceQueue = [];
     impl = undefined;

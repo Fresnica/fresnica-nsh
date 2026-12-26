@@ -35,8 +35,8 @@ APP = Path(__file__).resolve().parent.parent
 LEDGER_PATH = APP / "docs/PARITY_LEDGER.json"
 DEFAULT_REF = Path("/opt/fresnica/ref-mobile")
 
-AUDIT_STATUSES = {"UNAUDITED", "DIFF_FOUND", "VERIFIED", "RN_HOST_ONLY", "BLOCKED"}
-PORT_KINDS = {"UNASSIGNED", "VERBATIM", "ADAPTED", "PORTED", "RN_HOST_ONLY", "BLOCKED"}
+AUDIT_STATUSES = {"UNAUDITED", "DIFF_FOUND", "VERIFIED", "RN_HOST_ONLY", "UPSTREAM_UNREACHABLE", "BLOCKED"}
+PORT_KINDS = {"UNASSIGNED", "VERBATIM", "ADAPTED", "PORTED", "RN_HOST_ONLY", "UPSTREAM_UNREACHABLE", "BLOCKED"}
 LAYER_STATUSES = {"PENDING", "PASS", "FAIL", "N/A", "PENDING_HARDWARE"}
 
 EXPORT_PATTERNS = [
@@ -457,6 +457,42 @@ def _is_target_symbol_live_from_app(
     return len(matches) >= 2
 
 
+def collect_ref_non_test_importers(ref_root: Path) -> dict[str, set[str]]:
+    """Map each ref-mobile src file (relative to ref_root) to non-test files that import it."""
+    importers: dict[str, set[str]] = {}
+    if not (ref_root / "src").is_dir():
+        return importers
+
+    def resolve_any(importer: Path, spec: str) -> Path | None:
+        if spec.startswith("."):
+            return _resolve_relative_ts(ref_root, importer, spec)
+        for prefix, sub in (
+            ("@ui/", "src/ui/"),
+            ("@capabilities/", "src/capabilities/"),
+            ("@features/", "src/features/"),
+            ("@platform/", "src/platform/"),
+            ("@/", "src/"),
+        ):
+            if spec.startswith(prefix):
+                return _resolve_relative_ts(ref_root, ref_root / sub / "_anchor.ts", "./" + spec[len(prefix):])
+        return None
+
+    import_any_re = re.compile(r"""(?:from|import)\s+['"]([^'"\n]+)['"]""")
+    for f in (ref_root / "src").rglob("*"):
+        if not f.is_file() or f.suffix not in (".ts", ".tsx"):
+            continue
+        if "__tests__" in f.parts or f.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
+            continue
+        rel_importer = str(f.relative_to(ref_root))
+        txt = strip_ts_comments(f.read_text(encoding="utf-8", errors="replace"))
+        for m in import_any_re.finditer(txt):
+            target = resolve_any(f, m.group(1).strip())
+            if target is not None and target != f:
+                rel_target = str(target.relative_to(ref_root))
+                importers.setdefault(rel_target, set()).add(rel_importer)
+    return importers
+
+
 def module_of(rel: str) -> str:
     parts = Path(rel).parts
     if len(parts) >= 4:
@@ -583,6 +619,7 @@ def validate(args: argparse.Namespace) -> int:
     reachable, value_consumers, body_without_imports, imported_locals = collect_app_value_graph()
     type_consumers, body_without_all_imports = collect_type_consumers(reachable)
     rewrite_exceptions = 0
+    ref_importers = collect_ref_non_test_importers(ref_root) if ref_mounted else {}
 
     for e in entries:
         ref = e.get("ref", "")
@@ -808,6 +845,22 @@ def validate(args: argparse.Namespace) -> int:
                     f"MISCLASSIFIED RN_HOST_ONLY: {ref} is pure TS with no React/RN/Expo/native value dependency"
                 )
 
+        elif ast == "UPSTREAM_UNREACHABLE":
+            if pk != "UPSTREAM_UNREACHABLE":
+                errors.append(f"{ref}: UPSTREAM_UNREACHABLE auditStatus requires portKind UPSTREAM_UNREACHABLE")
+            if e.get("targets", []):
+                errors.append(f"{ref}: UPSTREAM_UNREACHABLE must have empty targets (do not fabricate fake routes or disguise other files)")
+            l1 = layers["l1_source"]
+            if l1.get("status") != "PASS" or len(l1.get("note", "").strip()) < 20:
+                errors.append(f"{ref}: UPSTREAM_UNREACHABLE requires l1_source PASS with specific note (>=20 chars)")
+            for lname in ("l2_tests", "l3_integration", "l4_ux_i18n", "l5_device"):
+                if layers[lname].get("status") != "N/A":
+                    errors.append(f"{ref}: UPSTREAM_UNREACHABLE requires {lname} status N/A (got {layers[lname].get('status')!r})")
+            if ref_mounted:
+                live_importers = sorted(ref_importers.get(ref, set()))
+                if live_importers:
+                    errors.append(f"MISCLASSIFIED UPSTREAM_UNREACHABLE: {ref} is imported by non-test ref-mobile files: {live_importers[:5]}")
+
         elif ast in {"DIFF_FOUND", "BLOCKED"}:
             if len(layers["l1_source"].get("note", "").strip()) < 15:
                 errors.append(f"{ref}: {ast} requires explicit discrepancy/blocker note")
@@ -821,7 +874,7 @@ def validate(args: argparse.Namespace) -> int:
             errors.append(f"ANTI-TEMPLATE FAIL: identical l1_source.note repeated across {n} RN_HOST_ONLY files: {note[:80]!r}")
 
     scope_label = f"module={args.module}" if args.module else "ALL"
-    summary = " ".join(f"{k}={counts[k]}" for k in ("VERIFIED", "RN_HOST_ONLY", "DIFF_FOUND", "BLOCKED", "UNAUDITED"))
+    summary = " ".join(f"{k}={counts[k]}" for k in ("VERIFIED", "RN_HOST_ONLY", "UPSTREAM_UNREACHABLE", "DIFF_FOUND", "BLOCKED", "UNAUDITED"))
     print(f"PARITY_LEDGER v2 [{scope_label}]: scoped={len(scoped)}/{len(entries)} {summary} STALE={len(stale)} REWRITE_EXCEPTIONS={rewrite_exceptions}")
 
     if stale:

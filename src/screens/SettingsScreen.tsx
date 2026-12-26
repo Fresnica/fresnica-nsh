@@ -1,3 +1,7 @@
+import { createStyles as createAccountStyles } from "../core/ref/features/accounts/styles";
+import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
+import { useThemedStyles } from "../ui/refHostAdapter";
+import { computeAccountDisplayDisambiguation } from "../features/accounts/AccountPickerSheet";
 import { NetworkSwitchSheet } from "../ui/NetworkSwitchSheet";
 import {
   beginSystemAuthDisable,
@@ -253,9 +257,19 @@ export function SettingsHomeScreen() {
 }
 
 export function AccountsSettingsPage() {
+  const acctStyles = useThemedStyles(createAccountStyles);
   const showHidden = signal(false);
   const sorting = signal(false);
   const sortError = signal(false);
+  const shownList = () => (sorting() ? wallets() : visibleWallets());
+  const disambiguation = () => {
+    const list = shownList();
+    return computeAccountDisplayDisambiguation(list, list.map((w) => walletDisplayName(w)));
+  };
+  const isFullAddress = (w: import("../types").WalletSummary) => {
+    const d = disambiguation();
+    return d.addressCollisions.has(w.address) || d.duplicateLabels.has(walletDisplayName(w).trim());
+  };
   const move = (w: import("../types").WalletSummary, direction: -1 | 1) => {
     sortError.set(false);
     try { moveWallet(w.name, w.address, direction); } catch { sortError.set(true); }
@@ -284,21 +298,10 @@ export function AccountsSettingsPage() {
       >
         <View style={{ gap: 14 }}>
           <If when={sorting() ? wallets().length > 0 : visibleWallets().length > 0}>
-            <GroupedCard>
+            <View style={{ gap: 10 }}>
               <Each of={sorting() ? wallets() : visibleWallets()} key={(w) => JSON.stringify([w.name,w.address])}>
                 {(w) => (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      paddingHorizontal: 14,
-                      paddingVertical: 12,
-                      gap: 12,
-                      borderBottomWidth: 1,
-                      borderBottomColor: appTheme().colors.separatorSubtle,
-                      backgroundColor: appTheme().colors.surface,
-                    }}
-                  >
+                  <View style={[acctStyles.accountCard, w().hidden ? acctStyles.accountCardHidden : undefined]}>
                     <Button
                       accessibilityLabel={walletDisplayName(w())}
                       onPress={() => {
@@ -307,17 +310,17 @@ export function AccountsSettingsPage() {
                       style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12 }}
                     >
                       <View style={{ flex: 1 }}>
-                        <AccountIdentity address={w().address} name={walletDisplayName(w())} avatarSize={38}
-                          nameAccessory={<View style={{ flexDirection: "row", gap: 4, flexWrap: "wrap" }}>
-                            <If when={w().hidden}><StatusPill label={t("account.hidden")} tone="neutral" /></If>
-                            <If when={isWalletReadOnly(w())}><StatusPill label={t("common.readOnly")} tone="neutral" /></If>
-                            <If when={isWalletBackupDeferred(w())}><StatusPill label={t("home.backupPendingTitle")} tone="neutral" /></If>
+                        <AccountIdentity address={w().address} name={walletDisplayName(w())} fullAddress={isFullAddress(w())} avatarSize={38}
+                          nameAccessory={<View style={acctStyles.badges}>
+                            <If when={w().hidden}><View style={acctStyles.hiddenBadge}><Text style={acctStyles.hiddenBadgeText}>{t("account.hidden")}</Text></View></If>
+                            <If when={isWalletReadOnly(w())}><View style={acctStyles.accessBadge}><Text style={acctStyles.accessBadgeText}>{t("common.readOnly")}</Text></View></If>
+                            <If when={isWalletBackupDeferred(w())}><PendingBackupBadge /></If>
                           </View>}
                         />
                       </View>
                       <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
                     </Button>
-                    <If when={sorting()} else={<CopyAddressButton address={w().address} label={`Copy ${walletDisplayName(w())}`} />}>
+                    <If when={sorting()} else={<CopyAddressButton iconOnly address={w().address} label={`Copy ${walletDisplayName(w())}`} />}>
                       <IconButton icon="chevronUp" accessibilityLabel={t("accounts.sort.moveUp")}
                         disabled={!wallets()[0] || walletIdentity(wallets()[0]) === walletIdentity(w())} onPress={() => move(w(), -1)} />
                       <IconButton icon="chevronDown" accessibilityLabel={t("accounts.sort.moveDown")}
@@ -326,10 +329,10 @@ export function AccountsSettingsPage() {
                   </View>
                 )}
               </Each>
-            </GroupedCard>
+            </View>
           </If>
 
-          <If when={sortError()}><Text style={{ color: appTheme().colors.textPrimary }}>{t("accounts.sort.error")}</Text></If>
+          <If when={sortError()}><Text style={acctStyles.sortError}>{t("accounts.sort.error")}</Text></If>
           <If when={!sorting() && hiddenWallets().length > 0}>
             <View style={{ gap: 8 }}>
               <FresnicaButton

@@ -1,10 +1,14 @@
 import type { FresnicaBridge } from "fresnica/native";
-import type { AccountSignerRepository, AccountSortOrderUpdate } from "../../core/ref/capabilities/account/AccountSignerRepository";
-import type { AccountRecord } from "../../core/ref/capabilities/account/types";
+import type {
+  AccountSignerRepository,
+  AccountSortOrderUpdate,
+} from "../../core/ref/capabilities/account/AccountSignerRepository";
 import { createNetworkAccountRepository } from "../../core/ref/capabilities/account/createNetworkAccountRepository";
+import type { AccountRecord } from "../../core/ref/capabilities/account/types";
 import { isWatchOnly as refIsWatchOnly } from "../../core/ref/capabilities/account/walletInvariants";
-import { securityCodeError } from "../../core/securityPolicy";
+import type { WatchOnlySignerRemoval } from "../../core/ref/capabilities/account/watchOnlyConversion";
 import { walletIdentity } from "../../core/accountManagement";
+import { securityCodeError } from "../../core/securityPolicy";
 import { createNshAccountSignerRepository, nshAccountId } from "../security/nshSecurityPorts";
 import type { NetworkId, WalletSummary } from "../../types";
 
@@ -16,6 +20,9 @@ export interface NshMutableAccountRepositoryDeps {
   readonly commitWalletOrder: (nextOrder: string[]) => void;
   readonly getScopeEpoch?: () => number;
   readonly getAuthGeneration?: () => number;
+  readonly onWalletCommitted?: (wallet: WalletSummary, kind: "watch" | "create" | "upgrade") => void;
+  readonly onDeleteAccount?: (accountId: string, wallet: WalletSummary) => void;
+  readonly onRemoveUniqueAccountSigner?: (expected: WatchOnlySignerRemoval, wallet: WalletSummary) => void;
 }
 
 function accountIdentityKind(w: Pick<WalletSummary, "address">): AccountRecord["identityKind"] {
@@ -30,12 +37,14 @@ function walletSortIndex(w: WalletSummary, order: readonly string[], fallbackInd
 /**
  * Real mutable AccountSignerRepository over NSH reactive wallets + persisted walletOrder + Rust bridge.
  *
- * Implements REAL write operations for sorting (`setAccountSortOrders`), renaming (`setAccountLabel`),
- * and visibility (`setAccountHidden`) so verbatim ref-mobile modules (`moveAccount`, `renameAccount`,
- * `setAccountHidden`) genuinely drive NSH state. Signer cryptographic persistence remains native in Rust.
+ * Implements real Rust-backed writes for sorting, renaming, visibility, watch-only creation,
+ * staged protected creation/upgrade, signer removal, and account deletion so verbatim ref-mobile
+ * orchestration modules (`moveAccount`, `renameAccount`, `setAccountHidden`, `deleteLocalAccount`,
+ * `prepareWatchOnlyConversion`, `provisionAccount`, `importExistingWalletAccount`,
+ * `deriveExistingWalletAccount`) genuinely drive NSH state and native Rust persistence.
  */
 export function createNshMutableAccountRepository(deps: NshMutableAccountRepositoryDeps): AccountSignerRepository {
-  const unsupportedCryptoWrite = (): never => {
+  const unsupportedDirectWrite = (): never => {
     throw securityCodeError("nsh-native-signer-mutation-required");
   };
 
@@ -72,16 +81,69 @@ export function createNshMutableAccountRepository(deps: NshMutableAccountReposit
   };
 
   const rawRepo: AccountSignerRepository = {
-    createAccount: unsupportedCryptoWrite,
-    createSigner: unsupportedCryptoWrite,
-    createAccountWithSigner: unsupportedCryptoWrite,
-    upgradeWatchOnlyAccountWithSigner: unsupportedCryptoWrite,
-    attachSigner: unsupportedCryptoWrite,
-    detachSigner: unsupportedCryptoWrite,
-    removeUniqueAccountSigner: unsupportedCryptoWrite,
-    deleteAccount: unsupportedCryptoWrite,
-    discardPendingMnemonicDraft: unsupportedCryptoWrite,
-    setSignerBackupState: unsupportedCryptoWrite,
+    createSigner: unsupportedDirectWrite,
+    attachSigner: unsupportedDirectWrite,
+    detachSigner: unsupportedDirectWrite,
+    discardPendingMnemonicDraft: unsupportedDirectWrite,
+    setSignerBackupState: unsupportedDirectWrite,
+
+    createAccount: (account) => {
+      const net = deps.getNetwork();
+      const raw = deps.getBridge().addWatchWallet(net, account.label.trim() || "Watch-only", account.address);
+      const saved = JSON.parse(raw) as WalletSummary;
+      deps.onWalletCommitted?.(saved, "watch");
+    },
+
+    createAccountWithSigner: ({ account, signer }) => {
+      const net = deps.getNetwork();
+      const raw = deps.getBridge().commitStagedWalletProvision(
+        net,
+        signer.envelopeJson ?? "",
+        account.address,
+        account.label,
+        signer.backupState ?? "not-required",
+        "",
+        "",
+      );
+      const saved = JSON.parse(raw) as WalletSummary;
+      deps.onWalletCommitted?.(saved, "create");
+    },
+
+    upgradeWatchOnlyAccountWithSigner: ({ accountId, signer }) => {
+      const target = findWalletByAccountId(accountId);
+      if (!target) throw securityCodeError("account-not-found");
+      if (target.protected) throw securityCodeError("account-not-watch-only");
+      const net = deps.getNetwork();
+      const raw = deps.getBridge().commitStagedWalletProvision(
+        net,
+        signer.envelopeJson ?? "",
+        target.address,
+        "",
+        signer.backupState ?? "not-required",
+        target.name,
+        target.address,
+      );
+      const saved = JSON.parse(raw) as WalletSummary;
+      deps.onWalletCommitted?.(saved, "upgrade");
+    },
+
+    removeUniqueAccountSigner: (expected) => {
+      const target = findWalletByAccountId(expected.account.id);
+      if (!target) throw securityCodeError("watch-only-conversion-retired");
+      if (!deps.onRemoveUniqueAccountSigner) {
+        throw securityCodeError("nsh-native-signer-mutation-required");
+      }
+      deps.onRemoveUniqueAccountSigner(expected, target);
+    },
+
+    deleteAccount: (accountId) => {
+      const target = findWalletByAccountId(accountId);
+      if (!target) throw securityCodeError("account-not-found");
+      if (!deps.onDeleteAccount) {
+        throw securityCodeError("nsh-native-signer-mutation-required");
+      }
+      deps.onDeleteAccount(accountId, target);
+    },
 
     getAccount: (accountId) => listAccounts().find((a) => a.id === accountId),
     listAccounts,

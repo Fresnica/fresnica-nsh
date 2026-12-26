@@ -12,12 +12,14 @@ import { t } from "../i18n";
 import { appTheme, externalTokenImagesEnabled, hapticsEnabled, requestTokenIcon, screenCaptureProtectionEnabled, showReserveValue, statusBanner, themeMode, tokenIconCache, useSystemSeparators } from "../state/wallet";
 import { FRESNICA_MARK_URI, UNKNOWN_TOKEN_URI, XLM_MARK_DARK_INK_URI, XLM_MARK_LIGHT_INK_URI } from "./brandAssets";
 import { AppIcon, type AppIconName, identiconDataUri } from "./icons";
+import { CopyAddressButton } from "../features/accounts/CopyAddressButton";
 import { accountAvatarPort } from "../state/accountAvatars";
 import { accountAvatarAddress, type AccountAvatarPort } from "../core/ref/AccountAvatars";
 import { formatPublicAddress } from "../core/ref/formatPublicAddress";
 import { discreetAccountLabel } from "../core/ref/discreetAccountLabel";
 
 export { AppIcon, type AppIconName } from "./icons";
+export { CopyAddressButton, type CopyAddressButtonProps, type CopyAddressKind, type CopyAddressStatus } from "../features/accounts/CopyAddressButton";
 
 // Re-exported persisted UI preferences from state/wallet
 export { hapticsEnabled, showReserveValue, useSystemSeparators };
@@ -802,27 +804,7 @@ export function StatusToast(props: { message: string; onDismiss: () => void }) {
   );
 }
 
-export function CopyAddressButton(props: { address: string; label?: string }) {
-  return (
-    <Button
-      accessibilityLabel={props.label ?? t("common.copyAddress")}
-      onPress={() => {
-        hapticLight();
-        void Clipboard.writeText(props.address);
-        statusBanner.set(t("common.copiedAddress"));
-      }}
-      style={{
-        width: 40,
-        height: 40,
-        borderRadius: 10,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <AppIcon name="copy" size={18} color={appTheme().colors.textSecondary} strokeWidth={1.85} />
-    </Button>
-  );
-}
+
 
 export function PublicAddressField(props: { address: string }) {
   return (
@@ -840,7 +822,7 @@ export function PublicAddressField(props: { address: string }) {
       <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: appTheme().colors.textPrimary }}>
         {props.address}
       </Text>
-      <CopyAddressButton address={props.address} />
+      <CopyAddressButton address={props.address} iconOnly />
     </View>
   );
 }

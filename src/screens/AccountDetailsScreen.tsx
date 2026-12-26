@@ -1,3 +1,6 @@
+import { surfaceGroupChrome } from "../core/ref/ui/components/Card/surfaceGroupStyles";
+import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
+import { WatchOnlyConversionAction } from "../features/accounts/WatchOnlyConversionAction";
 import { exactWallet, type WalletTarget } from "../core/accountManagement";
 import { Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
 import { t } from "../i18n";
@@ -22,9 +25,10 @@ import {
   requiresExistingAppPassphrase,
   protectionErrorText,
   attachWalletSecret,
+  canUpgradeWatchOnlyAccountFor,
+  upgradeWatchOnlyAccountAsync,
   copySecretWithAutoClear,
   canConvertToWatchOnly,
-  convertAccountToWatchOnly,
   errorBanner,
   isWalletBackupDeferred,
   isWalletReadOnly,
@@ -157,10 +161,6 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     });
   });
 
-  const detachOpen = signal(false);
-  const detachPasscode = signal("");
-  const detachBackupAck = signal(false);
-  const detachBusy = signal(false);
 
   const resumeTarget = signal<{ name: string; address: string } | null>(null);
   const deleteTarget = signal<WalletTarget | null>(null);
@@ -264,7 +264,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     }
   };
 
-  const handleAttach = () => {
+  const handleAttach = async () => {
     const w = targetWallet();
     if (!w) return;
     sheetMsg.set(null);
@@ -274,7 +274,13 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
           sheetMsg.set(t("accounts.add.import.invalidSecretFormat"));
           return;
         }
-        attachWalletSecret(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted(), w);
+        await upgradeWatchOnlyAccountAsync(w, {
+          kind: "secret",
+          secret: attachMaterial().trim(),
+          appPassphrase: attachPasscode(),
+          confirmAppPassphrase: attachProtection.confirmation(),
+          shortPassphraseRiskAccepted: attachProtection.shortRiskAccepted(),
+        });
       } else {
         if (checkMnemonicWordFormat(attachMaterial()) !== "valid") {
           sheetMsg.set(t("accounts.add.import.invalidMnemonicFormat"));
@@ -289,18 +295,16 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
           sheetMsg.set(t("accounts.add.import.invalidMaterial"));
           return;
         }
-        attachWalletMnemonic(
-          attachMaterial(),
-          attachPasscode(),
-          attachProtection.confirmation(),
-          attachProtection.shortRiskAccepted(),
-          w,
-          {
-            mnemonicPassphrase: attachMnemonicPassphrase(),
-            accountIndex: parsedIdx,
-            language: attachMnemonicLanguage(),
-          },
-        );
+        await upgradeWatchOnlyAccountAsync(w, {
+          kind: "mnemonic",
+          mnemonic: attachMaterial().trim(),
+          mnemonicPassphrase: attachMnemonicPassphrase(),
+          index: parsedIdx,
+          language: attachMnemonicLanguage().trim() || undefined,
+          appPassphrase: attachPasscode(),
+          confirmAppPassphrase: attachProtection.confirmation(),
+          shortPassphraseRiskAccepted: attachProtection.shortRiskAccepted(),
+        });
       }
       attachMaterial.set("");
       attachMnemonicPassphrase.set("");
@@ -310,37 +314,6 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       attachOpen.set(false);
     } catch (err) {
       sheetMsg.set(protectionErrorText(err));
-    }
-  };
-
-  const handleDetach = async () => {
-    const w = targetWallet();
-    if (!w || detachBusy() || !detachBackupAck() || !detachPasscode()) return;
-    sheetMsg.set(null);
-    detachBusy.set(true);
-    const controller = new AbortController();
-    try {
-      await convertAccountToWatchOnly({
-        target: w,
-        passcode: detachPasscode(),
-        backupAcknowledged: detachBackupAck(),
-        signal: controller.signal,
-      });
-      detachPasscode.set("");
-      detachBackupAck.set(false);
-      detachOpen.set(false);
-    } catch (err) {
-      const msg = String(err);
-      sheetMsg.set(
-        msg.includes("watch-only-conversion-pending")
-          ? t("accounts.convert.pending")
-          : msg.includes("invalid")
-            ? t("accounts.convert.invalidPassphrase")
-            : protectionErrorText(err),
-      );
-    } finally {
-      detachBusy.set(false);
-      controller.abort();
     }
   };
 
@@ -375,6 +348,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     <View style={{ minWidth: 190, flex: 1 }}>
                       <AccountIdentity address={w().address} name={walletDisplayName(w())}
                         avatar={<AccountAvatar address={w().address} size={49} active={selectedWallet()?.name === w().name && !w().hidden} />}
+                        nameAccessory={<If when={isWalletBackupDeferred(w())}><PendingBackupBadge /></If>}
                         addressContent={<View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                           <Text style={{ flex: 1, fontSize: 11, lineHeight: 17, color: appTheme().colors.textPrimary }}>{w().address}</Text>
                           <CopyAddressButton address={w().address} />
@@ -387,7 +361,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                 </GroupedCard>
 
                 {/* Info Card: Identity / Access / Network / Visibility + Copy address */}
-                <GroupedCard>
+                <View style={surfaceGroupChrome(appTheme()).card}>
                   <InfoRow label={t("account.identity")} value={w().address.startsWith("C") ? t("accounts.select.kind.contract") : t("account.classic")} />
                   <If when={isWalletReadOnly(w())}>
                     <InfoRow label={t("account.access")} value={t("common.readOnly")} />
@@ -401,7 +375,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     value={w().hidden ? t("account.hidden") : t("account.visible")}
                     last={true}
                   />
-                </GroupedCard>
+                </View>
 
                 {/* Wallet actions (visible accounts only): Send & Manage assets side-by-side */}
                 <If when={!w().hidden}>
@@ -453,7 +427,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <If
                     when={!isWalletBackupDeferred(w()) && w().protected}
                     else={
-                      <If when={!w().protected && !w().hidden}>
+                      <If when={canUpgradeWatchOnlyAccountFor(w())}>
                         <FresnicaButton
                           label={t("account.addSigningKey")}
                           variant="secondary"
@@ -479,16 +453,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                         />
                       </If>
                       <If when={canConvertToWatchOnly(w())}>
-                        <FresnicaButton
-                          label={t("account.convertWatchOnly")}
-                          variant="secondary"
-                          onPress={() => {
-                            sheetMsg.set(null);
-                            detachBackupAck.set(false);
-                            detachPasscode.set("");
-                            detachOpen.set(true);
-                          }}
-                        />
+                        <WatchOnlyConversionAction wallet={w()} />
                       </If>
                     </View>
                   </If>
@@ -664,50 +629,10 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
           </If>
           <AppPassphraseFields fields={attachProtection} existing={requiresExistingAppPassphrase()} />
           <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-          <FresnicaButton label={t("common.confirm")} disabled={!attachProtection.ready(requiresExistingAppPassphrase())} onPress={handleAttach} />
+          <FresnicaButton label={t("common.confirm")} disabled={!attachProtection.ready(requiresExistingAppPassphrase())} onPress={() => { void handleAttach(); }} />
         </View>
       </BottomSheet>
 
-      {/* Convert to Watch-Only Sheet */}
-      <BottomSheet
-        sensitive={true}
-        open={detachOpen()}
-        title={t("account.convertWatchOnly")}
-        onClose={() => {
-          if (detachBusy()) return;
-          detachPasscode.set("");
-          detachBackupAck.set(false);
-          detachOpen.set(false);
-        }}
-      >
-        <View style={{ gap: 12 }}>
-          <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>
-            {t("accounts.convert.description")}
-          </Text>
-          <AppSwitchRow
-            title={t("accounts.convert.backup")}
-            checked={detachBackupAck()}
-            disabled={detachBusy()}
-            last={true}
-            onChange={(checked) => detachBackupAck.set(checked)}
-          />
-          <FieldInput
-            label={t("common.passcode")}
-            placeholder="••••••"
-            value={detachPasscode()}
-            masked={true}
-            disabled={detachBusy()}
-            onChange={(v) => detachPasscode.set(v)}
-          />
-          <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-          <FresnicaButton
-            label={t("account.convertWatchOnly")}
-            variant="danger"
-            disabled={detachBusy() || !detachBackupAck() || !detachPasscode()}
-            onPress={() => { void handleDetach(); }}
-          />
-        </View>
-      </BottomSheet>
 
       <If when={resumeTarget()}>
         {(target) => <ResumeBackupSheet name={target().name} address={target().address} onClose={() => resumeTarget.set(null)} />}

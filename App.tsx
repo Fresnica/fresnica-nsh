@@ -97,6 +97,7 @@ import { QrScannerSheet } from "./src/ui/QrScannerSheet";
 import { createWalletConnectReviewEntry, WalletConnectPendingReviewBanner, WalletConnectSigningSheet }
   from "./src/ui/WalletConnectSigningSheet";
 import { discreetAccountLabel } from "./src/core/ref/discreetAccountLabel";
+import { AccountPickerSheet } from "./src/features/accounts/AccountPickerSheet";
 import { FRESNICA_ACTIONS_MARK_URI } from "./src/ui/brandAssets";
 import {
   AccountIdentityCard,
@@ -811,60 +812,23 @@ function FresnicaApp() {
                   </View>
                 </BottomSheet>
 
-                <BottomSheet
+                <AccountPickerSheet
                   open={accountPickerOpen()}
-                  title={t("home.selectWallet")}
+                  wallets={visibleWallets()}
+                  selectedWalletName={selectedWallet()?.name}
+                  hideAddresses={discreetMode()}
+                  isBackupPending={(w) => isWalletBackupDeferred(w)}
+                  displayName={(w) => walletDisplayName(w)}
+                  onToggleAddresses={() => void setDiscreet(!discreetMode())}
+                  onAddAccount={() => {
+                    activatePrimaryTab("home");
+                    homeStack.push("add-account");
+                  }}
+                  onSelectWallet={(w) => {
+                    selectWallet(w.name);
+                  }}
                   onClose={() => accountPickerOpen.set(false)}
-                  headerTrailing={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                      <IconButton
-                        icon={discreetMode() ? "eyeOff" : "eye"}
-                        size={18}
-                        color={discreetMode() ? appTheme().colors.actionPrimary : appTheme().colors.textSecondary}
-                        accessibilityLabel={discreetMode() ? t("account.showAddresses") : t("account.hideAddresses")}
-                        onPress={() => void setDiscreet(!discreetMode())}
-                      />
-                      <IconButton
-                        icon="plus"
-                        size={18}
-                        color={appTheme().colors.textPrimary}
-                        accessibilityLabel={t("home.addWallet")}
-                        onPress={() => {
-                          accountPickerOpen.set(false);
-                          activatePrimaryTab("home");
-                          homeStack.push("add-account");
-                        }}
-                      />
-                    </View>
-                  }
-                >
-                  <GroupedCard>
-                    <Each of={visibleWallets()} key={(w) => w.name}>
-                      {(w, idx) => (
-                        <AccountIdentityCard
-                          presentation="selectable"
-                          name={discreetMode()?discreetAccountLabel({label:walletDisplayName(w()),address:w().address})??t("home.privacy.numberedAccount",{index:idx()+1}):walletDisplayName(w())}
-                          address={w().address}
-                          showAddress={!discreetMode()}
-                          supportingText={[
-                            !w().protected?t("common.readOnly"):null,
-                            isWalletBackupDeferred(w())?t("home.backupPendingTitle"):null,
-                          ].filter(Boolean).join(" · ")||undefined}
-                          selected={selectedWallet()?.name===w().name}
-                          trailing={
-                            <If when={selectedWallet()?.name === w().name}>
-                              <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} strokeWidth={2.4} />
-                            </If>
-                          }
-                          onPress={() => {
-                            selectWallet(w().name);
-                            accountPickerOpen.set(false);
-                          }}
-                        />
-                      )}
-                    </Each>
-                  </GroupedCard>
-                </BottomSheet>
+                />
 
                 <NetworkSwitchSheet />
                 <RequestDeepLinkSheet />

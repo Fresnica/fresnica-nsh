@@ -42,6 +42,7 @@ import {
   selectedWallet,
   selectWallet,
   setAppLockEnabled,
+  stopLedgerReadLifecycle,
   setWalletHidden,
   wallets,
 } from "../state/wallet";
@@ -147,6 +148,8 @@ test("Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccoun
   expect(findOrphanSigners()).toEqual([]);
 });
 
+const yieldMacrotask = () => new Promise<void>((r) => setTimeout(r, 0));
+
 test("Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection", async () => {
   await bootstrapWallet();
   await setAppLockEnabled(false);
@@ -161,6 +164,7 @@ test("Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-ad
   const addr1 = wallets().find((w) => w.name === "Mnem1")!.address;
   expect(importMnemonicWallet("MnemPass", PHRASE, PASS, "", false, { accountIndex: 0, mnemonicPassphrase: "salt", language: "english" })).toBe(true);
   const addrPass = wallets().find((w) => w.name === "MnemPass")!.address;
+  await yieldMacrotask();
 
   expect(addr0).not.toBe(addr1);
   expect(addr0).not.toBe(addrPass);
@@ -182,9 +186,11 @@ test("Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-ad
   expect(conv.wallet.label).toBe("KeptLabel");
   expect(wallets().find((w) => w.name === "Mnem1")?.protected).toBe(false);
   expect(wallets().find((w) => w.name === "Mnem1")?.label).toBe("KeptLabel");
+  await yieldMacrotask();
 
   // Importing same mnemonic index 1 upgrades visible watch-only "Mnem1" atomically instead of creating "OtherName"
   expect(importMnemonicWallet("OtherName", PHRASE, PASS, "", false, { accountIndex: 1, language: "english" })).toBe(true);
+  await yieldMacrotask();
   expect(wallets().some((w) => w.name === "OtherName")).toBe(false);
   expect(wallets().find((w) => w.name === "Mnem1")?.protected).toBe(true);
   expect(wallets().find((w) => w.name === "Mnem1")?.label).toBe("KeptLabel");
@@ -195,6 +201,7 @@ test("Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-ad
   const reattached = attachWalletMnemonic(PHRASE, PASS, "", false, { network: network(), name: "Mnem1", address: addr1 }, { accountIndex: 1, language: "english" });
   expect(reattached.protected).toBe(true);
   expect(reattached.label).toBe("KeptLabel");
+  await yieldMacrotask();
 
   // Importing matching secret key over a visible watch-only account also upgrades in place
   const sec = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
@@ -203,11 +210,14 @@ test("Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-ad
   expect(importSecretWallet("SecTemp", sec, PASS, "", false)).toBe(true);
   const actualSecAddr = wallets().find((w) => w.name === "SecTemp")!.address;
   detachWalletSigner(PASS, { network: network(), name: "SecTemp", address: actualSecAddr });
+  await yieldMacrotask();
   renameWallet("SecTemp", "SecLabel", { network: network(), name: "SecTemp", address: actualSecAddr });
   expect(importSecretWallet("SecNewName", sec, PASS, "", false)).toBe(true);
   expect(wallets().some((w) => w.name === "SecNewName")).toBe(false);
   expect(wallets().find((w) => w.name === "SecTemp")?.protected).toBe(true);
   expect(wallets().find((w) => w.name === "SecTemp")?.label).toBe("SecLabel");
+  await new Promise((r) => setTimeout(r, 40));
+  stopLedgerReadLifecycle();
 });
 
 test("Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff", async () => {

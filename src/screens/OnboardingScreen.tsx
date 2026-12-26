@@ -3,18 +3,17 @@ import { nshAccountId } from "../state/security/nshSecurityPorts";
 import { Scroll, Text, View, cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import { t } from "../i18n";
 import {
-  addWatchOnlyWallet,
   appTheme,
-  createProtectedWallet,
   DEFAULT_NEW_MNEMONIC_WORD_COUNT,
   type NewMnemonicWordCount,
-  deriveHdWallet,
-  discardNewWalletDraft,
-  importMnemonicWallet,
-  importSecretWallet,
+  deriveExistingWalletAsync,
+  discardGeneratedMnemonicDraftSession,
+  generatedMnemonicDraftSession,
+  importExistingWalletAsync,
   listHdSourceCandidates,
   network,
-  newWalletDraft,
+  prepareGeneratedMnemonicDraftsAsync,
+  registerWatchOnlyAccountAsync,
   showNetworkBadge,
   networkBadgeLabel,
   stellarHdPath,
@@ -119,14 +118,16 @@ export function OnboardingScreen(props: {
   const mnemonicIndexInput = signal("0");
   const mnemonicLanguageInput = signal("");
   const mnemonicWordCount = signal<NewMnemonicWordCount>(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
-  const ownedDraftId = signal<string | null>(null);
-  const activeDraftId = () => {
-    const current = newWalletDraft();
-    return current && current.draftId === ownedDraftId() ? current.draftId : null;
+  const ownedSessionId = signal<string | null>(null);
+  const busy = signal(false);
+  const activeSessionId = () => {
+    const current = generatedMnemonicDraftSession();
+    return current && current.sessionId === ownedSessionId() ? current.sessionId : null;
   };
   const discard = () => {
-    const id = untracked(ownedDraftId);
-    if (id) discardNewWalletDraft(id);
+    const id = untracked(ownedSessionId);
+    if (id) discardGeneratedMnemonicDraftSession(id);
+    ownedSessionId.set(null);
   };
   cleanup(discard);
 
@@ -222,9 +223,14 @@ export function OnboardingScreen(props: {
                   icon="plus"
                   disabled={!protection.ready(requiresExistingAppPassphrase())}
                   onPress={() => {
-                    const id = createProtectedWallet(labelInput(), passcodeInput(), mnemonicWordCount(), protection.confirmation(), protection.shortRiskAccepted());
-                    ownedDraftId.set(id);
-                    if (id) protection.reset();
+                    if (busy()) return;
+                    busy.set(true);
+                    void prepareGeneratedMnemonicDraftsAsync(labelInput(), passcodeInput(), mnemonicWordCount(), protection.confirmation(), protection.shortRiskAccepted())
+                      .then((id) => {
+                        ownedSessionId.set(id);
+                        if (id) protection.reset();
+                      })
+                      .finally(() => busy.set(false));
                   }}
                 />
               </FresnicaCard>
@@ -294,17 +300,17 @@ export function OnboardingScreen(props: {
                     const pickedWallet = picked
                       ? wallets().find((w) => w.network === network() && nshAccountId(w) === picked.signerId && w.protected && !w.hidden)
                       : undefined;
-                    if (idx === undefined || !pickedWallet) return;
-                    try {
-                      deriveHdWallet(labelInput(), idx, passcodeInput(), {
-                        network: pickedWallet.network,
-                        name: pickedWallet.name,
-                        address: pickedWallet.address,
-                      });
-                      finish();
-                    } catch {
-                      // Wallet helper already publishes errorBanner
-                    }
+                    if (idx === undefined || !picked || !pickedWallet) return;
+                    if (busy()) return;
+                    busy.set(true);
+                    void deriveExistingWalletAsync({
+                      sourceSignerId: picked.signerId,
+                      index: idx,
+                      appPassphrase: passcodeInput(),
+                      label: labelInput().trim() || undefined,
+                    })
+                      .then((ok) => { if (ok) finish(); })
+                      .finally(() => busy.set(false));
                   }}
                 />
               </FresnicaCard>
@@ -383,22 +389,21 @@ export function OnboardingScreen(props: {
                   onPress={() => {
                     const idx = parseAccountImportIndex(mnemonicIndexInput());
                     if (idx === undefined) return;
-                    if (
-                      importMnemonicWallet(
-                        labelInput(),
-                        phraseInput(),
-                        passcodeInput(),
-                        protection.confirmation(),
-                        protection.shortRiskAccepted(),
-                        {
-                          mnemonicPassphrase: mnemonicPassphraseInput(),
-                          accountIndex: idx,
-                          language: mnemonicLanguageInput(),
-                        },
-                      )
-                    ) {
-                      finish();
-                    }
+                    if (busy()) return;
+                    busy.set(true);
+                    void importExistingWalletAsync({
+                      kind: "mnemonic",
+                      mnemonic: phraseInput(),
+                      mnemonicPassphrase: mnemonicPassphraseInput(),
+                      index: idx,
+                      language: mnemonicLanguageInput().trim() || undefined,
+                      appPassphrase: passcodeInput(),
+                      confirmAppPassphrase: protection.confirmation(),
+                      shortPassphraseRiskAccepted: protection.shortRiskAccepted(),
+                      label: labelInput().trim() || undefined,
+                    })
+                      .then((ok) => { if (ok) finish(); })
+                      .finally(() => busy.set(false));
                   }}
                 />
               </FresnicaCard>
@@ -448,7 +453,18 @@ export function OnboardingScreen(props: {
                   icon="lockKeyhole"
                   disabled={!protection.ready(requiresExistingAppPassphrase())}
                   onPress={() => {
-                    if (importSecretWallet(labelInput(), secretInput(), passcodeInput(), protection.confirmation(), protection.shortRiskAccepted())) finish();
+                    if (busy()) return;
+                    busy.set(true);
+                    void importExistingWalletAsync({
+                      kind: "secret",
+                      secret: secretInput(),
+                      appPassphrase: passcodeInput(),
+                      confirmAppPassphrase: protection.confirmation(),
+                      shortPassphraseRiskAccepted: protection.shortRiskAccepted(),
+                      label: labelInput().trim() || undefined,
+                    })
+                      .then((ok) => { if (ok) finish(); })
+                      .finally(() => busy.set(false));
                   }}
                 />
               </FresnicaCard>
@@ -486,7 +502,11 @@ export function OnboardingScreen(props: {
                   label={t("onboarding.addWatchBtn")}
                   icon="eye"
                   onPress={() => {
-                    if (addWatchOnlyWallet(addressInput(), labelInput())) finish();
+                    if (busy()) return;
+                    busy.set(true);
+                    void registerWatchOnlyAccountAsync(addressInput(), labelInput())
+                      .then((ok) => { if (ok) finish(); })
+                      .finally(() => busy.set(false));
                   }}
                 />
               </FresnicaCard>
@@ -596,12 +616,12 @@ export function OnboardingScreen(props: {
   const draftSheet = () => (
     <BottomSheet
       sensitive={true}
-      open={activeDraftId() !== null}
+      open={activeSessionId() !== null}
       title={t("accounts.add.backup.title")}
       onClose={discard}
     >
-      <If when={activeDraftId()}>
-        {(draftId) => <GeneratedWalletBackup draftId={draftId()} onSaved={finish} />}
+      <If when={activeSessionId()}>
+        {(sessionId) => <GeneratedWalletBackup sessionId={sessionId()} onSaved={finish} />}
       </If>
     </BottomSheet>
   );

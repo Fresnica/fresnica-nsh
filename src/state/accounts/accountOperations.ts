@@ -2,14 +2,14 @@ import { signal } from "nsh";
 import type { FresnicaBridge } from "fresnica/native";
 import { moveAccount, orderAccounts } from "../../core/ref/capabilities/account/accountOrder";
 import { setAccountHidden as refSetAccountHidden } from "../../core/ref/capabilities/account/accountVisibility";
+import { deleteLocalAccount as refDeleteLocalAccount } from "../../core/ref/capabilities/account/deleteLocalAccount";
 import { isAccountReadOnly as refIsAccountReadOnly } from "../../core/ref/capabilities/account/isAccountReadOnly";
-import {
-  canKeepLegacyMnemonicDraft,
-} from "../../core/ref/capabilities/account/pendingMnemonicDraft";
+import { canKeepLegacyMnemonicDraft } from "../../core/ref/capabilities/account/pendingMnemonicDraft";
 import { renameAccount as refRenameAccount } from "../../core/ref/capabilities/account/renameAccount";
 import { findOrphanSignerIds as refFindOrphanSignerIds } from "../../core/ref/capabilities/account/walletInvariants";
 import {
   assertWatchOnlyConversionCurrent,
+  prepareWatchOnlyConversion,
   watchOnlyConversionSigner,
   type WatchOnlySignerRemoval,
 } from "../../core/ref/capabilities/account/watchOnlyConversion";
@@ -55,6 +55,7 @@ export interface AccountOperationsDeps {
   readonly rollbackAccountMutationRevocation: (staged: StagedRevocation) => void;
   readonly reconcilePendingBiometricRevocations: () => Promise<string[]>;
   readonly clearDeferredBackupFor: (walletName: string) => void;
+  readonly hasEnrolledBiometricSlot?: (walletName: string) => boolean;
   readonly onAccountRenamed: (wallet: WalletSummary, prevLabel: string) => void;
   readonly onAccountVisibilityChanged: (wallet: WalletSummary, hidden: boolean) => void;
   readonly onAccountDetached: (wallet: WalletSummary) => void;
@@ -73,7 +74,12 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     if (added.length > 0) pendingAccountCleanups.set([...prev, ...added]);
   };
 
-  const repo = () =>
+  const repo = (
+    overrides?: Pick<
+      Parameters<typeof createNshMutableAccountRepository>[0],
+      "onDeleteAccount" | "onRemoveUniqueAccountSigner"
+    >,
+  ) =>
     createNshMutableAccountRepository({
       getBridge: deps.getBridge,
       getNetwork: deps.getNetwork,
@@ -82,6 +88,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
       commitWalletOrder: deps.commitWalletOrder,
       getScopeEpoch: deps.getScopeEpoch,
       getAuthGeneration: deps.getAuthGeneration,
+      ...overrides,
     });
 
   const resolveManaged = (target?: WalletTarget | null): WalletSummary => {
@@ -105,7 +112,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
       return {
         id,
         address: w.address,
-        identityKind: (w.address.startsWith("C") ? "contract" : "classic") as "contract" | "classic",
+        identityKind: w.address.startsWith("C") ? ("contract" as const) : ("classic" as const),
         networkId: net,
         label: w.label ?? w.name,
         sortOrder: pos >= 0 ? pos : order.length + idx,
@@ -122,7 +129,6 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
   const moveWallet = (name: string, address: string, direction: -1 | 1): void => {
     const w = resolveManaged({ name, address, network: deps.getNetwork() });
     const accountId = nshAccountId(w);
-    // Drives real repository.setAccountSortOrders via verbatim ref-mobile moveAccount().
     moveAccount(
       { repository: repo(), now: () => new Date() },
       accountId,
@@ -157,7 +163,6 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     if (hidden && isBackupPendingForAccount(w)) {
       throw securityCodeError("account-hide-requires-verified-backup");
     }
-    // Enforces last-visible-account-cannot-be-hidden + canKeepLegacyMnemonicDraft via verbatim ref-mobile.
     refSetAccountHidden(
       { repository: repo(), now: () => new Date() },
       nshAccountId(w),
@@ -189,12 +194,12 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     return refFindOrphanSignerIds(signers, refs);
   };
 
-  const isBackupPendingForAccount = (w: WalletSummary | null | undefined): boolean => {
-    if (!w) return false;
-    if (w.backupPending === true) return true;
+  const isBackupPendingForAccount = (w: Pick<WalletSummary, "protected" | "walletType" | "backupPending">): boolean => {
     if (!w.protected) return false;
+    if (w.backupPending === true) return true;
     if (w.walletType === "secret") return false;
     if (w.walletType === "mnemonic") return w.backupPending !== false;
+    // Unknown protected walletType MUST fail closed as backup-pending.
     return true;
   };
 
@@ -207,7 +212,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
   const canConvertToWatchOnly = (target?: WalletTarget | null): boolean => {
     if (!target) return false;
     const w = exactWallet(deps.getWallets(), target, deps.getNetwork());
-    if (!w || !w.protected || w.hidden || isBackupPendingForAccount(w)) return false;
+    if (!w || isBackupPendingForAccount(w)) return false;
     return watchOnlyConversionSigner(repo(), { id: nshAccountId(w), address: w.address }) !== undefined;
   };
 
@@ -217,9 +222,10 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     expectedSlotId: string,
     passcode: string,
     deferReconcile = false,
+    existingStaged: StagedRevocation | null = null,
   ): WatchOnlyConversionOutcome => {
     const net = deps.getNetwork();
-    const stagedRevocation = deps.stageAccountMutationRevocation(w.name);
+    const stagedRevocation = existingStaged ?? deps.stageAccountMutationRevocation(w.name);
     let parsed: {
       wallet: WalletSummary;
       detached: boolean;
@@ -263,51 +269,145 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     return { committed: true, wallet: parsed.wallet, cleanupPending, cleanupErrors };
   };
 
+  /**
+   * Executes watch-only conversion through verbatim `ref-mobile` `prepareWatchOnlyConversion`.
+   * Native Rust detach runs inside `repository.removeUniqueAccountSigner`, while biometric
+   * slot revocation is staged prior to commit and reconciled immediately AFTER `protectionMutex` releases.
+   */
   const convertAccountToWatchOnly = async (input: {
     target: WalletTarget;
     passcode: string;
     backupAcknowledged: boolean;
     signal: AbortSignal;
   }): Promise<WatchOnlyConversionOutcome> => {
-    if (!input.backupAcknowledged || !input.passcode) {
-      throw securityCodeError("watch-only-conversion-backup-required");
-    }
     const w = resolveManaged(input.target);
     if (isBackupPendingForAccount(w)) throw securityCodeError("account-delete-requires-verified-backup");
-    const r = repo();
+    const net = deps.getNetwork();
     const accountId = nshAccountId(w);
-    const signer = watchOnlyConversionSigner(r, { id: accountId, address: w.address });
-    if (!signer) throw securityCodeError("watch-only-conversion-unavailable");
-    const expectedSlotId = deps.getBridge().systemAuthSlotId(deps.getNetwork(), w.name);
-    const expected: WatchOnlySignerRemoval = {
-      account: { id: accountId, address: w.address },
-      signerId: signer.id,
-      envelopeJson: signer.envelopeJson,
-      envelopeRevision: signer.envelopeRevision,
+    const expectedSlotId = deps.getBridge().systemAuthSlotId(net, w.name);
+
+    let stagedRevocation: StagedRevocation | null = null;
+    let outcome: WatchOnlyConversionOutcome | null = null;
+    const deferredDappRevokes: string[] = [];
+
+    const convRepo = repo({
+      onRemoveUniqueAccountSigner: (expected, targetWallet) => {
+        outcome = executeDetachChecked(
+          targetWallet,
+          expected,
+          expectedSlotId,
+          input.passcode,
+          true,
+          stagedRevocation,
+        );
+      },
+    });
+
+    const assertCurrent = () => {
+      const current = exactWallet(deps.getWallets(), input.target, net);
+      if (!current || current.name !== w.name || current.address !== w.address) {
+        throw securityCodeError("watch-only-conversion-retired");
+      }
+      if (isBackupPendingForAccount(current)) {
+        throw securityCodeError("account-delete-requires-verified-backup");
+      }
     };
 
-    const outcome = await deps.runProtectionExclusive(async () => {
-      if (input.signal.aborted) throw securityCodeError("watch-only-conversion-retired");
-      assertWatchOnlyConversionCurrent(repo(), expected);
-      return executeDetachChecked(w, expected, expectedSlotId, input.passcode, true);
-    });
+    const hasUnresolvedSubmission = (): boolean => {
+      try {
+        const pending = JSON.parse(deps.getBridge().listPendingTransactions(net)) as Array<{ address?: string; source?: string }>;
+        if (pending.some((p) => p.address === w.address || p.source === w.address)) return true;
+      } catch {
+        // Rust detachWalletSignerChecked also enforces authoritative submission checks.
+      }
+      return false;
+    };
+
+    const convert = prepareWatchOnlyConversion(
+      {
+        repository: convRepo,
+        sdk: {
+          verifyProtectedSignerPassphrase: async (verifyInput) =>
+            deps.getBridge().verifyProtectedSignerPassphrase(
+              net,
+              verifyInput.envelopeJson,
+              verifyInput.expectedSignerPublicKey,
+              verifyInput.appPassphrase,
+            ),
+          hasSystemAuthDomain: async () =>
+            deps.hasEnrolledBiometricSlot ? deps.hasEnrolledBiometricSlot(w.name) : false,
+          removeSignerSystemAuth: async () => {
+            if (!stagedRevocation) {
+              stagedRevocation = deps.stageAccountMutationRevocation(w.name);
+            }
+            return true;
+          },
+          hasSignerSystemAuth: async () => stagedRevocation === null,
+        },
+        wholeTransactionProtection: {
+          runExclusive: deps.runProtectionExclusive,
+        },
+        assertCurrent,
+        hasUnresolvedSubmission,
+        revokeDappAccess: (revokedAccountId) => {
+          // Recorded for post-commit execution inside `removeUniqueAccountSigner`/Rust commit;
+          // never mutate dApp grants before native detach commits.
+          deferredDappRevokes.push(revokedAccountId);
+        },
+      },
+      { id: accountId, address: w.address },
+    );
+
+    try {
+      await convert({
+        passphrase: input.passcode,
+        backupAcknowledged: input.backupAcknowledged,
+        signal: input.signal,
+      });
+    } catch (err) {
+      if (stagedRevocation && !outcome) {
+        deps.rollbackAccountMutationRevocation(stagedRevocation);
+      }
+      throw err;
+    }
+
+    if (!outcome) {
+      throw securityCodeError("watch-only-conversion-failed");
+    }
+    let finalOutcome: WatchOnlyConversionOutcome = outcome;
+
+    // Best-effort post-commit reconciliation AFTER protectionMutex has been released.
+    const postErrors: string[] = [];
+    if (deferredDappRevokes.length > 0) {
+      for (const revokeNet of ["mainnet", "testnet"] as const) {
+        try {
+          const grants = JSON.parse(deps.getBridge().listDappGrants(revokeNet, w.name)) as Array<{ origin?: string }>;
+          for (const g of grants) {
+            if (g.origin) deps.getBridge().revokeDappOrigin(revokeNet, w.name, g.origin);
+          }
+        } catch (err) {
+          postErrors.push(`dapp-revoke-${revokeNet}:${String(err)}`);
+        }
+      }
+    }
     try {
       await deps.reconcilePendingBiometricRevocations();
     } catch (err) {
-      const msg = `revoke-reconcile:${String(err)}`;
-      recordCleanupPending(`detach:${w.name}`, [msg]);
-      return {
-        ...outcome,
+      postErrors.push(`revoke-reconcile:${String(err)}`);
+    }
+    if (postErrors.length > 0) {
+      recordCleanupPending(`detach:${w.name}`, postErrors);
+      finalOutcome = {
+        ...finalOutcome,
         cleanupPending: true,
-        cleanupErrors: [...outcome.cleanupErrors, msg],
+        cleanupErrors: [...finalOutcome.cleanupErrors, ...postErrors],
       };
     }
-    return outcome;
+    return finalOutcome;
   };
 
   const detachWalletSignerSync = (passcode: string, target?: WalletTarget): WalletSummary => {
-    // Always allow synchronous detach to stage revocation immediately (Batch 1 R6 invariant:
-    // a concurrent tentative enrollment must observe the bumped authGeneration and abort).
+    // Always allow synchronous detach to stage revocation immediately (Batch 1 R6 invariant).
     const w = resolveManaged(target);
     if (isBackupPendingForAccount(w)) throw securityCodeError("account-delete-requires-verified-backup");
     const accountId = nshAccountId(w);
@@ -323,6 +423,11 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     return executeDetachChecked(w, expected, expectedSlotId, passcode).wallet;
   };
 
+  /**
+   * Executes local account deletion through verbatim `ref-mobile` `deleteLocalAccount`.
+   * Cache and dApp cleanup calls are deferred until native Rust `removeWalletChecked` commits;
+   * if native removal fails, staged biometric revocation is rolled back and NO caches are touched.
+   */
   const deleteAccountChecked = (
     expected: Pick<WalletSummary, "name" | "address"> & { network?: NetworkId },
   ): DeleteAccountOutcome => {
@@ -334,47 +439,110 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
       .getWallets()
       .find((item) => item.name === expected.name && item.address === expected.address && item.network === net);
     if (!w) throw securityCodeError("account-not-found");
-    // Always allow account deletion to stage durable revocation immediately even while an async
-    // biometric revoke/enroll holds protectionMutex (Batch 1 P1-B invariant).
+    // Fail-closed guard for unknown protected walletType (where toSignerRecord returns null).
     if (isBackupPendingForAccount(w)) throw securityCodeError("account-delete-requires-verified-backup");
-    if (!canKeepLegacyMnemonicDraft(repo(), nshAccountId(w))) {
-      throw securityCodeError("account-removal-blocked-by-pending-backup");
-    }
 
-    const expectedSlotId = w.protected ? deps.getBridge().systemAuthSlotId(net, w.name) : "";
-    const stagedRevocation = w.protected ? deps.stageAccountMutationRevocation(w.name) : null;
-    let parsed: { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] };
-    try {
-      const raw = deps.getBridge().removeWalletChecked(net, w.name, w.address, expectedSlotId);
-      parsed = JSON.parse(raw);
-      if (!parsed.deleted) throw securityCodeError("account-delete-failed");
-    } catch (err) {
-      // Native delete did NOT occur -> safe to roll back ONLY unused staged revocation.
-      if (stagedRevocation) deps.rollbackAccountMutationRevocation(stagedRevocation);
-      throw err;
-    }
+    const deferredCleanups: Array<{ label: string; run: () => void }> = [];
+    let commitParsed: { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] } | null = null;
+    let cleanupPending = false;
+    const cleanupErrors: string[] = [];
 
-    // Native delete COMMITTED -> NEVER roll back staged revocation, NEVER report "not deleted"!
-    const cleanupErrors: string[] = Array.isArray(parsed.cleanupErrors) ? [...parsed.cleanupErrors] : [];
-    let cleanupPending = Boolean(parsed.cleanupPending) || cleanupErrors.length > 0;
-    try {
-      deps.clearDeferredBackupFor(w.name);
-    } catch (err) {
-      cleanupPending = true;
-      cleanupErrors.push(`deferred-backup:${String(err)}`);
-    }
-    void deps.reconcilePendingBiometricRevocations().catch((err) => {
-      recordCleanupPending(`delete:${w.name}`, [`revoke-reconcile:${String(err)}`]);
+    const deleteRepo = repo({
+      onDeleteAccount: (_accountId, targetWallet) => {
+        const expectedSlotId = targetWallet.protected
+          ? deps.getBridge().systemAuthSlotId(net, targetWallet.name)
+          : "";
+        const stagedRevocation = targetWallet.protected
+          ? deps.stageAccountMutationRevocation(targetWallet.name)
+          : null;
+        try {
+          const raw = deps.getBridge().removeWalletChecked(net, targetWallet.name, targetWallet.address, expectedSlotId);
+          commitParsed = JSON.parse(raw) as { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] };
+          if (!commitParsed.deleted) throw securityCodeError("account-delete-failed");
+        } catch (err) {
+          // Native delete did NOT occur -> safe to roll back ONLY unused staged revocation.
+          if (stagedRevocation) deps.rollbackAccountMutationRevocation(stagedRevocation);
+          throw err;
+        }
+      },
     });
-    try {
-      deps.onAccountDeletedCommitted(w);
-    } catch (err) {
-      cleanupPending = true;
-      cleanupErrors.push(`ui-cleanup:${String(err)}`);
-    }
-    if (cleanupPending) {
-      recordCleanupPending(`delete:${w.name}`, cleanupErrors);
-    }
+
+    const listUnresolved = () => {
+      const out: Array<{ id: string; accountId: string; networkId?: string }> = [];
+      try {
+        const pending = JSON.parse(deps.getBridge().listPendingTransactions(net)) as Array<{ address?: string; source?: string }>;
+        for (const p of pending) {
+          if (p.address === w.address || p.source === w.address) {
+            out.push({ id: `${net}:${w.name}:${out.length}`, accountId: nshAccountId(w), networkId: net });
+          }
+        }
+      } catch {
+        // Rust removeWalletChecked also enforces authoritative unresolved submission checks.
+      }
+      return out;
+    };
+
+    refDeleteLocalAccount(
+      {
+        repository: deleteRepo,
+        pendingSubmissions: { listUnresolved },
+        balanceCache: { clearPartition: () => { /* deferred to post-commit */ } },
+        historyCache: { clearPartition: () => { /* deferred to post-commit */ } },
+        claimableCache: { clearPartition: () => { /* deferred to post-commit */ } },
+        contractAssets: { clearPartition: () => { /* deferred to post-commit */ } },
+        dappPermissions: {
+          revokeAccount: () => {
+            deferredCleanups.push({
+              label: "dapp-permissions",
+              run: () => {
+                for (const revokeNet of ["mainnet", "testnet"] as const) {
+                  const grants = JSON.parse(deps.getBridge().listDappGrants(revokeNet, w.name)) as Array<{ origin?: string }>;
+                  for (const g of grants) {
+                    if (g.origin) deps.getBridge().revokeDappOrigin(revokeNet, w.name, g.origin);
+                  }
+                }
+              },
+            });
+          },
+        },
+        cacheNetworkIds: ["mainnet", "testnet"],
+        onDeleted: () => {
+          // Native delete COMMITTED -> NEVER roll back staged revocation, NEVER report "not deleted"!
+          if (commitParsed && Array.isArray(commitParsed.cleanupErrors)) {
+            cleanupErrors.push(...commitParsed.cleanupErrors);
+          }
+          cleanupPending = Boolean(commitParsed?.cleanupPending) || cleanupErrors.length > 0;
+          for (const task of deferredCleanups) {
+            try {
+              task.run();
+            } catch (err) {
+              cleanupPending = true;
+              cleanupErrors.push(`${task.label}:${String(err)}`);
+            }
+          }
+          try {
+            deps.clearDeferredBackupFor(w.name);
+          } catch (err) {
+            cleanupPending = true;
+            cleanupErrors.push(`deferred-backup:${String(err)}`);
+          }
+          void deps.reconcilePendingBiometricRevocations().catch((err) => {
+            recordCleanupPending(`delete:${w.name}`, [`revoke-reconcile:${String(err)}`]);
+          });
+          try {
+            deps.onAccountDeletedCommitted(w);
+          } catch (err) {
+            cleanupPending = true;
+            cleanupErrors.push(`ui-cleanup:${String(err)}`);
+          }
+          if (cleanupPending) {
+            recordCleanupPending(`delete:${w.name}`, cleanupErrors);
+          }
+        },
+      },
+      nshAccountId(w),
+    );
+
     return { deleted: true, cleanupPending, cleanupErrors };
   };
 
