@@ -1,0 +1,81 @@
+# Batch 2 Audit Report — Accounts & Signer Boundary
+
+- **Scope**: 30 reference files (`capabilities/account` 14 + `capabilities/signer` 1 + `features/accounts` 15)
+- **Reference Donor (READ-ONLY)**: `/opt/fresnica/ref-mobile` @ `de7dbc40545c5faafd1b5adaba3521ac5230eb35`
+- **Parent Commit (Batch 1 L1–L4 PASS)**: `70e9f2f1b9dbc3ac9d212c3f58b2d26ec3b01ed5`
+- **Frozen Plan**: `docs/BATCH_02_PLAN.md`
+- **Branch**: `feat/trusted-webview-and-parity-gates`
+- **Batch 3 (`features/onboarding`)**: Not started.
+- **Release status**: Do not release yet; Batch 1 (14 `PENDING_HARDWARE`) and Batch 2 L5 physical Android verification run in parallel.
+
+---
+
+## 1. Ledger Summary (Batch 1 + Batch 2 Combined)
+
+- `PARITY_LEDGER v2 [module=capabilities/application-security,features/security,capabilities/account,capabilities/signer,features/accounts]`:
+  - `scoped=49/649 VERIFIED=43 RN_HOST_ONLY=6 DIFF_FOUND=0 BLOCKED=0 UNAUDITED=0 STALE=0 REWRITE_EXCEPTIONS=12`
+  - Breakdown of Batch 2 (30 files):
+    - **3 pure-type `VERBATIM`** (`capabilities/signer/types.ts`, `capabilities/account/AccountSignerRepository.ts`, `capabilities/account/types.ts`): verified by `blobSha == refBlobSha` + `App.tsx`-reachable type consumers (`l2_tests=N/A`, `l5_device=N/A`).
+    - **9 value-exporting pure-TS `VERBATIM`** (`accountImportFormat.ts`, `accountOrder.ts`, `accountVisibility.ts`, `createNetworkAccountRepository.ts`, `isAccountReadOnly.ts`, `newMnemonicLength.ts`, `pendingMnemonicDraft.ts`, `renameAccount.ts`, `walletInvariants.ts`): verified by `blobSha == refBlobSha` + `App.tsx` value reachability + bound `kind: "consumer-output-dependence"` runtime tests in `src/core/accountParity.test.ts`.
+    - **8 approved pure-TS exceptions** (`deleteLocalAccount.ts`, `provisionAccount.ts`, `watchOnlyConversion.ts`, `createExistingWalletAccount.ts`, `deriveExistingWalletAccount.ts`, `discreetAccountLabel.ts`, `existingWalletProtection.ts`, `importExistingWalletAccount.ts`): each carries `rewriteJustification` (>=40 chars) and live `App.tsx`-reachable targets.
+    - **8 TSX UI/screen ports** (`AccountDetailsScreen.tsx`, `AccountPickerSheet.tsx`, `AccountsScreen.tsx`, `AddAccountScreen.tsx`, `CopyAddressButton.tsx`, `PendingBackupBadge.tsx`, `WalletReadyScreen.tsx`, `WatchOnlyConversionAction.tsx`): `l5_device=PENDING_HARDWARE`.
+    - **2 `RN_HOST_ONLY` StyleSheet files** (`AccountPickerSheet.styles.ts`, `styles.ts`): both import `react-native` `StyleSheet` directly (`is_pure_ts_ref_file == False`).
+
+---
+
+## 2. Four Mandatory Conditions Checklist
+
+1. **Condition 1 — Atomic Delete / Detach Boundary**
+   - Bound to real account `(network, name, address)`, current `slotId`, `scopeEpoch`, and `authGeneration`.
+   - `bridge.rs::detach_wallet_signer_checked` and `bridge.rs::remove_wallet_checked` enforce lock gate, slot/address check, hidden check (detach rejects hidden), `needs_backup`, pending submission check, dual-network (`mainnet` + `testnet`) dApp/ledger cleanup, and metadata preservation (`preserve_account_identity_metadata`).
+   - TS (`src/state/accounts/accountOperations.ts`) rolls back staged revocation **only** when native commit is confirmed not committed. Any post-commit error (native cleanup error, deferred backup cleanup error, UI refresh error, or `writePrefsStrict()` failure in `wallet.ts::onAccountDeletedCommitted`) marks `pendingAccountCleanups` and never falsely reports "not deleted / not detached".
+   - `convertAccountToWatchOnly` releases `protectionMutex.runExclusive` **before** awaiting `reconcilePendingBiometricRevocations()` so reconciliation never self-collides with `protection-busy`.
+
+2. **Condition 2 — Mnemonic Options, Visible Watch-Only Upgrade & Contract Address Deferral**
+   - Real `mnemonicPassphrase`, `accountIndex` (`0..=0x7fff_ffff`), and `language` flow from UI -> TS -> Rust `import_mnemonic_wallet_with_options` & `attach_wallet_mnemonic_with_options`.
+   - Importing a mnemonic or secret key matching an existing visible watch-only Classic address atomically upgrades it in place (`save_or_upgrade_visible_watch_only`), preserving `label` and `hidden`. Duplicate protected/hidden addresses are rejected.
+   - **Contract (`C...`) watch-only deferral**: `vendor/fresnica/reference/rust-client/src/storage.rs:319` (`validate_record`) and `wallet.rs:79` hard-reject non-Classic addresses. Per repository rule, `vendor/` was **not** modified; `C...` watch-only imports are cleanly rejected at the Rust boundary, while TS `identityKind` and verbatim `isAccountReadOnly` remain contract-ready.
+
+3. **Condition 3 — Explicit HD Source Binding & Consistent Persistent Backup Guard**
+   - `deriveHdWallet` binds strictly to user-selected source `(network, name, address, slotId)` (never implicitly `selectedWallet()`).
+   - Accepts integer index `0..=0x7fff_ffff` (`0` is valid); rejects `> 0x7fff_ffff` (`invalid-derivation-index`) and unverified/unknown backup sources (`hd-source-not-eligible`).
+   - `src/state/security/nshSecurityPorts.ts` (`toSignerRecord`) never treats unknown/undefined `backupPending` on a `"mnemonic"` wallet as `"confirmed"` — maps `mnemonic` to `backupPending === false ? "confirmed" : "deferred"`, and `secret` to `"not-required"`.
+   - Same persistent pending-backup guard applies across delete, hide, detach, and HD derive while preserving at least one visible account per network.
+
+4. **Condition 4 — Pure-Type Verification & Real Mutable Repository Reuse**
+   - `scripts/check_parity_ledger.py` upgraded with `is_type_only_ts_file()` + `collect_type_consumers()`. Verified across Batch 1 + Batch 2 that **only** the 3 pure-type files (`AccountSignerRepository.ts`, `capabilities/account/types.ts`, `capabilities/signer/types.ts`) match `is_type_only_ts_file == True`.
+   - Value-exporting pure-TS `VERBATIM` files retain strict value-reachability and mandatory `kind: "consumer-output-dependence"` runtime tests outside `src/core/ref/__tests__/`.
+   - `src/state/accounts/nshAccountRepository.ts` implements **real** mutable `setAccountSortOrders`, `setAccountLabel`, `setAccountHidden`, and `isWatchOnly` (zero `readonlyErr` write stubs). Reordering in `SettingsScreen` is driven by verbatim `moveAccount`.
+
+---
+
+## 3. Plan vs Actual Deviation Table (计划 vs 实际偏差对照表)
+
+| # | Area | Frozen Plan Assumption (`docs/BATCH_02_PLAN.md`) | Actual Finding & Resolution | Deviation Type |
+|---|---|---|---|---|
+| 1 | `discreetAccountLabel.ts` | Decide empirically whether `@ui/*` / `@capabilities/*` aliases resolve in NSH. | `nsh check .` returned `TS2307` for alias imports. Kept identical logic in `src/core/ref/discreetAccountLabel.ts` with 2-line relative import adaptation; honestly classified `ADAPTED`. | Empirical classification |
+| 2 | `vendor/` metadata wipe on detach/attach | Assumed vendor detach/attach preserves account identity metadata. | `vendor/.../wallet.rs:231,243` resets/replaces `metadata` on attach/detach. Added `preserve_account_identity_metadata` in `ext/fresnica-native/src/bridge.rs` with zero `vendor/` edits. | Vendor workaround |
+| 3 | Contract (`C...`) watch-only | Verify whether Rust storage supports `C...` watch-only addresses. | `vendor/.../storage.rs:319` (`validate_record`) and `wallet.rs:79` hard-reject non-Classic addresses. Cleanly rejected at Rust boundary; TS `identityKind` and `isAccountReadOnly` stay contract-ready; documented deferral (zero `vendor/` edits). | Deferred capability |
+| 4 | Legacy Rust tests | Expected existing Rust tests to pass unchanged after adding atomic guards. | Two legacy Rust tests relied on missing duplicate/backup/short-passphrase guards (`bridge_wallet_lifecycle_...`, `bridge_hd_derivation_...`). Updated test inputs cleanly; all 90/90 Rust tests pass. | Test expectation update |
+| 5 | `check_parity_ledger.py` pure-type gate | Plan required Condition 4 pure-type verification instead of fake runtime tests. | Added `is_type_only_ts_file()` + `collect_type_consumers()` checking `App.tsx`-reachable type consumers; confirmed exactly 3 files classified type-only across B1+B2. Value-exporting gate untouched. | Gate extension |
+| 6 | Planner-review hardening (Polish A) | Not detailed line-by-line in initial plan. | (a) `nshSecurityPorts.ts:95` hardened `backupPending === undefined` on `"mnemonic"` from `"confirmed"` to `"deferred"`, `"secret"` -> `"not-required"`. (b) `wallet.ts::onAccountDeletedCommitted` switched from `void savePrefs()` to `writePrefsStrict()` so post-commit prefs failures enter `pendingAccountCleanups`. (c) `createProtectedWallet` wired to verbatim `mnemonicGenerationStrength`. | Security/correctness hardening |
+| 7 | `deriveExistingWalletAccount.ts` cross-batch type import | Imports `OnboardingProvisioningDependencies` from Batch 3 `features/onboarding/runOnboardingProvisioning.ts`. | Added minimal 1-line type-only shim at `src/core/ref/features/onboarding/runOnboardingProvisioning.ts` so `deriveExistingWalletAccount.ts` typechecks verbatim without pulling in Batch 3 implementation. | Cross-batch type shim |
+| 8 | Mutex self-collision on `convertAccountToWatchOnly` | Assumed `executeDetachChecked` could fire `reconcilePendingBiometricRevocations()` inside `runProtectionExclusive`. | Caught by `src/core/accountParity.test.ts`: `reconcilePendingBiometricRevocations()` acquires `protectionMutex.runRegister`, colliding with active `runExclusive`. Fixed by deferring reconcile until immediately **after** `runProtectionExclusive` releases in `convertAccountToWatchOnly`. | Concurrency bug fix |
+| 9 | `features/accounts/*.styles.ts` purity check | Needed verification against Batch 1's pure-TS style lesson. | Both `AccountPickerSheet.styles.ts` and `styles.ts` import `react-native` `StyleSheet` directly (`is_pure_ts_ref_file == False`); legitimately classified `RN_HOST_ONLY`. | Confirmed as planned |
+| 10 | Sync `detachWalletSignerSync` / `deleteAccountChecked` `protection-busy` check | Added early `isProtectionExclusiveBlocked()` guard during Batch 2 refactor. | Caught by full `nsh test .`: broke Batch 1 R6 P1-A (`credentialHandoffParity.test.ts`) and Batch 1 P1-B (`securityParity.test.ts`), which require sync detach/delete to stage durable revocation / bump `authGeneration` even while an async enroll/revoke holds `protectionMutex`. Removed early reject on those 2 sync paths while keeping async `convertAccountToWatchOnly` inside `runProtectionExclusive`. | Batch 1 regression fix |
+
+---
+
+## 4. Verification Summary
+
+- In-workspace gates & tests: populated in commit verification output (`check_i18n.py`, `check_parity_ledger.py`, `cargo test`, `nsh check .`, `nsh test .`).
+- Disposable clean-clone offline verification (`/tmp/fresnica-b2-verify` with copied `.nsh/rust-describe/Cargo.lock` and `.nsh/rust/Cargo.lock`): includes all Batch 2 suites (`accountParity.test.ts`, 5 migrated upstream account suites), `App.test.tsx`, and all Batch 1 independent reviewer witnesses (`Audit*.test.ts` + `AuditRound3Flag.py`) from `/opt/fresnica/review/Fresnica-NSH-Batch-1-70e9f2f-evidence/`.
+- `git diff --name-only vendor/`: empty (zero `vendor/` modifications).
+
+## 5. L5 Hardware Verification Status
+
+- **Batch 1**: 14 `PENDING_HARDWARE` / 5 `N/A` (unchanged; parallel real-device pass pending).
+- **Batch 2**:
+  - 25 `PENDING_HARDWARE` (9 value-exporting `VERBATIM` + 8 approved `ADAPTED`/`PORTED` pure-TS + 8 TSX UI/screen ports).
+  - 5 `N/A` (3 pure-type `VERBATIM` + 2 `RN_HOST_ONLY` StyleSheet files).
+  - No L5 claim is marked `PASS` without a physical Android device run and 64-hex `apkSha256`.

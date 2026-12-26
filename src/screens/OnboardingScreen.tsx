@@ -11,13 +11,21 @@ import {
   discardNewWalletDraft,
   importMnemonicWallet,
   importSecretWallet,
+  listHdSourceCandidates,
   network,
   newWalletDraft,
   showNetworkBadge,
   networkBadgeLabel,
+  stellarHdPath,
   wallets,
   requiresExistingAppPassphrase,
 } from "../state/wallet";
+import {
+  checkMnemonicWordFormat,
+  checkStellarSecretFormat,
+  isSupportedMnemonicImportLanguage,
+  parseAccountImportIndex,
+} from "../core/ref/capabilities/account/accountImportFormat";
 import {
   AppBrandMark,
   AppIcon,
@@ -87,16 +95,14 @@ export function OnboardingScreen(props: {
     if (!field || method() !== field) return;
     const value = raw.trim();
     if (field === "import") {
-      if (!/^S[A-Z2-7]{55}$/.test(value)) { invalidScan.set(field); return; }
+      if (checkStellarSecretFormat(value) !== "valid") { invalidScan.set(field); return; }
       secretInput.set(value);
     } else {
-      const words = value.split(/\s+/u);
-      if (![12, 15, 18, 21, 24].includes(words.length) ||
-          !words.every(word => /^[\p{L}\p{M}]+$/u.test(word))) {
+      if (checkMnemonicWordFormat(value) !== "valid") {
         invalidScan.set(field);
         return;
       }
-      phraseInput.set(words.join(" "));
+      phraseInput.set(value.normalize("NFKD").split(/\p{White_Space}+/u).filter(Boolean).join(" "));
     }
     invalidScan.set(null);
   };
@@ -107,6 +113,10 @@ export function OnboardingScreen(props: {
   const protection = createAppPassphraseFields();
   const passcodeInput = protection.value;
   const hdIndexInput = signal("1");
+  const hdSourceSignerId = signal<string>("");
+  const mnemonicPassphraseInput = signal("");
+  const mnemonicIndexInput = signal("0");
+  const mnemonicLanguageInput = signal("");
   const mnemonicWordCount = signal<NewMnemonicWordCount>(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
   const ownedDraftId = signal<string | null>(null);
   const activeDraftId = () => {
@@ -132,6 +142,10 @@ export function OnboardingScreen(props: {
     invalidScan.set(null);
     phraseInput.set("");
     secretInput.set("");
+    mnemonicPassphraseInput.set("");
+    mnemonicIndexInput.set("0");
+    mnemonicLanguageInput.set("");
+    hdSourceSignerId.set("");
     protection.reset();
     mnemonicWordCount.set(DEFAULT_NEW_MNEMONIC_WORD_COUNT);
   };
@@ -230,19 +244,62 @@ export function OnboardingScreen(props: {
                   value={labelInput()}
                   onChange={(v) => labelInput.set(v)}
                 />
+                <View style={{ gap: 8 }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: appTheme().colors.textSecondary }}>
+                    {t("accounts.add.deriveHd.source")}
+                  </Text>
+                  <If
+                    when={listHdSourceCandidates().length > 0}
+                    else={<Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("accounts.add.deriveHd.unavailableSubtitle")}</Text>}
+                  >
+                    <GroupedCard>
+                      <Each of={listHdSourceCandidates()} key={(c) => c.signerId}>
+                        {(c) => (
+                          <ListRow
+                            title={c().accountLabel}
+                            subtitle={c().signerPublicKey.slice(0, 8) + "…" + c().signerPublicKey.slice(-6)}
+                            selected={(hdSourceSignerId() || listHdSourceCandidates()[0]?.signerId) === c().signerId}
+                            onPress={() => hdSourceSignerId.set(c().signerId)}
+                          />
+                        )}
+                      </Each>
+                    </GroupedCard>
+                  </If>
+                </View>
                 <FieldInput
                   label={t("account.derivationIndex")}
-                  placeholder="1"
+                  placeholder="0"
                   value={hdIndexInput()}
                   onChange={(v) => hdIndexInput.set(v)}
                 />
+                <If
+                  when={parseAccountImportIndex(hdIndexInput()) !== undefined}
+                  else={<Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{t("accounts.add.deriveHd.invalidIndex")}</Text>}
+                >
+                  <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
+                    {`${t("accounts.add.deriveHd.path")}: ${stellarHdPath(parseAccountImportIndex(hdIndexInput()) ?? 0)}`}
+                  </Text>
+                </If>
                 <AppPassphraseFields fields={protection} existing={requiresExistingAppPassphrase()} />
                 <FresnicaButton
                   label={t("onboarding.deriveExisting")}
                   icon="gitFork"
+                  disabled={listHdSourceCandidates().length === 0 || parseAccountImportIndex(hdIndexInput()) === undefined}
                   onPress={() => {
+                    const idx = parseAccountImportIndex(hdIndexInput());
+                    const candidates = listHdSourceCandidates();
+                    const pickedId = hdSourceSignerId() || candidates[0]?.signerId;
+                    const picked = candidates.find((c) => c.signerId === pickedId);
+                    const pickedWallet = picked
+                      ? wallets().find((w) => w.network === network() && w.address === picked.signerPublicKey && w.protected)
+                      : undefined;
+                    if (idx === undefined || !pickedWallet) return;
                     try {
-                      deriveHdWallet(labelInput(), Number(hdIndexInput()) || 1, passcodeInput());
+                      deriveHdWallet(labelInput(), idx, passcodeInput(), {
+                        network: pickedWallet.network,
+                        name: pickedWallet.name,
+                        address: pickedWallet.address,
+                      });
                       finish();
                     } catch {
                       // Wallet helper already publishes errorBanner
@@ -283,9 +340,31 @@ export function OnboardingScreen(props: {
                   onChange={(v) => { phraseInput.set(v); invalidScan.set(null); }}
                   labelAction={scanAction("phrase")}
                 />
-                <If when={invalidScan() === "phrase"}>
+                <If when={invalidScan() === "phrase" || (phraseInput().trim().length > 0 && checkMnemonicWordFormat(phraseInput()) === "invalid")}>
                   <Text style={{ color: appTheme().colors.negative }}>{t("accounts.add.import.invalidMnemonicFormat")}</Text>
                 </If>
+                <FieldInput
+                  label={t("accounts.add.import.mnemonicPassphrase")}
+                  placeholder={t("accounts.add.import.mnemonicPassphrasePlaceholder")}
+                  value={mnemonicPassphraseInput()}
+                  masked={true}
+                  onChange={(v) => mnemonicPassphraseInput.set(v)}
+                />
+                <FieldInput
+                  label={t("accounts.add.import.mnemonicIndex")}
+                  placeholder="0"
+                  value={mnemonicIndexInput()}
+                  onChange={(v) => mnemonicIndexInput.set(v)}
+                />
+                <If when={parseAccountImportIndex(mnemonicIndexInput()) === undefined}>
+                  <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{t("accounts.add.import.invalidIndex")}</Text>
+                </If>
+                <FieldInput
+                  label={t("accounts.add.import.mnemonicLanguage")}
+                  placeholder={t("accounts.add.import.mnemonicLanguagePlaceholder")}
+                  value={mnemonicLanguageInput()}
+                  onChange={(v) => mnemonicLanguageInput.set(v)}
+                />
                 <AppPassphraseFields fields={protection} existing={requiresExistingAppPassphrase()} />
                 <SecurityNote
                   icon="lockKeyhole"
@@ -294,9 +373,31 @@ export function OnboardingScreen(props: {
                 <FresnicaButton
                   label={t("onboarding.importPhraseBtn")}
                   icon="keyRound"
-                  disabled={!protection.ready(requiresExistingAppPassphrase())}
+                  disabled={
+                    !protection.ready(requiresExistingAppPassphrase()) ||
+                    checkMnemonicWordFormat(phraseInput()) !== "valid" ||
+                    parseAccountImportIndex(mnemonicIndexInput()) === undefined ||
+                    !isSupportedMnemonicImportLanguage(mnemonicLanguageInput())
+                  }
                   onPress={() => {
-                    if (importMnemonicWallet(labelInput(), phraseInput(), passcodeInput(), protection.confirmation(), protection.shortRiskAccepted())) finish();
+                    const idx = parseAccountImportIndex(mnemonicIndexInput());
+                    if (idx === undefined) return;
+                    if (
+                      importMnemonicWallet(
+                        labelInput(),
+                        phraseInput(),
+                        passcodeInput(),
+                        protection.confirmation(),
+                        protection.shortRiskAccepted(),
+                        {
+                          mnemonicPassphrase: mnemonicPassphraseInput(),
+                          accountIndex: idx,
+                          language: mnemonicLanguageInput(),
+                        },
+                      )
+                    ) {
+                      finish();
+                    }
                   }}
                 />
               </FresnicaCard>

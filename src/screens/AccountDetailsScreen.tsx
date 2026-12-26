@@ -2,6 +2,13 @@ import { exactWallet, type WalletTarget } from "../core/accountManagement";
 import { Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
 import { t } from "../i18n";
 import { recoveryExportText, securityCodeError } from "../core/securityPolicy";
+import {
+  checkMnemonicWordFormat,
+  checkStellarSecretFormat,
+  isSupportedMnemonicImportLanguage,
+  parseAccountImportIndex,
+} from "../core/ref/capabilities/account/accountImportFormat";
+import { discreetAccountLabel } from "../core/ref/discreetAccountLabel";
 import { FresnicaQr } from "fresnica/native";
 import { MnemonicWordGrid } from "./GeneratedWalletBackup";
 import { activeTab, activatePrimaryTab, homeStack, inspectedWalletName, settingsStack } from "../state/navigation";
@@ -16,9 +23,11 @@ import {
   protectionErrorText,
   attachWalletSecret,
   copySecretWithAutoClear,
-  detachWalletSigner,
+  canConvertToWatchOnly,
+  convertAccountToWatchOnly,
   errorBanner,
   isWalletBackupDeferred,
+  isWalletReadOnly,
   network,
   canRevealRecoveryMaterial,
   removeSelectedWallet,
@@ -40,6 +49,7 @@ import {
   AccountIdentityCard,
   AccountAvatar,
   BottomSheet,
+  AppSwitchRow,
   CopyAddressButton,
   FieldInput,
   FresnicaButton,
@@ -135,6 +145,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const attachOpen = signal(false);
   const attachKind = signal<"secret" | "mnemonic">("secret");
   const attachMaterial = signal("");
+  const attachMnemonicPassphrase = signal("");
+  const attachMnemonicIndex = signal("0");
+  const attachMnemonicLanguage = signal("");
   const attachProtection = createAppPassphraseFields();
   const attachPasscode = attachProtection.value;
   cleanup(attachProtection.reset);
@@ -146,6 +159,8 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
   const detachOpen = signal(false);
   const detachPasscode = signal("");
+  const detachBackupAck = signal(false);
+  const detachBusy = signal(false);
 
   const resumeTarget = signal<{ name: string; address: string } | null>(null);
   const deleteTarget = signal<WalletTarget | null>(null);
@@ -255,11 +270,42 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     sheetMsg.set(null);
     try {
       if (attachKind() === "secret") {
+        if (checkStellarSecretFormat(attachMaterial()) !== "valid") {
+          sheetMsg.set(t("accounts.add.import.invalidSecretFormat"));
+          return;
+        }
         attachWalletSecret(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted(), w);
       } else {
-        attachWalletMnemonic(attachMaterial(), attachPasscode(), attachProtection.confirmation(), attachProtection.shortRiskAccepted(), w);
+        if (checkMnemonicWordFormat(attachMaterial()) !== "valid") {
+          sheetMsg.set(t("accounts.add.import.invalidMnemonicFormat"));
+          return;
+        }
+        const parsedIdx = parseAccountImportIndex(attachMnemonicIndex());
+        if (parsedIdx === undefined) {
+          sheetMsg.set(t("accounts.add.import.invalidIndex"));
+          return;
+        }
+        if (!isSupportedMnemonicImportLanguage(attachMnemonicLanguage())) {
+          sheetMsg.set(t("accounts.add.import.invalidMaterial"));
+          return;
+        }
+        attachWalletMnemonic(
+          attachMaterial(),
+          attachPasscode(),
+          attachProtection.confirmation(),
+          attachProtection.shortRiskAccepted(),
+          w,
+          {
+            mnemonicPassphrase: attachMnemonicPassphrase(),
+            accountIndex: parsedIdx,
+            language: attachMnemonicLanguage(),
+          },
+        );
       }
       attachMaterial.set("");
+      attachMnemonicPassphrase.set("");
+      attachMnemonicIndex.set("0");
+      attachMnemonicLanguage.set("");
       attachProtection.reset();
       attachOpen.set(false);
     } catch (err) {
@@ -267,16 +313,34 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     }
   };
 
-  const handleDetach = () => {
+  const handleDetach = async () => {
     const w = targetWallet();
-    if (!w) return;
+    if (!w || detachBusy() || !detachBackupAck() || !detachPasscode()) return;
     sheetMsg.set(null);
+    detachBusy.set(true);
+    const controller = new AbortController();
     try {
-      detachWalletSigner(detachPasscode(), w);
+      await convertAccountToWatchOnly({
+        target: w,
+        passcode: detachPasscode(),
+        backupAcknowledged: detachBackupAck(),
+        signal: controller.signal,
+      });
       detachPasscode.set("");
+      detachBackupAck.set(false);
       detachOpen.set(false);
     } catch (err) {
-      sheetMsg.set(String(err));
+      const msg = String(err);
+      sheetMsg.set(
+        msg.includes("watch-only-conversion-pending")
+          ? t("accounts.convert.pending")
+          : msg.includes("invalid")
+            ? t("accounts.convert.invalidPassphrase")
+            : protectionErrorText(err),
+      );
+    } finally {
+      detachBusy.set(false);
+      controller.abort();
     }
   };
 
@@ -325,7 +389,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                 {/* Info Card: Identity / Access / Network / Visibility + Copy address */}
                 <GroupedCard>
                   <InfoRow label={t("account.identity")} value={w().address.startsWith("C") ? t("accounts.select.kind.contract") : t("account.classic")} />
-                  <If when={!w().protected}>
+                  <If when={isWalletReadOnly(w())}>
                     <InfoRow label={t("account.access")} value={t("common.readOnly")} />
                   </If>
                   <InfoRow
@@ -414,14 +478,18 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                           }}
                         />
                       </If>
-                      <FresnicaButton
-                        label={t("account.convertWatchOnly")}
-                        variant="secondary"
-                        onPress={() => {
-                          sheetMsg.set(null);
-                          detachOpen.set(true);
-                        }}
-                      />
+                      <If when={canConvertToWatchOnly(w())}>
+                        <FresnicaButton
+                          label={t("account.convertWatchOnly")}
+                          variant="secondary"
+                          onPress={() => {
+                            sheetMsg.set(null);
+                            detachBackupAck.set(false);
+                            detachPasscode.set("");
+                            detachOpen.set(true);
+                          }}
+                        />
+                      </If>
                     </View>
                   </If>
                 </View>
@@ -479,7 +547,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
           <View style={{ gap: 12 }}>
             <If when={targetWallet()}>{w => (
               <AccountIdentityCard presentation="field" address={w().address}
-                name={discreetMode() && walletDisplayName(w()).includes(w().address) ? t("accounts.defaultLabel") : walletDisplayName(w())}
+                name={discreetMode() ? (discreetAccountLabel({ label: walletDisplayName(w()), address: w().address }) ?? t("accounts.defaultLabel")) : walletDisplayName(w())}
                 showAddress={!discreetMode()} />
             )}</If>
             <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.warning")}</Text>
@@ -537,6 +605,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
         title={t("account.addSigningKey")}
         onClose={() => {
           attachMaterial.set("");
+          attachMnemonicPassphrase.set("");
+          attachMnemonicIndex.set("0");
+          attachMnemonicLanguage.set("");
           attachProtection.reset();
           attachOpen.set(false);
         }}
@@ -567,6 +638,29 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
             masked={true}
             onChange={(v) => attachMaterial.set(v)}
           />
+          <If when={attachKind() === "mnemonic"}>
+            <View style={{ gap: 10 }}>
+              <FieldInput
+                label={t("accounts.add.import.mnemonicPassphrase")}
+                placeholder={t("accounts.add.import.mnemonicPassphrasePlaceholder")}
+                value={attachMnemonicPassphrase()}
+                masked={true}
+                onChange={(v) => attachMnemonicPassphrase.set(v)}
+              />
+              <FieldInput
+                label={t("accounts.add.import.mnemonicIndex")}
+                placeholder="0"
+                value={attachMnemonicIndex()}
+                onChange={(v) => attachMnemonicIndex.set(v)}
+              />
+              <FieldInput
+                label={t("accounts.add.import.mnemonicLanguage")}
+                placeholder={t("accounts.add.import.mnemonicLanguagePlaceholder")}
+                value={attachMnemonicLanguage()}
+                onChange={(v) => attachMnemonicLanguage.set(v)}
+              />
+            </View>
+          </If>
           <AppPassphraseFields fields={attachProtection} existing={requiresExistingAppPassphrase()} />
           <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
           <FresnicaButton label={t("common.confirm")} disabled={!attachProtection.ready(requiresExistingAppPassphrase())} onPress={handleAttach} />
@@ -579,20 +673,38 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
         open={detachOpen()}
         title={t("account.convertWatchOnly")}
         onClose={() => {
+          if (detachBusy()) return;
           detachPasscode.set("");
+          detachBackupAck.set(false);
           detachOpen.set(false);
         }}
       >
         <View style={{ gap: 12 }}>
+          <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>
+            {t("accounts.convert.description")}
+          </Text>
+          <AppSwitchRow
+            title={t("accounts.convert.backup")}
+            checked={detachBackupAck()}
+            disabled={detachBusy()}
+            last={true}
+            onChange={(checked) => detachBackupAck.set(checked)}
+          />
           <FieldInput
             label={t("common.passcode")}
             placeholder="••••••"
             value={detachPasscode()}
             masked={true}
+            disabled={detachBusy()}
             onChange={(v) => detachPasscode.set(v)}
           />
           <If when={sheetMsg()}>{(m) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
-          <FresnicaButton label={t("account.convertWatchOnly")} variant="danger" onPress={handleDetach} />
+          <FresnicaButton
+            label={t("account.convertWatchOnly")}
+            variant="danger"
+            disabled={detachBusy() || !detachBackupAck() || !detachPasscode()}
+            onPress={() => { void handleDetach(); }}
+          />
         </View>
       </BottomSheet>
 

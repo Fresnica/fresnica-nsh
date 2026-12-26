@@ -187,6 +187,7 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.press("Accounts");
   await app.press("Lifecycle Wallet");
   await app.press("Convert to watch-only");
+  await app.press("I have a backup I can use to restore this account.");
   await app.type("Passcode", "pass-2222");
   await app.press("Convert to watch-only >> nth=1");
   expect(app.texts().join("\n")).toContain("Read-only");

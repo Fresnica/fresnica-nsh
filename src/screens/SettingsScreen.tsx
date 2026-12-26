@@ -25,6 +25,7 @@ import {
   activityFexShortcut,
   avatarConsentAccepted,
   isWalletBackupDeferred,
+  isWalletReadOnly,
   externalAccountAvatarsEnabled,
   externalTokenImagesEnabled,
   privacyShieldCaps,
@@ -308,7 +309,7 @@ export function AccountsSettingsPage() {
                         <AccountIdentity address={w().address} name={walletDisplayName(w())} avatarSize={38}
                           nameAccessory={<View style={{ flexDirection: "row", gap: 4, flexWrap: "wrap" }}>
                             <If when={w().hidden}><StatusPill label={t("account.hidden")} tone="neutral" /></If>
-                            <If when={!w().protected}><StatusPill label={t("common.readOnly")} tone="neutral" /></If>
+                            <If when={isWalletReadOnly(w())}><StatusPill label={t("common.readOnly")} tone="neutral" /></If>
                             <If when={isWalletBackupDeferred(w().name)}><StatusPill label={t("home.backupPendingTitle")} tone="neutral" /></If>
                           </View>}
                         />

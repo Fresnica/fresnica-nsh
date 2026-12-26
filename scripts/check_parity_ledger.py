@@ -151,6 +151,134 @@ def _parse_value_imports(text: str) -> list[tuple[str, str, list[tuple[str, str]
     return out
 
 
+TYPE_IMPORT_STMT_RE = re.compile(
+    r"""(?ms)^\s*(import|export)\s+(?:type\s+)?([^;'"]+?)\s+from\s+['"]([^'"\n]+)['"]"""
+)
+RUNTIME_DECL_RE = re.compile(
+    r"""(?m)^\s*(?:export\s+)?(?:declare\s+)?(?:async\s+)?(?:function|const|let|var|class|enum)\s+"""
+)
+TYPE_DECL_RE = re.compile(
+    r"""(?m)^\s*export\s+(?:interface|type)\s+[A-Za-z_$][A-Za-z0-9_$]*"""
+)
+
+
+def is_type_only_ts_file(path: Path) -> bool:
+    """Return True iff path contains type/interface exports and zero runtime value declarations/exports."""
+    if not path.is_file():
+        return False
+    clean = strip_ts_comments(path.read_text(encoding="utf-8", errors="replace"))
+    if RUNTIME_DECL_RE.search(clean):
+        return False
+    if re.search(r"""(?m)^\s*export\s+default\b""", clean):
+        return False
+    if re.search(r"""(?m)^\s*export\s*\*\s*(?!as\b)from\b""", clean):
+        return False
+    for m in re.finditer(r"""(?ms)^\s*export\s+(?!type\s*\{)\{([^}]+)\}""", clean):
+        for raw in m.group(1).split(","):
+            tok = raw.strip()
+            if tok and not re.match(r"""^type\s+""", tok):
+                return False
+    has_type_export = bool(TYPE_DECL_RE.search(clean)) or bool(
+        re.search(r"""(?ms)^\s*export\s+type\s*\{""", clean)
+    )
+    return has_type_export
+
+
+def _parse_all_imports(text: str) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """Return (kind, spec, [(orig_name, local_name), ...]) including `import type` and `{ type Foo }`."""
+    clean = strip_ts_comments(text)
+    out: list[tuple[str, str, list[tuple[str, str]]]] = []
+    for m in TYPE_IMPORT_STMT_RE.finditer(clean):
+        kind = m.group(1)
+        clause = (m.group(2) or "").strip()
+        spec = m.group(3).strip()
+        if clause.startswith("*"):
+            local = clause.split(" as ", 1)[1].strip() if " as " in clause else "*"
+            out.append((kind, spec, [("*", local)]))
+            continue
+        names: list[tuple[str, str]] = []
+        brace_idx = clause.find("{")
+        if brace_idx == -1:
+            def_name = clause.strip().rstrip(",").strip()
+            if def_name and re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", def_name):
+                names.append(("default", def_name))
+        else:
+            prefix = clause[:brace_idx].strip().rstrip(",").strip()
+            if prefix and re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", prefix):
+                names.append(("default", prefix))
+            close_idx = clause.rfind("}")
+            inner = clause[brace_idx + 1 : close_idx if close_idx != -1 else len(clause)]
+            for raw in inner.split(","):
+                tok = raw.strip()
+                if not tok:
+                    continue
+                if re.match(r"^type\s+", tok):
+                    tok = re.sub(r"^type\s+", "", tok).strip()
+                if " as " in tok:
+                    orig, local = tok.split(" as ", 1)
+                    orig, local = orig.strip(), local.strip()
+                else:
+                    orig = local = tok
+                if re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", orig):
+                    names.append((orig, local))
+        if names:
+            out.append((kind, spec, names))
+    return out
+
+
+def collect_type_consumers(
+    reachable: set[str],
+) -> tuple[dict[str, list[tuple[str, str, str]]], dict[str, str]]:
+    """For every App.tsx value-reachable runtime file, record type-level imports/re-exports."""
+    type_consumers: dict[str, list[tuple[str, str, str]]] = {}
+    body_without_all_imports: dict[str, str] = {}
+    for rel in reachable:
+        cur = APP / rel
+        if not cur.is_file():
+            continue
+        clean = strip_ts_comments(cur.read_text(encoding="utf-8", errors="replace"))
+        body_without_all_imports[rel] = TYPE_IMPORT_STMT_RE.sub("", IMPORT_STMT_RE.sub("", clean))
+        for kind, spec, names in _parse_all_imports(clean):
+            if not spec.startswith("."):
+                continue
+            resolved = _resolve_relative_ts(APP, cur, spec)
+            if resolved is None:
+                continue
+            target_rel = str(resolved.relative_to(APP))
+            if target_rel == rel:
+                continue
+            if kind == "import":
+                for orig, local in names:
+                    type_consumers.setdefault(target_rel, []).append((rel, orig, local))
+            elif kind == "export":
+                type_consumers.setdefault(target_rel, []).append((rel, "__reexport__", names[0][0]))
+    return type_consumers, body_without_all_imports
+
+
+def _is_type_verbatim_live_from_app(
+    verbatim_rel: str,
+    expected_symbols: list[str],
+    reachable: set[str],
+    type_consumers: dict[str, list[tuple[str, str, str]]],
+    body_without_all_imports: dict[str, str],
+) -> tuple[bool, str]:
+    """Verify a pure-type VERBATIM file is imported and referenced by at least one App.tsx-reachable file."""
+    consumers = type_consumers.get(verbatim_rel, [])
+    sym_set = set(expected_symbols) if expected_symbols else None
+    for importer_rel, orig, local in consumers:
+        if importer_rel not in reachable:
+            continue
+        if orig == "__reexport__":
+            continue
+        if orig == "*":
+            return True, importer_rel
+        if sym_set is not None and orig not in sym_set:
+            continue
+        if _symbol_used_in_body(local, body_without_all_imports.get(importer_rel, "")):
+            return True, f"{importer_rel}:{orig}"
+    return False, f"{verbatim_rel} has no App.tsx-reachable type consumer referencing any of {expected_symbols}"
+
+
 def _resolve_relative_ts(root: Path, importer: Path, spec: str) -> Path | None:
     if not spec.startswith("."):
         return None
@@ -453,6 +581,7 @@ def validate(args: argparse.Namespace) -> int:
     verified_notes: Counter[str] = Counter()
     rn_notes: Counter[str] = Counter()
     reachable, value_consumers, body_without_imports, imported_locals = collect_app_value_graph()
+    type_consumers, body_without_all_imports = collect_type_consumers(reachable)
     rewrite_exceptions = 0
 
     for e in entries:
@@ -551,11 +680,29 @@ def validate(args: argparse.Namespace) -> int:
             # Pure-TS reuse / App.tsx value reachability / honest-exception checks
             if ref_mounted and is_pure_ts_ref_file(ref_file, ref_root):
                 if pk == "VERBATIM":
+                    is_type_only = is_type_only_ts_file(ref_file)
                     verbatim_targets = [t for t in targets if t.get("blobSha") == e.get("refBlobSha")]
                     if not verbatim_targets:
                         errors.append(
                             f"{ref}: pure-TS VERBATIM requires at least one target with blobSha == refBlobSha ({e.get('refBlobSha')})"
                         )
+                    elif is_type_only:
+                        live_ok = False
+                        reasons: list[str] = []
+                        for vt in verbatim_targets:
+                            ok, reason = _is_type_verbatim_live_from_app(
+                                vt.get("file", ""),
+                                vt.get("symbols", []),
+                                reachable,
+                                type_consumers,
+                                body_without_all_imports,
+                            )
+                            if ok:
+                                live_ok = True
+                                break
+                            reasons.append(reason)
+                        if not live_ok:
+                            errors.append(f"DEAD TYPE COPY: {ref}: {'; '.join(reasons)}")
                     else:
                         live_ok = False
                         reasons: list[str] = []
@@ -574,35 +721,38 @@ def validate(args: argparse.Namespace) -> int:
                         if not live_ok:
                             errors.append(f"DEAD COPY: {ref}: {'; '.join(reasons)}")
                     # Require at least one bound runtime consumer-output-dependence test ref
-                    # outside src/core/ref/__tests__/ that exercises a real NSH consumer.
-                    l2_refs = layers["l2_tests"].get("refs", [])
-                    dep_ok = False
-                    for tr in l2_refs:
-                        if tr.get("kind") != "consumer-output-dependence":
-                            continue
-                        tf = tr.get("file", "")
-                        if not tf or tf.startswith("src/core/ref/__tests__/"):
-                            continue
-                        tpath = APP / tf
-                        if not tpath.is_file():
-                            continue
-                        ttext = tpath.read_text(encoding="utf-8", errors="replace")
-                        if tr.get("test", "") not in ttext:
-                            continue
-                        has_consumer = False
-                        for _k, spec, _names in _parse_value_imports(ttext):
-                            if spec.startswith("."):
-                                resolved = _resolve_relative_ts(APP, tpath, spec)
-                                if resolved is not None:
-                                    rrel = str(resolved.relative_to(APP))
-                                    if rrel == "App.tsx" or (rrel.startswith("src/") and not rrel.startswith("src/core/ref/")):
-                                        has_consumer = True
-                                        break
-                        if not has_consumer and re.search(r"""open\(\s*["'][^"']*(App\.tsx|__fixtures__/[^"']+)["']\s*\)""", ttext):
-                            has_consumer = True
-                        if has_consumer:
-                            dep_ok = True
-                            break
+                    # outside src/core/ref/__tests__/ for value-exporting pure-TS VERBATIM files.
+                    if is_type_only:
+                        dep_ok = True
+                    else:
+                        dep_ok = False
+                        l2_refs = layers["l2_tests"].get("refs", [])
+                        for tr in l2_refs:
+                            if tr.get("kind") != "consumer-output-dependence":
+                                continue
+                            tf = tr.get("file", "")
+                            if not tf or tf.startswith("src/core/ref/__tests__/"):
+                                continue
+                            tpath = APP / tf
+                            if not tpath.is_file():
+                                continue
+                            ttext = tpath.read_text(encoding="utf-8", errors="replace")
+                            if tr.get("test", "") not in ttext:
+                                continue
+                            has_consumer = False
+                            for _k, spec, _names in _parse_value_imports(ttext):
+                                if spec.startswith("."):
+                                    resolved = _resolve_relative_ts(APP, tpath, spec)
+                                    if resolved is not None:
+                                        rrel = str(resolved.relative_to(APP))
+                                        if rrel == "App.tsx" or (rrel.startswith("src/") and not rrel.startswith("src/core/ref/")):
+                                            has_consumer = True
+                                            break
+                            if not has_consumer and re.search(r"""open\(\s*["'][^"']*(App\.tsx|__fixtures__/[^"']+)["']\s*\)""", ttext):
+                                has_consumer = True
+                            if has_consumer:
+                                dep_ok = True
+                                break
                     if not dep_ok:
                         errors.append(
                             f"MISSING RUNTIME OUTPUT-DEPENDENCE: {ref}: pure-TS VERBATIM requires at least one "
@@ -625,7 +775,14 @@ def validate(args: argparse.Namespace) -> int:
                 tf = t.get("file", "")
                 if tf.endswith((".ts", ".tsx")) and (tf == "App.tsx" or tf.startswith("src/")):
                     if tf not in reachable:
-                        errors.append(f"UNREACHABLE TARGET: {ref}: {tf} is not value-reachable from App.tsx")
+                        if tf.startswith("src/core/ref/") and is_type_only_ts_file(APP / tf):
+                            ok_t, reason_t = _is_type_verbatim_live_from_app(
+                                tf, t.get("symbols", []), reachable, type_consumers, body_without_all_imports
+                            )
+                            if not ok_t:
+                                errors.append(f"UNREACHABLE TYPE TARGET: {ref}: {reason_t}")
+                        else:
+                            errors.append(f"UNREACHABLE TARGET: {ref}: {tf} is not value-reachable from App.tsx")
                     elif not tf.startswith("src/core/ref/"):
                         for sym in t.get("symbols", []):
                             if not _is_target_symbol_live_from_app(

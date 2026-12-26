@@ -91,8 +91,14 @@ function toSignerRecord(
     envelopeJson: nshEnvelopeIdentity(w, slotId),
     envelopeRevision: nshEnvelopeRevision(w, slotId, scopeEpoch, authGeneration),
     recoveryKind,
-    // Persisted wallets in WalletSummary[] are saved (not unsaved in-memory mnemonic drafts).
-    backupState: w.backupPending ? "deferred" : "confirmed",
+    // Never treat unknown/undefined backupPending on a mnemonic wallet as confirmed;
+    // secret-key signers do not require mnemonic backup confirmation.
+    backupState:
+      recoveryKind === "mnemonic"
+        ? w.backupPending === false
+          ? "confirmed"
+          : "deferred"
+        : "not-required",
     createdAt: now,
     updatedAt: now,
   };

@@ -2348,30 +2348,40 @@
         "AccountSortOrderUpdate",
         "AccountSignerRepository"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/AccountSignerRepository.ts",
+          "blobSha": "ea814acbbaa3a5915e541e42848ce216744794cf",
+          "lines": "L1-L47",
+          "symbols": [
+            "AccountSignerRepository",
+            "AccountSortOrderUpdate"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Byte-identical pure-type AccountSignerRepository interface consumed by NSH mutable account repository and security ports."
         },
         "l2_tests": {
-          "status": "PENDING",
+          "status": "N/A",
           "refs": []
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Pure TypeScript interface file; verified via exact blobSha match, nsh check ., and App.tsx-reachable type consumers."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "Type-only module has no user-facing strings or UI."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "N/A",
           "apkSha256": "",
-          "note": ""
+          "note": "Pure TypeScript type declarations; no runtime code to exercise on hardware."
         }
       }
     },
@@ -2387,30 +2397,53 @@
         "isSupportedMnemonicImportLanguage",
         "parseAccountImportIndex"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/accountImportFormat.ts",
+          "blobSha": "03dad80f793fe5c053d4c87a709285fde5d6c170",
+          "lines": "L1-L44",
+          "symbols": [
+            "checkStellarSecretFormat",
+            "checkMnemonicWordFormat",
+            "isSupportedMnemonicImportLanguage",
+            "parseAccountImportIndex"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of accountImportFormat drives live import/attach/HD validation across OnboardingScreen, AccountDetailsScreen, and wallet.ts."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): verbatim pure-TS helpers drive real NSH consumer outcomes",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Imported directly by wallet.ts, accountOperations.ts, AccountDetailsScreen.tsx, and OnboardingScreen.tsx with index 0 valid."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Account import format validation strings match existing i18n keys in OnboardingScreen and AccountDetailsScreen."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E test for mnemonic/secret/HD import form validation."
         }
       }
     },
@@ -2426,30 +2459,51 @@
         "nextAccountSortOrder",
         "moveAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/accountOrder.ts",
+          "blobSha": "5752260cf2cbe782950333ed89258c0c0e491820",
+          "lines": "L1-L62",
+          "symbols": [
+            "orderAccounts",
+            "moveAccount",
+            "nextAccountSortOrder"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of accountOrder drives real wallet sorting through nshAccountRepository.setAccountSortOrders and accountOperations.moveWallet."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/ref/__tests__/account/accountOrder.test.ts",
+              "test": "moves an account and changes only local sort metadata"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccount, setAccountHidden, and network scoping",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Connected to mutable NSH repository and SettingsScreen AccountsSettingsPage reordering controls."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reordering controls preserve accessible labels and localized error banner feedback."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of persisted account reordering across restarts."
         }
       }
     },
@@ -2462,30 +2516,49 @@
         "AccountVisibilityDependencies",
         "setAccountHidden"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/accountVisibility.ts",
+          "blobSha": "16043786ec17fa04bd3421553db2b08e907d94ee",
+          "lines": "L1-L39",
+          "symbols": [
+            "setAccountHidden"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of accountVisibility enforces per-network visible-account and pending-backup guards via accountOperations.setWalletHidden."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/ref/__tests__/account/accountVisibility.test.ts",
+              "test": "refuses to hide the last visible account"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccount, setAccountHidden, and network scoping",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Wired to mutable nshAccountRepository.setAccountHidden and Rust bridge.setWalletHiddenForAccount."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Localized hide/restore status banners match wallet.statusHidden and wallet.statusRestored."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of hiding/restoring accounts."
         }
       }
     },
@@ -2497,30 +2570,45 @@
       "refExports": [
         "createNetworkAccountRepository"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/createNetworkAccountRepository.ts",
+          "blobSha": "1092f25e4d9a6507088ef19587d6e57926ec6b23",
+          "lines": "L1-L62",
+          "symbols": [
+            "createNetworkAccountRepository"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of createNetworkAccountRepository scopes mutable NSH repository reads and writes strictly to the active Stellar network."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccount, setAccountHidden, and network scoping",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Wraps createNshMutableAccountRepository inside src/state/accounts/nshAccountRepository.ts."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "No direct UI text; ensures cross-network isolation in account lists."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification across mainnet/testnet switching."
         }
       }
     },
@@ -2533,32 +2621,61 @@
         "DeleteLocalAccountDependencies",
         "deleteLocalAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/state/accounts/accountOperations.ts",
+          "blobSha": "4facfd2625419b3338db676d7317012782d0c0e9",
+          "lines": "L327-L332",
+          "symbols": [
+            "deleteAccountChecked"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "lines": "L2396-L2401",
+          "symbols": [
+            "remove_wallet_checked"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Ports deleteLocalAccount invariants onto atomic Rust remove_wallet_checked plus TS revocation rollback/commit boundary."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C1): post-commit cleanup failure marks pendingAccountCleanups and never rolls back revocation",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Post-commit prefs/cache failure calls writePrefsStrict() and marks pendingAccountCleanups without false 'not deleted' error."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Localized backup-required and deletion confirmation messaging preserved on AccountDetailsScreen."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of local account deletion and cleanup."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: atomic account deletion, slot/epoch/backup checks, pending-submission guard, dual-network ledger & dApp cleanup, and post-commit cleanupPending tracking must run across Rust WalletStorage (bridge.rs::remove_wallet_checked) and TS credential lifecycle revocation."
     },
     {
       "ref": "src/capabilities/account/isAccountReadOnly.ts",
@@ -2568,30 +2685,45 @@
       "refExports": [
         "isAccountReadOnly"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/isAccountReadOnly.ts",
+          "blobSha": "75395c7d46b6f07ae595099435c9a859e751d066",
+          "lines": "L1-L5",
+          "symbols": [
+            "isAccountReadOnly"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of isAccountReadOnly classifies watch-only and contract (C...) identities as read-only via accountOperations.isWalletReadOnly."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): verbatim pure-TS helpers drive real NSH consumer outcomes",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Called by AccountDetailsScreen and SettingsScreen; remains contract-ready while Rust storage stays G-only."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Drives localized common.readOnly badges consistently across account surfaces."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of read-only watch-only badges and action gating."
         }
       }
     },
@@ -2608,30 +2740,51 @@
         "DEFAULT_NEW_MNEMONIC_OPTION",
         "mnemonicGenerationStrength"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/newMnemonicLength.ts",
+          "blobSha": "722828749b3dfffb6fe366f826ac7bb4999496a1",
+          "lines": "L1-L17",
+          "symbols": [
+            "DEFAULT_NEW_MNEMONIC_WORD_COUNT",
+            "mnemonicGenerationStrength"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of newMnemonicLength defines default 24-word count and drives beginMnemonicWalletDraft entropy strength inside wallet.ts."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): verbatim pure-TS helpers drive real NSH consumer outcomes",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "wallet.ts exports DEFAULT_NEW_MNEMONIC_WORD_COUNT and resolves createProtectedWallet length from mnemonicGenerationStrength."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Word-count selector labels align with 12/24-word onboarding options."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of 12-word and 24-word wallet generation."
         }
       }
     },
@@ -2651,30 +2804,52 @@
         "assertSavedMnemonicAccountSelectable",
         "matchesDiscardableMnemonicDraft"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/pendingMnemonicDraft.ts",
+          "blobSha": "4b73f166cf196fc7431c372fe4a479dc7e3bdb1f",
+          "lines": "L1-L88",
+          "symbols": [
+            "isDeferredMnemonicSigner",
+            "canKeepLegacyMnemonicDraft",
+            "isPendingMnemonicSigner"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of pendingMnemonicDraft enforces consistent pending-backup guards across hide, delete, watch-only conversion, and network repo."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): verbatim pure-TS helpers drive real NSH consumer outcomes",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Wired into accountOperations.ts, createNetworkAccountRepository.ts, accountVisibility.ts, and watchOnlyConversion.ts."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Blocks destructive actions with localized backup-first guidance when backupPending !== false."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of deferred-backup restrictions."
         }
       }
     },
@@ -2711,32 +2886,65 @@
         "commitGeneratedMnemonicDraft",
         "deriveMnemonicAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1705-L1838",
+          "symbols": [
+            "createProtectedWallet",
+            "importMnemonicWallet",
+            "importSecretWallet"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "lines": "L891-L2048",
+          "symbols": [
+            "import_mnemonic_wallet_with_options",
+            "save_or_upgrade_visible_watch_only",
+            "validate_mnemonic_import_options"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Ports mnemonic/secret/HD provisioning atomically to Rust bridge with real mnemonic passphrase, index 0..0x7fffffff, and language."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reuses verbatim accountImportFormat and newMnemonicLength; visible watch-only Classic addresses upgrade in place; C... rejected cleanly due to G-only vendor validate_record."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Preserves localized error banners and mnemonic/secret/HD form copy."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of account provisioning flows."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: private key generation, BIP-39 mnemonic derivation with passphrase/index/language, encrypted keystore envelope persistence, and atomic visible watch-only upgrades execute inside Rust WalletStorage (bridge.rs) so raw secrets never linger in JS memory."
     },
     {
       "ref": "src/capabilities/account/renameAccount.ts",
@@ -2747,30 +2955,49 @@
         "RenameAccountDependencies",
         "renameAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/renameAccount.ts",
+          "blobSha": "d61c0db86b1ebb2133335f721079d47501f8d0b5",
+          "lines": "L1-L28",
+          "symbols": [
+            "renameAccount"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of renameAccount trims and persists account labels through nshAccountRepository.setAccountLabel and Rust bridge.renameWallet."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/ref/__tests__/account/renameAccount.test.ts",
+              "test": "updates only the trimmed label and updatedAt"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccount, setAccountHidden, and network scoping",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Invoked by accountOperations.renameWallet and AccountDetailsScreen rename flow."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Uses localized rename dialog and preserves label across watch-only detach/re-attach."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of renaming accounts."
         }
       }
     },
@@ -2784,30 +3011,40 @@
         "AccountRecord",
         "AccountSignerReference"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/types.ts",
+          "blobSha": "879e3d7748ac44dace6d060c3c3d3b3ab015eae2",
+          "lines": "L1-L21",
+          "symbols": [
+            "AccountRecord",
+            "AccountIdentityKind"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Byte-identical pure-type AccountRecord and AccountIdentityKind declarations consumed by nshAccountRepository and nshSecurityPorts."
         },
         "l2_tests": {
-          "status": "PENDING",
+          "status": "N/A",
           "refs": []
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Pure TypeScript account type declarations; verified via exact blobSha match, nsh check ., and App.tsx-reachable consumers."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "Type-only module has no user-facing strings or UI."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "N/A",
           "apkSha256": "",
-          "note": ""
+          "note": "Pure TypeScript type declarations; no runtime code to exercise on hardware."
         }
       }
     },
@@ -2820,30 +3057,50 @@
         "isWatchOnly",
         "findOrphanSignerIds"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/walletInvariants.ts",
+          "blobSha": "a79886c42b06c8ddf1c80f73ea07e79ac22ad6dd",
+          "lines": "L1-L22",
+          "symbols": [
+            "isWatchOnly",
+            "findOrphanSignerIds"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verbatim copy of walletInvariants powers nshAccountRepository.isWatchOnly and accountOperations.findOrphanSigners diagnostics."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/ref/__tests__/account/walletInvariants.test.ts",
+              "test": "derives watch-only from the absence of local signer references"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): verbatim pure-TS helpers drive real NSH consumer outcomes",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Used inside live NSH mutable repository and accountOperations controller."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "No direct UI strings; enforces structural account-signer invariants."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of watch-only vs signer account states."
         }
       }
     },
@@ -2859,32 +3116,76 @@
         "assertWatchOnlyConversionCurrent",
         "prepareWatchOnlyConversion"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/account/watchOnlyConversion.ts",
+          "blobSha": "bac0e21bf5a1abba8a2f3056ef03c1c5bd74cbb9",
+          "lines": "L1-L105",
+          "symbols": [
+            "watchOnlyConversionSigner",
+            "assertWatchOnlyConversionCurrent"
+          ]
+        },
+        {
+          "file": "src/state/accounts/accountOperations.ts",
+          "blobSha": "4facfd2625419b3338db676d7317012782d0c0e9",
+          "lines": "L269-L315",
+          "symbols": [
+            "convertAccountToWatchOnly",
+            "detachWalletSignerSync"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "lines": "L859-L2220",
+          "symbols": [
+            "detach_wallet_signer_checked",
+            "preserve_account_identity_metadata"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reuses verbatim watchOnlyConversionSigner and assertWatchOnlyConversionCurrent; executes detach atomically in Rust while preserving label/hidden and reconciling biometrics after mutex release."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/ref/__tests__/account/watchOnlyConversion.test.ts",
+              "test": "removes only the authorized local signing key and preserves the Account record"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C1): post-commit cleanup failure marks pendingAccountCleanups and never rolls back revocation",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Enforces backupAcknowledged switch in AccountDetailsScreen, stages revocation before commit, never rolls back after commit."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Backup acknowledgement switch and watch-only conversion labels localized in AccountDetailsScreen."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of converting protected account to watch-only."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: watch-only eligibility and freshness checks reuse verbatim watchOnlyConversion.ts, while actual signer removal, dual-network dApp cleanup, and metadata preservation execute atomically in Rust bridge.rs::detach_wallet_signer_checked under protectionMutex."
     },
     {
       "ref": "src/capabilities/application-security/authorizeAccountProtection.ts",
@@ -2899,7 +3200,7 @@
       "targets": [
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
           "lines": "L1644-L6199",
           "symbols": [
             "begin_mnemonic_wallet_draft",
@@ -2920,8 +3221,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "337b8a91e56b905ffad7614a3ab66d2366c4227c",
-          "lines": "L1624-L1765",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1705-L1874",
           "symbols": [
             "createProtectedWallet",
             "importSecretWallet",
@@ -2998,8 +3299,8 @@
         },
         {
           "file": "src/state/security/nshSecurityPorts.ts",
-          "blobSha": "fc83d43dbe229a7556bff90b9fef565b671f2a59",
-          "lines": "L107-L165",
+          "blobSha": "30497efa2440b5a31342934bb86d74c7f36f5a7b",
+          "lines": "L112-L175",
           "symbols": [
             "createNshAccountSignerRepository",
             "createNshSecuritySdkPort"
@@ -3016,7 +3317,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
           "lines": "L4790-L6902",
           "symbols": [
             "verify_app_passphrase"
@@ -3190,8 +3491,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "337b8a91e56b905ffad7614a3ab66d2366c4227c",
-          "lines": "L1804-L1937",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1914-L2042",
           "symbols": [
             "canRevealRecoveryMaterial",
             "revealWalletBackupVerified",
@@ -3200,7 +3501,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "07c826b84d0e279a8945ce760121afe429504b5d",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
           "lines": "L174-L491",
           "symbols": [
             "handleReveal"
@@ -3208,7 +3509,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -3654,7 +3955,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -7630,30 +7931,40 @@
         "SecureCleanupReason",
         "SecureCleanupTask"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "VERBATIM",
+      "targets": [
+        {
+          "file": "src/core/ref/capabilities/signer/types.ts",
+          "blobSha": "436662548d4f42667bd86f7db534de2c3d9bda69",
+          "lines": "L1-L30",
+          "symbols": [
+            "SignerRecord",
+            "SignerKind"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Byte-identical pure-type SignerRecord and SignerBackupState definitions consumed by nshSecurityPorts and accountOperations."
         },
         "l2_tests": {
-          "status": "PENDING",
+          "status": "N/A",
           "refs": []
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Pure TypeScript signer type declarations; verified via exact blobSha match, nsh check ., and App.tsx-reachable consumers."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "Type-only module has no user-facing strings or UI."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "N/A",
           "apkSha256": "",
-          "note": ""
+          "note": "Pure TypeScript type declarations; no runtime code to exercise on hardware."
         }
       }
     },
@@ -8481,30 +8792,48 @@
       "refExports": [
         "AccountDetailsScreen"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/screens/AccountDetailsScreen.tsx",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "lines": "L10-L86",
+          "symbols": [
+            "AccountDetailsScreen",
+            "discreetAccountLabel",
+            "isWalletReadOnly",
+            "canConvertToWatchOnly",
+            "convertAccountToWatchOnly"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH AccountDetailsScreen ports account inspection, rename, hide/restore, discreet label masking, watch-only conversion, signer attach options, recovery, and delete actions."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "App.test.tsx",
+              "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Wires directly to accountOperations, credentialStore, and Rust checked FFI methods."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Localized labels and error states match ref-mobile i18n keys via check_i18n.py."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E inspection of AccountDetailsScreen flows and visual polish."
         }
       }
     },
@@ -8517,30 +8846,40 @@
         "ACCOUNT_PICKER_AVATAR_SIZE",
         "createStyles"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "RN_HOST_ONLY",
+      "portKind": "RN_HOST_ONLY",
+      "targets": [
+        {
+          "file": "App.tsx",
+          "blobSha": "25b2ff38a6ff8f90c50628aefebb706c5fb6eb57",
+          "lines": "L57-L106",
+          "symbols": [
+            "accountPickerOpen",
+            "AccountIdentityCard"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "Upstream file imports react-native StyleSheet directly; NSH renders account picker sheet styles natively inside App.tsx BottomSheet."
         },
         "l2_tests": {
-          "status": "PENDING",
+          "status": "N/A",
           "refs": []
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "RN StyleSheet replaced by NSH native view styling."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "No user-facing copy in RN StyleSheet module."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "N/A",
           "apkSha256": "",
-          "note": ""
+          "note": "React Native StyleSheet file has no NSH runtime module."
         }
       }
     },
@@ -8552,30 +8891,46 @@
       "refExports": [
         "AccountPickerSheet"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "App.tsx",
+          "blobSha": "25b2ff38a6ff8f90c50628aefebb706c5fb6eb57",
+          "lines": "L57-L106",
+          "symbols": [
+            "accountPickerOpen",
+            "AccountIdentityCard",
+            "isWalletBackupDeferred"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH account switcher BottomSheet in App.tsx ports visible wallet listing, discreet masking, read-only and pending-backup indicators, and add-account entry."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "App.test.tsx",
+              "test": "10. Activity filters Sheet and Account Picker Sheet operate cleanly"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reads live visibleWallets() and discreetMode() signals directly from wallet.ts."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Displays localized read-only, pending-backup, and numbered discreet account labels."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of account picker sheet interaction."
         }
       }
     },
@@ -8587,30 +8942,47 @@
       "refExports": [
         "AccountsScreen"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/screens/SettingsScreen.tsx",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "lines": "L27-L258",
+          "symbols": [
+            "AccountsSettingsPage",
+            "isWalletReadOnly",
+            "moveWallet"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH SettingsScreen AccountsSettingsPage ports account management list, read-only/pending-backup status pills, and move-up/move-down reordering."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccount, setAccountHidden, and network scoping",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reordering dispatches moveWallet -> verbatim moveAccount -> real setAccountSortOrders persistence."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Localized account settings headers, pills, and sort error handling verified by check_i18n.py."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of AccountsSettingsPage list and sorting."
         }
       }
     },
@@ -8622,30 +8994,58 @@
       "refExports": [
         "AddAccountScreen"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/screens/OnboardingScreen.tsx",
+          "blobSha": "5be670c89cd88ec0ea8ab3bc33da95dea8c995d2",
+          "lines": "L9-L294",
+          "symbols": [
+            "listHdSourceCandidates",
+            "stellarHdPath",
+            "parseAccountImportIndex",
+            "checkMnemonicWordFormat",
+            "checkStellarSecretFormat",
+            "deriveHdWallet",
+            "importMnemonicWallet",
+            "importSecretWallet",
+            "createProtectedWallet"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH OnboardingScreen ports create-wallet, mnemonic import (passphrase/index/language), secret import, watch-only add, and explicit-source HD derivation flows."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Uses explicit HD source selector, live verbatim format validation, and Rust atomic checked FFI."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Localized mnemonic passphrase, derivation index, language, and error messages present."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of all AddAccount flows."
         }
       }
     },
@@ -8657,30 +9057,44 @@
       "refExports": [
         "CopyAddressButton"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/ui/components.tsx",
+          "blobSha": "c632d3c062f89ad1cd3f9e44b7e4ae4b7918b606",
+          "lines": "L804-L809",
+          "symbols": [
+            "CopyAddressButton"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Shared NSH CopyAddressButton in src/ui/components.tsx ports clipboard write and localized copied confirmation feedback across account and details views."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "App.test.tsx",
+              "test": "8. Receive QR renders reviewed SEP-7 URI and QR SVG"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reused across HomeScreen, AccountDetailsScreen, SettingsScreen, OperationDetailsScreen, and AssetDetailsScreen."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Supports localized copy label prop and accessible button semantics."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of clipboard copy feedback."
         }
       }
     },
@@ -8692,30 +9106,53 @@
       "refExports": [
         "PendingBackupBadge"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/screens/HomeScreen.tsx",
+          "blobSha": "394363a96bae5cbbcb9fccb69444bd6d7b18fa55",
+          "lines": "L48-L413",
+          "symbols": [
+            "isWalletBackupDeferred"
+          ]
+        },
+        {
+          "file": "src/screens/SettingsScreen.tsx",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "lines": "L26-L317",
+          "symbols": [
+            "isWalletBackupDeferred"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH renders pending-backup status pill consistently across HomeScreen, AccountDetailsScreen, SettingsScreen, and App.tsx account picker using isWalletBackupDeferred."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Driven by single persistent backupPending truth (unknown/undefined treated as deferred)."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Uses localized home.backupPendingTitle label across all surfaces."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of pending-backup badge rendering."
         }
       }
     },
@@ -8727,30 +9164,58 @@
       "refExports": [
         "WalletReadyScreen"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/screens/GeneratedWalletBackup.tsx",
+          "blobSha": "31bf5438728913da9d623926865bd763cefba93d",
+          "lines": "L7-L35",
+          "symbols": [
+            "GeneratedWalletBackup",
+            "saveGeneratedWallet"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1733-L1738",
+          "symbols": [
+            "saveGeneratedWallet"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH GeneratedWalletBackup saveGeneratedWallet completion transitions immediately to the activated wallet with localized verified/deferred backup status banner."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "App.test.tsx",
+              "test": "11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending backup"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Activates newly saved wallet atomically and clears temporary draft state from memory."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Shows wallet.statusBackupVerified or wallet.statusBackupDeferred localized banner."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of post-creation completion transition."
         }
       }
     },
@@ -8762,30 +9227,51 @@
       "refExports": [
         "WatchOnlyConversionAction"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/screens/AccountDetailsScreen.tsx",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "lines": "L25-L330",
+          "symbols": [
+            "canConvertToWatchOnly",
+            "convertAccountToWatchOnly",
+            "detachBackupAck"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "NSH AccountDetailsScreen watch-only conversion sheet requires backupAcknowledged switch, gates eligibility via canConvertToWatchOnly, and calls convertAccountToWatchOnly."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "App.test.tsx",
+              "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Executes under protectionMutex with staged revocation, Rust detach_wallet_signer_checked, and post-mutex biometric reconciliation."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Requires explicit backup acknowledgement toggle before enabling conversion confirmation."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of watch-only conversion sheet UX."
         }
       }
     },
@@ -8799,32 +9285,58 @@
         "ExistingWalletCreateResult",
         "createExistingWalletAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1705-L1738",
+          "symbols": [
+            "createProtectedWallet",
+            "saveGeneratedWallet"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "lines": "L1918-L1977",
+          "symbols": [
+            "begin_mnemonic_wallet_draft",
+            "save_mnemonic_wallet_draft"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Ports existing-wallet mnemonic creation onto Rust draft transaction while keeping Batch 3 onboarding untouched."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Passes resolved word count from verbatim mnemonicGenerationStrength and enforces backup policy."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "OnboardingScreen create flow uses localized word-count, passphrase, and backup copy."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of creating an additional protected wallet."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: existing-wallet mnemonic creation delegates entropy generation, draft custody, and encrypted save to Rust begin_mnemonic_wallet_draft/save_mnemonic_wallet_draft while reusing verbatim DEFAULT_NEW_MNEMONIC_WORD_COUNT and mnemonicGenerationStrength."
     },
     {
       "ref": "src/features/accounts/deriveExistingWalletAccount.ts",
@@ -8839,32 +9351,71 @@
         "listExistingWalletHdSourceCandidates",
         "deriveExistingWalletAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
+      "targets": [
+        {
+          "file": "src/core/ref/features/accounts/deriveExistingWalletAccount.ts",
+          "blobSha": "1e7532112e1906aab9afb0b5eafc367bd97c5824",
+          "lines": "L1-L120",
+          "symbols": [
+            "listExistingWalletHdSourceCandidates",
+            "stellarHdPath"
+          ]
+        },
+        {
+          "file": "src/state/accounts/accountOperations.ts",
+          "blobSha": "4facfd2625419b3338db676d7317012782d0c0e9",
+          "lines": "L205-L387",
+          "symbols": [
+            "listHdSourceCandidates",
+            "deriveHdAccount"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "lines": "L4131-L4136",
+          "symbols": [
+            "derive_hd_wallet_checked"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Reuses verbatim candidate filtering and m/44'/148'/<index>' path formatting; binds Rust derive strictly to explicit source name/address/slotId (never selectedWallet)."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3): HD derive binds explicit user-selected source, enforces verified backup and index 0..0x7fffffff",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C3/Polish A): unknown backupPending on mnemonic stays deferred; secret maps to not-required",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Accepts integer index 0..0x7fffffff (0 valid), rejects unverified/unknown backup sources, and upgrades visible watch-only addresses in place."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "OnboardingScreen renders explicit HD source selector and localized derivation path preview."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of deriving HD accounts from explicit source."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: verbatim listExistingWalletHdSourceCandidates and stellarHdPath run directly from src/core/ref, while actual HD key derivation and slot/backup enforcement execute atomically in Rust bridge.rs::derive_hd_wallet_checked with explicit user-selected source."
     },
     {
       "ref": "src/features/accounts/discreetAccountLabel.ts",
@@ -8874,32 +9425,64 @@
       "refExports": [
         "discreetAccountLabel"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
+      "targets": [
+        {
+          "file": "src/core/ref/discreetAccountLabel.ts",
+          "blobSha": "9c3e57c81d998b050641cdc8b3dc08ad56caabee",
+          "lines": "L1-L15",
+          "symbols": [
+            "discreetAccountLabel"
+          ]
+        },
+        {
+          "file": "src/screens/AccountDetailsScreen.tsx",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "lines": "L10-L15",
+          "symbols": [
+            "discreetAccountLabel"
+          ]
+        },
+        {
+          "file": "src/ui/components.tsx",
+          "blobSha": "c632d3c062f89ad1cd3f9e44b7e4ae4b7918b606",
+          "lines": "L17-L22",
+          "symbols": [
+            "discreetAccountLabel"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Logic identical to upstream discreetAccountLabel.ts; relative import adaptation verified empirically via TS2307 check."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C4): verbatim pure-TS helpers drive real NSH consumer outcomes",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Consumed live by AccountDetailsScreen, App.tsx account picker, and ui/components.tsx AccountIdentityCard."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Masks public addresses when discreetMode is enabled across account headers and rows."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of discreet label masking."
         }
-      }
+      },
+      "rewriteJustification": "Empirical NSH bundler check (nsh check .) proved @ui/* and @capabilities/* path aliases fail with TS2307 in NSH; therefore src/core/ref/discreetAccountLabel.ts adapts only the 2-line import specifier to relative ./formatPublicAddress while keeping 100% identical logic."
     },
     {
       "ref": "src/features/accounts/existingWalletProtection.ts",
@@ -8910,32 +9493,50 @@
         "ExistingWalletSystemAuthRegistration",
         "authorizeExistingWalletProtection"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
+      "targets": [
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1705-L1838",
+          "symbols": [
+            "createProtectedWallet",
+            "importMnemonicWallet",
+            "importSecretWallet"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Existing-wallet protection policy enforced consistently by assertProvisionPolicy in wallet.ts and Batch 1 credentialStore."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Uses Batch 1 assertNewProtectionPassphrase and requiresExistingAppPassphrase without duplicate passphrase logic."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Localized passphrase policy and mismatch error banners shared across all add/import/derive flows."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of existing-wallet protection prompts."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: upstream file only re-exports authorizeAccountProtection plus a status union type; NSH binds existing-wallet protection authorization through credentialStore and sessionSecurity rather than a React Native wrapper module."
     },
     {
       "ref": "src/features/accounts/importExistingWalletAccount.ts",
@@ -8949,32 +9550,61 @@
         "ExistingWalletImportResult",
         "importExistingWalletAccount"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "PORTED",
+      "targets": [
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "lines": "L1794-L1874",
+          "symbols": [
+            "importMnemonicWallet",
+            "importSecretWallet",
+            "attachWalletMnemonic"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "lines": "L2011-L2138",
+          "symbols": [
+            "import_mnemonic_wallet_with_options",
+            "attach_wallet_mnemonic_with_options",
+            "import_secret_wallet",
+            "attach_wallet_secret"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Ports mnemonic/secret import and signer attach with real BIP-39 options, label/hidden preservation, and visible watch-only atomic upgrade."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountParity.test.ts",
+              "test": "Batch2 (C2): mnemonic options, atomic visible watch-only upgrade, and C-address rejection",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Rejects duplicate protected/hidden Classic addresses; rejects contract C... watch-only cleanly at G-only vendor validate_record boundary."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "OnboardingScreen and AccountDetailsScreen expose passphrase, index, and language inputs with live format checks."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Pending physical Android device E2E verification of importing mnemonic/secret wallets with options."
         }
-      }
+      },
+      "rewriteJustification": "Approved Batch 2 native exception: mnemonic/secret import and signer re-attach execute atomically inside Rust WalletStorage (bridge.rs) so raw keys never stay in JS, passing real mnemonicPassphrase, accountIndex (0..0x7fffffff), and language with in-place visible watch-only upgrade."
     },
     {
       "ref": "src/features/accounts/styles.ts",
@@ -8984,30 +9614,39 @@
       "refExports": [
         "createStyles"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "RN_HOST_ONLY",
+      "portKind": "RN_HOST_ONLY",
+      "targets": [
+        {
+          "file": "src/screens/AccountDetailsScreen.tsx",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "lines": "L81-L86",
+          "symbols": [
+            "AccountDetailsScreen"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "Upstream file imports react-native StyleSheet directly; NSH renders account management and add-account styles natively across AccountDetailsScreen, OnboardingScreen, and SettingsScreen."
         },
         "l2_tests": {
-          "status": "PENDING",
+          "status": "N/A",
           "refs": []
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "RN StyleSheet replaced by NSH native view styling."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "N/A",
+          "note": "No user-facing copy in RN StyleSheet module."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "N/A",
           "apkSha256": "",
-          "note": ""
+          "note": "React Native StyleSheet file has no NSH runtime module."
         }
       }
     },
@@ -13262,7 +13901,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -13273,7 +13912,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -13378,7 +14017,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "07c826b84d0e279a8945ce760121afe429504b5d",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
           "lines": "L174-L506",
           "symbols": [
             "handleReveal",
@@ -13388,7 +14027,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "07c826b84d0e279a8945ce760121afe429504b5d",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
           "lines": "L6-L524",
           "symbols": [
             "MnemonicWordGrid",
@@ -13448,7 +14087,7 @@
       "targets": [
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "07c826b84d0e279a8945ce760121afe429504b5d",
+          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
           "lines": "L6-L524",
           "symbols": [
             "MnemonicWordGrid",
@@ -13493,8 +14132,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
-          "lines": "L823-L823",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "lines": "L823-L828",
           "symbols": [
             "SecuritySettingsPage"
           ]
@@ -13537,7 +14176,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
           "lines": "L39-L1200",
           "symbols": [
             "SecuritySettingsPage",
@@ -13854,7 +14493,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
           "lines": "L3-L1096",
           "symbols": [
             "disableFlow",

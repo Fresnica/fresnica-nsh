@@ -45,6 +45,19 @@ import {
   type LocalAuthLike,
   type ReviewedBiometricAttempt,
 } from "./security/credentialStore";
+import {
+  createAccountOperationsController,
+  stellarHdPath,
+  type DeleteAccountOutcome,
+  type ExistingWalletHdSourceCandidate,
+  type WatchOnlyConversionOutcome,
+} from "./accounts/accountOperations";
+import {
+  DEFAULT_NEW_MNEMONIC_WORD_COUNT as REF_DEFAULT_NEW_MNEMONIC_WORD_COUNT,
+  mnemonicGenerationStrength,
+  type NewMnemonicWordCount as RefNewMnemonicWordCount,
+} from "../core/ref/capabilities/account/newMnemonicLength";
+import { parseAccountImportIndex } from "../core/ref/capabilities/account/accountImportFormat";
 import { derivePathPaymentProtection, selectBestPathPaymentQuote } from "../core/ref/quotePolicy";
 import type { PathPaymentQuoteRequest, PathPaymentQuote } from "../core/ref/pathPaymentTypes";
 import type { StellarPaymentAsset } from "../core/ref/stellarTypes";
@@ -274,6 +287,85 @@ const nshSecuritySdk = createNshSecuritySdkPort({
   getBiometricTxSigningEnabled: () => biometricTxSigningEnabled(),
   isWalletEnrolled: (walletName) => isWalletBiometricEnrolled(walletName),
 });
+
+const accountOps = createAccountOperationsController({
+  getBridge,
+  getNetwork: () => network(),
+  getWallets: () => wallets(),
+  getWalletOrder: () => walletOrder(),
+  commitWalletOrder: (nextOrder) => {
+    const previous = walletOrder();
+    walletOrder.set(nextOrder);
+    try {
+      writePrefsStrict();
+    } catch (err) {
+      walletOrder.set(previous);
+      throw err;
+    }
+  },
+  getScopeEpoch: () => scopeEpoch,
+  getAuthGeneration: () => credentialStore.getAuthGeneration(),
+  isProtectionExclusiveBlocked: () => credentialStore.isProtectionExclusiveBlocked(),
+  runProtectionExclusive: (work) => credentialStore.runProtectionExclusive(work),
+  stageAccountMutationRevocation: (walletName) => credentialStore.stageAccountMutationRevocation(walletName),
+  rollbackAccountMutationRevocation: (staged) => credentialStore.rollbackAccountMutationRevocation(staged),
+  reconcilePendingBiometricRevocations: () => reconcilePendingBiometricRevocations(),
+  clearDeferredBackupFor: (walletName) => clearDeferredBackupFor(walletName),
+  onAccountRenamed: (updated) => {
+    statusBanner.set(t("wallet.statusUpdatedLabel", { name: walletDisplayName(updated) }));
+    logEvent("wallet", `Renamed wallet ${updated.name} -> ${updated.label ?? ""}`);
+  },
+  onAccountVisibilityChanged: (w, hidden) => {
+    const before = ledgerScopeKey(currentLedgerScope());
+    if (hidden) walletDefaults.set(removeWalletDefault(walletDefaults(), walletIdentity(w)));
+    retireLedgerReads();
+    reloadWalletScopedState();
+    restartSameLedgerScope(before);
+    void savePrefs();
+    if (storagePersistent()) void refreshHorizon();
+    statusBanner.set(hidden ? t("wallet.statusHidden", { name: walletDisplayName(w) }) : t("wallet.statusRestored", { name: walletDisplayName(w) }));
+  },
+  onAccountDetached: (updated) => {
+    reloadWalletScopedState();
+    statusBanner.set(t("wallet.statusDetached", { name: updated.name }));
+  },
+  onAccountDeletedCommitted: (w) => {
+    const before = ledgerScopeKey(currentLedgerScope());
+    retireLedgerReads();
+    walletDefaults.set(removeWalletDefault(walletDefaults(), walletIdentity(w)));
+    walletOrder.set(walletOrder().filter((id) => id !== walletIdentity(w)));
+    clearHomeSubModes();
+    balanceSnapshot.set(null);
+    historyOwner.reset();
+    resetMarketReads();
+    openOffers.set([]);
+    claimableBalances.set([]);
+    liquidityPools.set([]);
+    reloadWalletScopedState();
+    restartSameLedgerScope(before);
+    if (storagePersistent()) void refreshHorizon();
+    statusBanner.set(t("wallet.statusRemovedWallet", { name: w.name }));
+    logEvent("wallet", `Removed wallet ${w.name}`);
+    writePrefsStrict();
+  },
+  onReloadState: () => reloadWalletScopedState(),
+  onHdDerived: (derived, index) => {
+    activateSavedWallet(derived);
+    statusBanner.set(t("wallet.statusDerivedHd", { name: derived.name, index }));
+    logEvent("wallet", `Derived HD wallet ${derived.name} idx=${index}`);
+  },
+});
+
+export type { DeleteAccountOutcome, ExistingWalletHdSourceCandidate, WatchOnlyConversionOutcome };
+export { stellarHdPath };
+export const {
+  pendingAccountCleanups,
+  isWalletReadOnly,
+  findOrphanSigners,
+  listHdSourceCandidates,
+  canConvertToWatchOnly,
+  convertAccountToWatchOnly,
+} = accountOps;
 
 export const {
   biometricTxSigningEnabled,
@@ -696,7 +788,7 @@ export function isWalletBackupDeferred(walletName?: string): boolean {
   const target = walletName ?? selectedWallet()?.name;
   if (!target) return false;
   const wallet = wallets().find((candidate) => candidate.name === target);
-  return !!wallet && (wallet.backupPending === true ||
+  return !!wallet && (accountOps.isBackupPendingForAccount(wallet) ||
     (wallet.backupPending === undefined && deferredBackupWalletNames().includes(target)));
 }
 
@@ -941,7 +1033,7 @@ export function reloadWalletScopedState(): void {
   const net = network();
   const list = JSON.parse(b.listWallets(net)) as WalletSummary[];
   walletOrder.set(appendWalletOrder(walletOrder(), list));
-  const ordered = orderedWallets(list, walletOrder());
+  const ordered = accountOps.orderWalletsUsingRef(list);
   if (legacySelectedName?.network === net) {
     const legacy = ordered.find(w => !w.hidden && w.name === legacySelectedName?.name);
     if (legacy && !walletDefaults()[net]) setWalletDefault(legacy);
@@ -1501,36 +1593,26 @@ export async function removeRecentDapp(origin:string,net:NetworkId=network()):Pr
 }
 
 export function renameWallet(name: string, label: string, target?: WalletTarget): WalletSummary {
-  if (target && managedWallet(target).name !== name) throw new Error(t("wallet.errNoWallet"));
-  const updated = JSON.parse(getBridge().renameWallet(name, label)) as WalletSummary;
-  reloadWalletScopedState();
-  statusBanner.set(t("wallet.statusUpdatedLabel", { name: walletDisplayName(updated) }));
-  logEvent("wallet", `Renamed wallet ${name} -> ${label}`);
-  return updated;
+  return accountOps.renameWallet(name, label, target);
 }
 
 export function moveWallet(name: string, address: string, direction: -1 | 1): void {
-  const target = managedWallet({ name, address, network: network() });
-  const previous = walletOrder();
-  walletOrder.set(moveWalletOrder(previous, wallets(), walletIdentity(target), direction));
-  try { writePrefs(); } catch (err) { walletOrder.set(previous); throw err; }
-  wallets.set(orderedWallets(wallets(), walletOrder()));
+  accountOps.moveWallet(name, address, direction);
 }
+
 export function setWalletHidden(name: string, hidden: boolean, target?: WalletTarget): WalletSummary {
-  const w = target ? managedWallet(target) : wallets().find(item => item.name === name && item.network === network());
-  if (!w || w.name !== name) throw new Error(t("wallet.errNoWallet"));
-  if (!!w.hidden === hidden) return w;
-  if (hidden && visibleWallets().length <= 1) throw new Error(t("accounts.visibility.lastVisible"));
-  const before=ledgerScopeKey(currentLedgerScope());
-  const updated=JSON.parse(getBridge().setWalletHiddenForAccount(network(), name, w.address, hidden)) as WalletSummary;
-  if (hidden) walletDefaults.set(removeWalletDefault(walletDefaults(), walletIdentity(w)));
-  retireLedgerReads();
-  reloadWalletScopedState();
-  restartSameLedgerScope(before);
-  void savePrefs();
-  if (storagePersistent()) void refreshHorizon();
-  statusBanner.set(hidden ? t("wallet.statusHidden", { name: walletDisplayName(updated) }) : t("wallet.statusRestored", { name: walletDisplayName(updated) }));
-  return updated;
+  try {
+    return accountOps.setWalletHidden(name, hidden, target);
+  } catch (err) {
+    const code = String(err);
+    if (code.includes("last-visible-account-cannot-be-hidden") || code.includes("account-hide-requires-visible-account")) {
+      throw new Error(t("accounts.visibility.lastVisible"));
+    }
+    if (code.includes("account-removal-blocked-by-pending-backup")) {
+      throw new Error(t("accounts.backup.beforeRemovingSigner"));
+    }
+    throw err;
+  }
 }
 
 
@@ -1618,8 +1700,8 @@ function assertProvisionPolicy(passcode: string, confirmation: string, risk: boo
   if (passcode !== confirmation) throw new Error(t("accounts.add.import.passphraseMismatch"));
 }
 
-export type NewMnemonicWordCount = "24" | "12";
-export const DEFAULT_NEW_MNEMONIC_WORD_COUNT: NewMnemonicWordCount = "24";
+export type NewMnemonicWordCount = `${RefNewMnemonicWordCount}`;
+export const DEFAULT_NEW_MNEMONIC_WORD_COUNT: NewMnemonicWordCount = `${REF_DEFAULT_NEW_MNEMONIC_WORD_COUNT}`;
 
 export function createProtectedWallet(
   nameInput: string,
@@ -1636,8 +1718,10 @@ export function createProtectedWallet(
     assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
     const net = network();
     const label = nameInput.trim() || defaultWalletName("Wallet");
+    const strength = mnemonicGenerationStrength(wordCount === "12" ? "12" : "24");
+    const resolvedWords = strength === 128 ? 12 : 24;
     const res = JSON.parse(
-      getBridge().beginMnemonicWalletDraft(net, label, passcode, Number(wordCount), confirmation, shortRiskAccepted),
+      getBridge().beginMnemonicWalletDraft(net, label, passcode, resolvedWords, confirmation, shortRiskAccepted),
     ) as Omit<NewWalletDraft, "network">;
     newWalletDraft.set({ ...res, network: net });
     return res.draftId;
@@ -1684,17 +1768,28 @@ export function deriveHdWallet(
   newName: string,
   accountIndex: number,
   passcode: string,
+  explicitSource?: WalletTarget,
 ): WalletSummary {
-  const src = selectedWallet();
+  const src = explicitSource ?? (selectedWallet() ? { network: network(), name: selectedWallet()!.name, address: selectedWallet()!.address } : undefined);
   if (!src) throw new Error(t("wallet.errNoSourceWallet"));
-  const label = newName.trim() || `${src.name}-HD${accountIndex}`;
-  const derived = JSON.parse(
-    getBridge().deriveHdWallet(network(), src.name, label, accountIndex, passcode),
-  ) as WalletSummary;
-  activateSavedWallet(derived);
-  statusBanner.set(t("wallet.statusDerivedHd", { name: derived.name, index: accountIndex }));
-  logEvent("wallet", `Derived HD wallet ${derived.name} idx=${accountIndex}`);
-  return derived;
+  try {
+    return accountOps.deriveHdAccount({
+      source: src,
+      newName,
+      accountIndex,
+      passcode,
+    });
+  } catch (err) {
+    const msg = protectionErrorText(err);
+    errorBanner.set(msg);
+    throw err;
+  }
+}
+
+export interface MnemonicImportOptions {
+  readonly mnemonicPassphrase?: string;
+  readonly accountIndex?: number;
+  readonly language?: string;
 }
 
 export function importMnemonicWallet(
@@ -1702,14 +1797,29 @@ export function importMnemonicWallet(
   phrase: string,
   passcode: string,
   confirmation = "", shortRiskAccepted = false,
+  options?: MnemonicImportOptions,
 ): boolean {
   errorBanner.set(null);
   statusBanner.set(null);
   try {
     assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
+    const index = options?.accountIndex ?? 0;
+    if (parseAccountImportIndex(String(index)) === undefined) {
+      throw securityCodeError("invalid-derivation-index");
+    }
     const label = nameInput.trim() || defaultWalletName("Phrase");
     const saved = JSON.parse(
-      getBridge().importMnemonicWallet(network(), label, phrase.trim(), passcode, confirmation, shortRiskAccepted),
+      getBridge().importMnemonicWalletWithOptions(
+        network(),
+        label,
+        phrase.trim(),
+        options?.mnemonicPassphrase ?? "",
+        index,
+        options?.language?.trim() ?? "",
+        passcode,
+        confirmation,
+        shortRiskAccepted,
+      ),
     ) as WalletSummary;
     activateSavedWallet(saved);
     statusBanner.set(t("wallet.statusImported", { name: saved.name }));
@@ -1757,12 +1867,33 @@ export function attachWalletSecret(secret: string, passcode: string, confirmatio
   return updated;
 }
 
-export function attachWalletMnemonic(phrase: string, passcode: string, confirmation = "", shortRiskAccepted = false, target?: WalletTarget): WalletSummary {
+export function attachWalletMnemonic(
+  phrase: string,
+  passcode: string,
+  confirmation = "",
+  shortRiskAccepted = false,
+  target?: WalletTarget,
+  options?: MnemonicImportOptions,
+): WalletSummary {
   const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
   assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
+  const index = options?.accountIndex ?? 0;
+  if (parseAccountImportIndex(String(index)) === undefined) {
+    throw securityCodeError("invalid-derivation-index");
+  }
   const updated = JSON.parse(
-    getBridge().attachWalletMnemonic(network(), w.name, phrase.trim(), passcode, confirmation, shortRiskAccepted),
+    getBridge().attachWalletMnemonicWithOptions(
+      network(),
+      w.name,
+      phrase.trim(),
+      options?.mnemonicPassphrase ?? "",
+      index,
+      options?.language?.trim() ?? "",
+      passcode,
+      confirmation,
+      shortRiskAccepted,
+    ),
   ) as WalletSummary;
   reloadWalletScopedState();
   statusBanner.set(t("wallet.statusAttachedPhrase", { name: updated.name }));
@@ -1770,27 +1901,7 @@ export function attachWalletMnemonic(phrase: string, passcode: string, confirmat
 }
 
 export function detachWalletSigner(passcode: string, target?: WalletTarget): WalletSummary {
-  const w = managedWallet(target);
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  const stagedRevocation = w.protected
-    ? credentialStore.stageAccountMutationRevocation(w.name)
-    : null;
-  let updated: WalletSummary;
-  try {
-    updated = JSON.parse(
-      getBridge().detachWalletSigner(network(), w.name, passcode),
-    ) as WalletSummary;
-  } catch (err) {
-    if (stagedRevocation) {
-      credentialStore.rollbackAccountMutationRevocation(stagedRevocation);
-    }
-    throw err;
-  }
-  void reconcilePendingBiometricRevocations().catch(() => undefined);
-  clearDeferredBackupFor(updated.name);
-  reloadWalletScopedState();
-  statusBanner.set(t("wallet.statusDetached", { name: updated.name }));
-  return updated;
+  return accountOps.detachWalletSignerSync(passcode, target);
 }
 
 export function revealWalletBackup(passcode: string, target?: WalletTarget): RevealedBackup {
@@ -1946,46 +2057,14 @@ export async function migrateLegacyAppPassphrase(
 }
 
 export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "address"> & { network?: NetworkId }): boolean {
-  const w = wallets().find((item) => item.name === expected.name && item.address === expected.address && item.network === network() && (!expected.network || expected.network === network()));
-  if (!w) { errorBanner.set(t("accounts.delete.error")); return false; }
   errorBanner.set(null);
-  let stagedRevocation: ReturnType<typeof credentialStore.stageAccountMutationRevocation> | null = null;
   try {
-    const before=ledgerScopeKey(currentLedgerScope());
-    if (w.protected) {
-      stagedRevocation = credentialStore.stageAccountMutationRevocation(w.name);
-    }
-    // Do not revoke authorization or discard reminders if native deletion is refused.
-    if (!getBridge().removeWallet(network(), w.name, expected.address)) {
-      if (stagedRevocation) {
-        credentialStore.rollbackAccountMutationRevocation(stagedRevocation);
-      }
-      throw new Error(t("accounts.delete.error"));
-    }
-    retireLedgerReads();
-    void reconcilePendingBiometricRevocations().catch(() => undefined);
-    clearDeferredBackupFor(w.name);
-    walletDefaults.set(removeWalletDefault(walletDefaults(), walletIdentity(w)));
-    walletOrder.set(walletOrder().filter(id => id !== walletIdentity(w)));
-    clearHomeSubModes();
-    balanceSnapshot.set(null);
-    historyOwner.reset();resetMarketReads();
-    openOffers.set([]);
-    claimableBalances.set([]);
-    liquidityPools.set([]);
-    reloadWalletScopedState();
-    restartSameLedgerScope(before);
-    void savePrefs();
-    if (storagePersistent()) void refreshHorizon();
-    statusBanner.set(t("wallet.statusRemovedWallet", { name: w.name }));
-    logEvent("wallet", `Removed wallet ${w.name}`);
+    accountOps.deleteAccountChecked(expected);
     return true;
   } catch (err) {
-    if (stagedRevocation && wallets().some((x) => x.name === w.name && x.address === w.address)) {
-      credentialStore.rollbackAccountMutationRevocation(stagedRevocation);
-    }
     const code = String(err);
     errorBanner.set(t(code.includes("account-delete-requires-verified-backup") ? "accounts.backup.beforeDelete"
+      : code.includes("account-removal-blocked-by-pending-backup") ? "accounts.backup.beforeRemovingSigner"
       : code.includes("account-delete-blocked-by-pending-submission") ? "accounts.delete.pendingError"
       : code.includes("account-delete-requires-visible-account") ? "accounts.delete.visibleRequired"
       : "accounts.delete.error"));
