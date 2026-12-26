@@ -71,12 +71,13 @@ export function createLegacyPassphraseFields() {
 export function LegacyPassphraseFields(props: {
   fields: ReturnType<typeof createLegacyPassphraseFields>;
   wallets: readonly { name: string; label?: string | null }[];
+  disabled?: boolean;
 }) {
   return <View style={{ gap: 12 }}>
     <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("security.legacyPassphrasesNotice")}</Text>
     <Each of={props.wallets} key={w => w.name}>{w => <FieldInput
       label={w().label || w().name} placeholder={t("accounts.add.currentPassphrasePlaceholder")}
-      masked={true} value={props.fields.values()[w().name] ?? ""}
+      masked={true} disabled={props.disabled} value={props.fields.values()[w().name] ?? ""}
       onChange={v => props.fields.values.set({...props.fields.values(), [w().name]: v})}
     />}</Each>
   </View>;

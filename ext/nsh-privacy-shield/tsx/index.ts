@@ -21,9 +21,15 @@ export function getPrivacyShieldCapabilities(): PrivacyShieldCapabilities {
 
 export function setScreenCaptureProtected(enabled: boolean): boolean {
   try {
-    return PrivacyShield.setScreenCaptureProtected(enabled);
+    return PrivacyShield.setScreenCaptureProtected(enabled) === true;
   } catch {
     return false;
+  }
+}
+
+export function applyScreenCaptureProtected(enabled: boolean): void {
+  if (PrivacyShield.setScreenCaptureProtected(enabled) !== true) {
+    throw new Error("screen-capture-protection-unconfirmed");
   }
 }
 

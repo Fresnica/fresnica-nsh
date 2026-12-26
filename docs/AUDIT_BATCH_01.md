@@ -1,74 +1,67 @@
 # Batch 1 External Audit Package (`capabilities/application-security` + `features/security`)
 
 - **Branch**: `feat/trusted-webview-and-parity-gates`
-- **Reference baseline (READ-ONLY)**: `/opt/fresnica/ref-mobile` @ `de7dbc4` (649 non-test `.ts`/`.tsx` files under `src/`)
+- **Reference baseline (READ-ONLY)**: `/opt/fresnica/ref-mobile` @ `de7dbc40545c5faafd1b5adaba3521ac5230eb35` (649 non-test `.ts`/`.tsx` files under `src/`)
 - **Ledger status**: `19 / 649` audited (`VERIFIED=14`, `RN_HOST_ONLY=5`, `DIFF_FOUND=0`, `BLOCKED=0`, `UNAUDITED=630`, `STALE=0`)
-- **Offline test suite**: `462 / 462` passed (`0 failed`)
+- **Review round**: Round 2 (rectifying all 5 findings from `/opt/fresnica/review/Fresnica-NSH-Batch-1-12224ed.md`)
 
-> This batch is an **honest, machine-verified external audit package** for the first 19 files (`capabilities/application-security` 8 files + `features/security` 11 files). The remaining 630 files remain explicitly `UNAUDITED` in `docs/PARITY_LEDGER.json`.
+> This package covers ONLY Batch 1 (19 files). The remaining 630 files stay explicitly `UNAUDITED` in `docs/PARITY_LEDGER.json`. Batch 2 is NOT started until Batch 1 passes independent review.
 
 ---
 
-## 1. One-Command External Verification
+## 1. Clean-Clone Offline Verification Commands (Zero Untracked Cache Dependency)
 
-Run these commands in `/opt/fresnica/fresnica-app` after `source scripts/env-0.10.sh`:
+From a **clean git clone** of this commit (with the project toolchain `scripts/env-0.10.sh` and `CARGO_NET_OFFLINE=true`):
 
 ```bash
-# 1. Verify anti-laziness v2 ledger gate strictly on Batch 1 (checks blob SHA, in-slice symbols, test names, anti-template, 64-hex APK SHA)
+source scripts/env-0.10.sh
+# 1. Seed NSH's generated workspace Cargo.lock deterministically from git-tracked scripts/nsh-workspace.Cargo.lock
+bash scripts/bootstrap-offline-locks.sh
+
+# 2. Hard-gated ledger & i18n checks
 python3 scripts/check_parity_ledger.py --module capabilities/application-security,features/security --strict
-
-# 2. Verify global ledger integrity (649 ref files registered, 630 honestly UNAUDITED, 0 STALE)
 python3 scripts/check_parity_ledger.py
-
-# 3. Verify i18n zero hardcoded strings & 3-locale parity
 python3 scripts/check_i18n.py
 
-# 4. Run typecheck + Batch 1 Rust & TS security tests
-nsh check .
-cargo test --manifest-path ext/fresnica-native/Cargo.toml verify_app_passphrase_never_unlocks_session_and_reveal_includes_mnemonic_passphrase
-nsh test src/core/securityParity.test.ts
-nsh test src/ui/TransactionAuthorization.test.ts
+# 3. Packaged Android AAR window FLAG_SECURE & clipboard verification (Java, no device required)
+python3 ext/nsh-privacy-shield/android/test_flag_secure.py
+python3 ext/nsh-privacy-shield/android/test_clipboard.py
 
-# 5. Full offline suite (462 tests)
+# 4. Offline typecheck + Batch 1 Rust & TS/UI tests
+CARGO_NET_OFFLINE=true nsh check .
+CARGO_NET_OFFLINE=true cargo test --manifest-path ext/fresnica-native/Cargo.toml verify_app_passphrase_never_unlocks_session_and_reveal_includes_mnemonic_passphrase
+CARGO_NET_OFFLINE=true cargo test --manifest-path ext/nsh-privacy-shield/Cargo.toml
+CARGO_NET_OFFLINE=true nsh test src/core/securityParity.test.ts
+CARGO_NET_OFFLINE=true nsh test src/ui/TransactionAuthorization.test.ts
+CARGO_NET_OFFLINE=true nsh test App.test.tsx
+
+# 5. Full workspace suite (requires loopback sockets for local HTTP/SSE mock tests in fresnica-native)
 nsh test .
 ```
 
 ---
 
-## 2. Anti-Laziness Infrastructure Upgrade (Schema v2)
+## 2. Rectification of All 5 Review Findings (`Fresnica-NSH-Batch-1-12224ed.md`)
 
-`scripts/check_parity_ledger.py`, `AGENTS.md`, and `docs/REPLICATION_STANDARD.md` were hardened to prevent coarse/template sign-offs:
-
-1. **Zero auto-pass**: All 649 `ref-mobile/src/**/*.{ts,tsx}` files reset to `UNAUDITED`; only line-by-line audited files advance.
-2. **Dual `git hash-object` SHA pinning**: Both `refBlobSha` and every `target.blobSha` are verified against disk bytes; any edit without re-audit fails as `STALE`.
-3. **In-slice symbol verification**: Every cited symbol in `targets[].symbols` must exist **inside** the exact sliced `L<start>-L<end>` range (not merely somewhere in the file).
-4. **Real test reference checks**: Every `l2_tests.refs` entry must point to an existing test file containing that exact test name literal.
-5. **Anti-template check**: Identical `l1_source.note` repeated across `>3` `VERIFIED` or `>5` `RN_HOST_ONLY` entries fails.
-6. **Device SHA enforcement**: `l5_device: "PASS"` requires a valid 64-hex `apkSha256`.
-
----
-
-## 3. Real Discrepancies Found & Fixed in Batch 1
-
-| # | Area | Discrepancy Found vs `ref-mobile` | Fix Applied & Proof |
-|---|---|---|---|
-| 1 | `securitySettings.ts` / `SettingsScreen.tsx` | **P1 `FLAG_SECURE` bypass**: turning Developer Mode OFF left `screenCaptureProtectionEnabled=false` and Android `FLAG_SECURE` OFF while the switch UI displayed ON; screen capture switch was not `disabled` outside Developer Mode; `loadPrefs` skipped `{0,30,60,300}s` validation and did not restore `screenCaptureProtectionEnabled`. | `setDeveloperMode(false)` restores `screenCaptureProtectionEnabled=true` and `setScreenCaptureProtected(true)`; `setScreenCaptureProtection` throws `developer-mode-required` and rolls back to `true` on error; `loadPrefs` validates timeout and restores capture state gated by `developerMode()`; switch disabled outside Developer Mode. Tested in `securityParity.test.ts`. |
-| 2 | `securitySettings.ts` | `biometricTxSigningEnabled` wrongly defaulted to `true` (opt-out) instead of `false` (opt-in); `setBiometricAppUnlockEnabled(true)` had no live biometric prompt, busy lock, or post-await active check. | Default set to `false` (`DEFAULT_SECURITY_PREFERENCES`); `setBiometricAppUnlockEnabled` checks `canCheckBiometrics`, prompts strong biometrics, enforces `bioUnlockSettingBusy` + active/unlocked re-check; `SettingsScreen` surfaces errors (ignoring cancel). |
-| 3 | `authorizeSensitiveSetting.ts` | `setBiometricTxSigningEnabled` originally had no passphrase gate; first patch called `unlockSessionWithPasscode` which mutated Rust `lock_gate.unlock()`. | Added read-only Rust `FresnicaBridge::verify_app_passphrase` (under `protection_gate`, never unlocks `lock_gate`) + `protectedSignerVerificationIdentity()` TOCTOU check + `SecuritySettingsPage` sensitive passphrase `BottomSheet`. Proven in Rust `verify_app_passphrase_never_unlocks_session_and_reveal_includes_mnemonic_passphrase` and TS `securityParity.test.ts`. |
-| 4 | `systemAuth.ts` | Enabling biometric tx signing only enrolled `selectedWallet()` (failing when watch-only was selected or multiple protected wallets existed) without checking/prompting biometrics; disabling did not revoke keys. | `setBiometricTxSigningEnabled(true, passcode)` checks `canCheckBiometrics`, prompts strong `sensitiveTransaction` biometrics, and enrolls all `w.protected` signers under `protectionMutex.runRegister`; `false` calls `revokeAllWalletBiometrics()`. |
-| 5 | `wholeTransactionProtectionGate.ts` / `recoveryManagement.ts` | `changeProtection` was not wrapped in `protectionMutex.runExclusive`; `revokeWalletBiometrics` was unguarded; `releaseBiometricUnlockKey` released the mutex before signing/submission; same-passphrase rotation lacked TS pre-check. | Wrapped `changeProtection` in `protectionMutex.runExclusive`, `revokeWalletBiometrics`/`revokeAllWalletBiometrics` in `runRegister`, and all 10 biometric signing/submission call sites in `withBiometricUnlockKey` (`runBiometricSign` held through signing/submit). |
-| 6 | `RecoveryMaterialScreen.tsx` / `bridge.rs` | `reveal_wallet_backup` omitted `protection_gate` and dropped BIP-39 `mnemonicPassphrase`; `recoveryExportText` omitted `Mnemonic passphrase: ...`; `AccountDetailsScreen` mapped all reveal errors to "incorrect passcode". | Added `protection_gate` and `mnemonicPassphrase` JSON field in `bridge.rs::reveal_wallet_backup`, matched `recoveryExportText` format verbatim, and separated wrong-passphrase vs generic `recovery.error`. |
-| 7 | `systemAuthDisableFlow.ts` / `ChangePassphraseScreen.tsx` / `SessionUnlockScreen.tsx` | Missing verbatim `systemAuthDisableFlow.ts`; failed reprotect/bioTx submits kept stale passcodes in inputs; inputs stayed enabled while `rotationBusy`; `SessionUnlockScreen` did not cancel active biometric prompts on unmount/background. | Copied verbatim `src/core/ref/systemAuthDisableFlow.ts`; forwarded `disabled` through `FieldInput` and `AppPassphraseFields`; cleared passcodes on error and on non-active lifecycle transitions; wired `stopSessionBiometrics()` on `SessionUnlockScreen` cleanup/background. |
+| Finding | Original Rejection Reason | Rectification Implemented & Verified |
+|---|---|---|
+| **1 (P1)** `FLAG_SECURE` unconfirmed / false "protected" | `PrivacyShieldHelper.setScreenCaptureProtected` posted async `void` to UI thread; `android.rs` echoed `Ok(enabled)`; `wallet.ts` ignored return value & forced `true` on rollback; `savePrefs()` swallowed errors. | `PrivacyShieldHelper.setScreenCaptureProtected` now returns `boolean`, synchronously waits on UI thread (`CountDownLatch`), reads back `w.getAttributes().flags & FLAG_SECURE`, and returns `true` ONLY when actual window flag matches `enabled` (rebuilt deterministic `nsh-privacy-shield.aar`, proven by `test_flag_secure.py` 6/6). `android.rs` returns `Err("screen-capture-protection-unconfirmed")` if `false`. `wallet.ts` separates desired `screenCaptureProtectionEnabled` from OS-confirmed `screenCaptureProtectionApplied`, uses non-swallowing `savePrefsStrict()`, rolls back on persistence failure without claiming protected, and `SettingsScreen` renders `screenCaptureProtectionApplied()`. Proven by `securityParity.test.ts` test #7. |
+| **2 (P1)** Swallowed biometric revocation failure | `revokeWalletBiometricsUnlocked` swallowed every `store.delete` error with `.catch(() => {})`, logged "Revoked", and set `biometricTxSigningEnabled(false)` even if keys stayed in SecureStorage; `savePrefs` swallowed errors. | Removed all silent delete catches. `revokeWalletBiometricsUnlocked` checks `containsKey`, deletes, re-reads `containsKey`, and throws `"system-auth-revoke-failed"` if any key remains or throws. `setBiometricTxSigningEnabled(false, pass)` separates (a) feature-off + persisted `pendingBiometricRevocations` via `savePrefsStrict()`, (b) verified deletion per signer, and (c) clean persistence — throwing `"system-auth-revoke-failed"` with remaining targets persisted for automatic startup reconciliation (`reconcilePendingBiometricRevocations`). Proven by `securityParity.test.ts` test #8. |
+| **3 (P2)** Test title vs assertion mismatch | `App.test.tsx` #18 promised biometric enrollment preservation + immediate toggle but only rotated passphrase & signed SEP-53; `securityParity.test.ts` lacked enable-success and revoke-failure tests. | Renamed `App.test.tsx` #18 to match its real UI assertions (`Security Settings rotates App Passphrase, gates Biometric Transaction Signing with passphrase, and signs SEP-53 with new passphrase`) and added real UI verification of `App passphrase changed.` banner + wrong-passphrase rejection on the Biometric Transaction Signing prompt. Added real enable-success (multi-wallet with watch-only selected), credential-invalidation detection, revoke-failure + reconciliation, and `reprotectWalletPasscode` biometric slot-rotation tests in `securityParity.test.ts` (#8 & #9). |
+| **4 (P2)** Known UI/UX gaps marked `PASS` | Missing credential-invalidation re-enrollment entry, `session.passphraseChanged` feedback, `biometricNote`, `LegacyPassphraseFields` `disabled` prop during busy rotation, and `canLock` gating on Lock Now. | Implemented all five: `isBiometricTxSigningUnavailable()` + active-lifecycle `refreshBiometricEnrollments()` + clickable `security.settings.transactionBiometricsUnavailable` re-enrollment row in `SecuritySettingsPage`; `passphraseChanged` top feedback banner; `security.settings.biometricNote` subtitle; `disabled` prop added to `LegacyPassphraseFields` and passed `disabled={rotationBusy()}`; `canLockSession()` gates Lock Now row. |
+| **5 (Repro)** Offline clean-clone `wasm-bindgen` conflict | Untracked `.nsh/rust/Cargo.lock` & `.nsh/rust-describe/Cargo.lock` caused offline clean clones to hit `wasm-bindgen 0.2.129/0.2.130` solver conflict. | Checked in `scripts/nsh-workspace.Cargo.lock` + `scripts/bootstrap-offline-locks.sh` to seed both generated workspace lockfiles deterministically from Git; verified on a fresh clean clone with `CARGO_NET_OFFLINE=true`. |
 
 ---
 
-## 4. Batch 1 File-by-File Matrix (19 Files)
+## 3. Batch 1 File-by-File Matrix (19 Files)
+
+All 19 entries pass `python3 scripts/check_parity_ledger.py --module capabilities/application-security,features/security --strict` (dual blob SHA, strict in-slice symbol check, real test-name check, anti-template check). All non-`N/A` L5 device checks are honestly marked `PENDING_HARDWARE` because Batch 1 modifies native & TS code after historical APK `b9b71b24...` and requires a post-Batch-1 APK build + physical Class-3 biometric device pass.
 
 | # | `ref-mobile` File | Status | Kind | L5 Device |
 |---|---|---|---|---|
 | 1 | `src/capabilities/application-security/authorizeAccountProtection.ts` | `VERIFIED` | `PORTED` | `PENDING_HARDWARE` |
 | 2 | `src/capabilities/application-security/authorizeSensitiveSetting.ts` | `VERIFIED` | `PORTED` | `PENDING_HARDWARE` |
-| 3 | `src/capabilities/application-security/newPassphrasePolicy.ts` | `VERIFIED` | `VERBATIM` | `PASS` (`b9b71b24...`) |
+| 3 | `src/capabilities/application-security/newPassphrasePolicy.ts` | `VERIFIED` | `VERBATIM` | `PENDING_HARDWARE` |
 | 4 | `src/capabilities/application-security/recoveryManagement.ts` | `VERIFIED` | `PORTED` | `PENDING_HARDWARE` |
 | 5 | `src/capabilities/application-security/securitySettings.ts` | `VERIFIED` | `ADAPTED` | `PENDING_HARDWARE` |
 | 6 | `src/capabilities/application-security/systemAuth.ts` | `VERIFIED` | `ADAPTED` | `PENDING_HARDWARE` |
@@ -88,10 +81,9 @@ nsh test .
 
 ---
 
-## 5. Known Adapted Scope Caveats (Transparent Handoff Notes)
+## 4. Explicit Remaining Architecture Notes (Transparent)
 
-1. **Per-wallet slot receipts vs single 64-hex `reviewedSigningEnrollmentReceipt` in `app_prefs`**: NSH validates per-wallet Rust `systemAuthSlotId` receipts in `nsh-secure-storage` during both passive refresh and key release, rather than storing one aggregate 64-hex receipt in `app_prefs`.
-2. **`SecuritySettingsScreen` UX details**: The `signingUnavailable` tap-to-re-enroll banner (when OS keystore entries are externally wiped while `biometricTxSigningEnabled` stays true) and `passphraseChanged` polite header text are not yet ported; signing still fails closed and falls back to passphrase.
-3. **Deferred-backup signer enrollment & iOS `inactive` timing**: `setBiometricTxSigningEnabled(true)` enrolls all `w.protected` signers (including deferred-backup saved signers); iOS physical-hardware testing is still needed to confirm `lifecycle()` returns to `"active"` before `localAuth.authenticate(...)` resolves.
-4. **Synchronous passphrase signing**: Protected by Rust `protection_gate` / `review_commit_guard` / `active_submits` rather than JS `protectionMutex` (which wraps all 10 async biometric signing paths, enrollment/revocation, and passphrase rotation).
-5. **Post-Batch-1 APK & physical hardware L5**: Because Batch 1 modified `ext/fresnica-native/src/bridge.rs` and TS security modules after APK `b9b71b24...`, no redundant APK was rebuilt in this batch; 12 of 14 `VERIFIED` files remain honestly `PENDING_HARDWARE` until the next Android APK rebuild + physical Class-3 biometric device test.
+1. **Per-wallet slot receipts vs single aggregate 64-hex receipt**: NSH verifies per-wallet Rust `systemAuthSlotId` receipts in `nsh-secure-storage` and detects missing/mismatched slots across all protected wallets (`isBiometricTxSigningUnavailable()`), rather than hashing them into one aggregate 64-hex string in `app_prefs`.
+2. **Synchronous passphrase signing**: Protected by Rust `protection_gate` / `review_commit_guard` / `active_submits`; async biometric signing, enrollment/revocation, reconciliation, and passphrase rotation all serialize through JS `protectionMutex`.
+3. **`systemAuthDisableFlow.ts` standalone parity**: Copied verbatim and unit-tested identically to `ref-mobile` (where it is likewise standalone and imported only by its own unit test).
+4. **Device & physical Class-3 biometrics (L5)**: Not yet re-packaged as a same-commit APK or tested on physical Class-3 biometric hardware; all non-`N/A` L5 items remain honestly `PENDING_HARDWARE`.

@@ -5,36 +5,76 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Build;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.util.Log;
 import android.view.Window;
 import android.view.WindowManager;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class PrivacyShieldHelper {
     private static final String TAG = "FresnicaPrivacy";
+    private static final long UI_CONFIRM_TIMEOUT_MS = 2000L;
 
     private PrivacyShieldHelper() {}
 
-    public static void setScreenCaptureProtected(final Activity activity, final boolean enabled) {
-        if (activity == null) return;
-        activity.runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Window w = activity.getWindow();
-                    if (w == null) return;
-                    watchClipboardFocus(w.getDecorView());
-                    if (enabled) {
-                        w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                    } else {
-                        w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                    }
-                    Log.i(TAG, "FLAG_SECURE updated -> " + enabled);
-                } catch (Throwable t) {
-                    Log.e(TAG, "FLAG_SECURE failed", t);
-                }
+    private static boolean applyFlagSecureOnUiThread(final Activity activity, final boolean enabled) {
+        try {
+            if (activity.isFinishing() || activity.isDestroyed()) return false;
+            Window w = activity.getWindow();
+            if (w == null) return false;
+            if (w.getDecorView() != null) {
+                watchClipboardFocus(w.getDecorView());
             }
-        });
+            if (enabled) {
+                w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            } else {
+                w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
+            WindowManager.LayoutParams attrs = w.getAttributes();
+            if (attrs == null) return false;
+            boolean actual = (attrs.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+            if (actual != enabled) {
+                Log.e(TAG, "FLAG_SECURE readback mismatch: expected=" + enabled + " actual=" + actual);
+                return false;
+            }
+            Log.i(TAG, "FLAG_SECURE confirmed -> " + actual);
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "FLAG_SECURE failed", t);
+            return false;
+        }
+    }
+
+    public static boolean setScreenCaptureProtected(final Activity activity, final boolean enabled) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return applyFlagSecureOnUiThread(activity, enabled);
+        }
+        final AtomicBoolean confirmed = new AtomicBoolean(false);
+        final CountDownLatch latch = new CountDownLatch(1);
+        try {
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        confirmed.set(applyFlagSecureOnUiThread(activity, enabled));
+                    } finally {
+                        latch.countDown();
+                    }
+                }
+            });
+            if (!latch.await(UI_CONFIRM_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                Log.e(TAG, "FLAG_SECURE confirmation timed out");
+                return false;
+            }
+            return confirmed.get();
+        } catch (Throwable t) {
+            Log.e(TAG, "FLAG_SECURE dispatch failed", t);
+            return false;
+        }
     }
 
     private static String owned;

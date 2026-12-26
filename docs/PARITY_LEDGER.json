@@ -2907,8 +2907,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1873-L1882",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L2065-L2074",
           "symbols": [
             "requiresExistingAppPassphrase",
             "assertProvisionPolicy"
@@ -2948,7 +2948,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Protected wallet creation verified on Android 35 APK b9b71b24; pending re-verification on next APK build after Batch 1 wallet.ts/bridge.rs updates."
+          "note": "Protected wallet creation verified on historical Android 35 APK b9b71b24; pending re-verification on next post-Batch-1 APK build."
         }
       }
     },
@@ -2981,8 +2981,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1236-L1256",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1357-L1380",
           "symbols": [
             "setBiometricTxSigningEnabled",
             "protectedSignerVerificationIdentity"
@@ -3003,7 +3003,11 @@
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setBiometricTxSigningEnabled enforces protected signer requirement and read-only passphrase verification"
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
+            },
+            {
+              "file": "App.test.tsx",
+              "test": "18. Security Settings rotates App Passphrase, gates Biometric Transaction Signing with passphrase, and signs SEP-53 with new passphrase"
             }
           ]
         },
@@ -3018,7 +3022,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Read-only verify_app_passphrase and passphrase-gated biometric tx signing toggle added in Batch 1 post-APK b9b71b24; requires next APK build and physical biometric hardware."
+          "note": "Read-only verify_app_passphrase and passphrase-gated biometric tx signing toggle added post-APK b9b71b24; requires next APK build and physical biometric hardware."
         }
       }
     },
@@ -3082,9 +3086,9 @@
           "note": "All policy issue codes map to ref-mobile passphrase.policy.* i18n keys in en/zh/zh-TW."
         },
         "l5_device": {
-          "status": "PASS",
-          "apkSha256": "b9b71b2406af87d803ea39ff135150c43f77d9d28e8955f180463dca7ae4137c",
-          "note": "Unmodified verbatim policy file verified live during protected wallet creation on Android 35 emulator."
+          "status": "PENDING_HARDWARE",
+          "apkSha256": "",
+          "note": "Unmodified verbatim policy previously exercised on historical APK b9b71b24; marked pending until same-commit post-Batch-1 APK verification."
         }
       }
     },
@@ -3118,8 +3122,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L2058-L2142",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L2250-L2338",
           "symbols": [
             "revealWalletBackup",
             "changeProtection",
@@ -3131,7 +3135,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported recovery reveal (under protection_gate, including optional BIP-39 mnemonicPassphrase) and atomic inventory-wide passphrase rotation to Rust bridge + TS changeProtection wrapped in protectionMutex.runExclusive with same-passphrase rejection and biometric renewal."
+          "note": "Ported recovery reveal (under protection_gate, including optional BIP-39 mnemonicPassphrase) and atomic inventory-wide passphrase rotation to Rust bridge + TS changeProtection wrapped in protectionMutex.runExclusive with same-passphrase rejection and verified biometric slot renewal."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3153,6 +3157,10 @@
               "test": "verify_app_passphrase_never_unlocks_session_and_reveal_includes_mnemonic_passphrase"
             },
             {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: reprotectWalletPasscode preserves biometric enrollment across all protected signers and rotates SecureStorage slot receipts"
+            },
+            {
               "file": "App.test.tsx",
               "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
             }
@@ -3160,7 +3168,7 @@
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Connected to AccountDetailsScreen reveal sheet and SecuritySettingsPage Change Passphrase sheet; bumps Rust protection_generation on rotation."
+          "note": "Connected to AccountDetailsScreen reveal sheet and SecuritySettingsPage Change Passphrase sheet; bumps Rust protection_generation and rotates SecureStorage slot receipts."
         },
         "l4_ux_i18n": {
           "status": "PASS",
@@ -3169,7 +3177,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 1 added protection_gate + mnemonicPassphrase on reveal_wallet_backup and protectionMutex.runExclusive on changeProtection post-APK b9b71b24; requires next APK rebuild and physical biometric sensor."
+          "note": "Requires post-Batch-1 APK build and physical biometric sensor for end-to-end rotation + biometric preservation check."
         }
       }
     },
@@ -3200,9 +3208,36 @@
           ]
         },
         {
+          "file": "ext/nsh-privacy-shield/android/java/nsh/privacy/PrivacyShieldHelper.java",
+          "blobSha": "3fad8422a9434eee5543fedecd298c61d2a82a53",
+          "lines": "L23-L79",
+          "symbols": [
+            "applyFlagSecureOnUiThread",
+            "setScreenCaptureProtected",
+            "FLAG_SECURE"
+          ]
+        },
+        {
+          "file": "ext/nsh-privacy-shield/src/platform/android.rs",
+          "blobSha": "71345328cae7803534c10b56f7e8335a07d442f9",
+          "lines": "L212-L234",
+          "symbols": [
+            "set_screen_capture_protected",
+            "screen-capture-protection-unconfirmed"
+          ]
+        },
+        {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1203-L1296",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L750-L760",
+          "symbols": [
+            "savePrefsStrict"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1318-L1480",
           "symbols": [
             "setBiometricAppUnlockEnabled",
             "setBiometricTxSigningEnabled"
@@ -3210,49 +3245,54 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1630-L1648",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1798-L1834",
           "symbols": [
             "setDeveloperMode",
-            "screenCaptureProtectionEnabled"
+            "screenCaptureProtectionApplied"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1694-L1702",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1880-L1895",
           "symbols": [
             "setAutoLockTimeoutSec"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L3289-L3316",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L3481-L3525",
           "symbols": [
-            "setScreenCaptureProtection"
+            "setScreenCaptureProtection",
+            "screenCaptureProtectionApplied"
           ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Aligned defaults (biometricUnlock=true, biometricTransactionSigning=false opt-in, 30s timeout, screenCaptureProtection=true), strict {0,30,60,300}s load/save validation, setDeveloperMode(false) FLAG_SECURE restoration, native-first capture toggle with rollback, busy-guarded biometric unlock probe, and passphrase-gated tx-signing toggle."
+          "note": "Separates desired screenCaptureProtectionEnabled from OS-confirmed screenCaptureProtectionApplied via synchronous Android FLAG_SECURE window attribute readback; enforces non-swallowing savePrefsStrict with rollback on persistence failure; strict {0,30,60,300}s timeout validation; live biometric check on app unlock; passphrase-gated tx signing with unavailable-credential detection."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
+            {
+              "file": "ext/nsh-privacy-shield/android/test_flag_secure.py",
+              "test": "6 FLAG_SECURE window confirmation cases passed"
+            },
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: DEFAULT_SECURITY_PREFERENCES keeps biometricTransactionSigning opt-in false and allows only 0/30/60/300s"
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setDeveloperMode(false) restores screenCaptureProtection and setAutoLockTimeoutSec enforces 0/30/60/300s"
+              "test": "Batch1: screen capture separates desired vs OS-confirmed state, rejects native/prefs failures, and restores on setDeveloperMode(false)"
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setBiometricTxSigningEnabled enforces protected signer requirement and read-only passphrase verification"
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
             },
             {
               "file": "App.test.tsx",
@@ -3262,16 +3302,16 @@
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Persisted in redb app_prefs (with strict load-time validation) and wired to SecuritySettingsPage, nsh-privacy-shield, and sessionLockState."
+          "note": "Persisted via savePrefsStrict in redb app_prefs and wired to PrivacyShieldHelper synchronous FLAG_SECURE readback, SecuritySettingsPage, and sessionLockState."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "All timeout options, capture warnings, and error messages use localized en/zh/zh-TW keys with 0 check_i18n violations."
+          "note": "All switches, unavailable-signing prompt, capture confirmation, and error banners use localized en/zh/zh-TW keys with 0 check_i18n violations."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 1 fixed Developer-Mode-off FLAG_SECURE restoration, loadPrefs validation, busy guards, and passphrase-gated tx signing post-APK b9b71b24; requires next APK build and physical biometric hardware."
+          "note": "Packaged AAR FLAG_SECURE readback verified via test_flag_secure.py (6/6); requires post-Batch-1 APK build on Android 35 and physical biometric hardware."
         }
       }
     },
@@ -3298,30 +3338,31 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1090-L1168",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1152-L1280",
           "symbols": [
             "refreshBiometricEnrollments",
             "enrollWalletBiometrics",
             "revokeWalletBiometrics",
-            "revokeAllWalletBiometrics",
-            "isWalletBiometricEnrolled"
+            "reconcilePendingBiometricRevocations",
+            "isWalletBiometricEnrolled",
+            "isBiometricTxSigningUnavailable"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1236-L1308",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1357-L1480",
           "symbols": [
             "setBiometricTxSigningEnabled",
             "prepareSystemAuthKey",
-            "revokeAllWalletBiometrics"
+            "pendingBiometricRevocations"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1381-L1393",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1549-L1562",
           "symbols": [
             "withBiometricUnlockKey"
           ]
@@ -3338,7 +3379,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Adapted systemAuth onto NSH nsh-local-auth + nsh-secure-storage + Rust system_auth slot receipts: passive refresh checks receipts without releasing key material; enabling tx signing checks biometrics, prompts strong biometrics, and enrolls all protected wallets under protectionMutex; disabling revokes all protected wallets."
+          "note": "Adapted systemAuth onto NSH nsh-local-auth + nsh-secure-storage + Rust slot receipts: enable prompts strong biometrics and enrolls all protected wallets regardless of active watch-only selection; disable separates feature-off persistence from verified per-key deletion, records failed deletions in persisted pendingBiometricRevocations without swallowing errors, and reconciles on startup."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3353,7 +3394,11 @@
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setBiometricTxSigningEnabled enforces protected signer requirement and read-only passphrase verification"
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: reprotectWalletPasscode preserves biometric enrollment across all protected signers and rotates SecureStorage slot receipts"
             },
             {
               "file": "src/ui/TransactionAuthorization.test.ts",
@@ -3363,16 +3408,16 @@
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Integrated with TransactionAuthorization, all 10 biometric signing/submission entrypoints via withBiometricUnlockKey, and passphrase rotation re-enrollment."
+          "note": "Integrated with TransactionAuthorization, all 10 biometric signing/submission entrypoints via withBiometricUnlockKey, startup revocation reconciliation, and passphrase rotation."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Biometric prompts and cancellation/disabled errors are localized via wallet.bio* / wallet.errBio* keys."
+          "note": "Biometric prompts, unavailable re-enrollment prompt, and revocation failure errors are localized across en/zh/zh-TW."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Android Keystore + BiometricPrompt Class-3 hardware enrollment and multi-wallet signing require next APK build on a physical device with enrolled biometrics."
+          "note": "Android Keystore + BiometricPrompt Class-3 hardware enrollment, revocation, and multi-wallet signing require next APK build on a physical biometric device."
         }
       }
     },
@@ -3409,16 +3454,16 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1170-L1177",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1285-L1292",
           "symbols": [
             "protectedSignerVerificationIdentity"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1774-L1793",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1966-L1985",
           "symbols": [
             "unlockAppWithPasscode",
             "unlockAppWithLegacyPasscodes"
@@ -3426,8 +3471,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1873-L1876",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L2065-L2068",
           "symbols": [
             "requiresExistingAppPassphrase"
           ]
@@ -3451,7 +3496,7 @@
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setBiometricTxSigningEnabled enforces protected signer requirement and read-only passphrase verification"
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
             },
             {
               "file": "App.test.tsx",
@@ -3470,7 +3515,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 1 added read-only verify_app_passphrase and protectedSignerVerificationIdentity post-APK b9b71b24; pending next APK verification."
+          "note": "Pending post-Batch-1 APK verification."
         }
       }
     },
@@ -3497,27 +3542,27 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1116-L1163",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1178-L1265",
           "symbols": [
             "protectionMutex",
             "enrollWalletBiometrics",
             "revokeWalletBiometrics",
-            "revokeAllWalletBiometrics"
+            "reconcilePendingBiometricRevocations"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1381-L1393",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1549-L1562",
           "symbols": [
             "withBiometricUnlockKey"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L2066-L2132",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L2258-L2324",
           "symbols": [
             "changeProtection",
             "runExclusive"
@@ -3536,7 +3581,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported whole-transaction protection mutual exclusion: TS createProtectionMutex.runExclusive wraps changeProtection, runRegister wraps enroll/revoke, and runBiometricSign (via withBiometricUnlockKey) stays held through the entire biometric prompt + signing/submission operation; Rust protection_gate/protection_generation rejects stale pre-rotation reviews."
+          "note": "Ported whole-transaction protection mutual exclusion: TS createProtectionMutex.runExclusive wraps changeProtection, runRegister wraps enroll/revoke/reconcile, and runBiometricSign (via withBiometricUnlockKey) stays held through the entire biometric prompt + signing/submission operation; Rust protection_gate/protection_generation rejects stale pre-rotation reviews."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3553,7 +3598,7 @@
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Mutex wraps changeProtection, enrollWalletBiometrics, revokeWalletBiometrics, revokeAllWalletBiometrics, and all 10 biometric signing/submission call sites via withBiometricUnlockKey."
+          "note": "Mutex wraps changeProtection, enrollWalletBiometrics, revokeWalletBiometrics, reconcilePendingBiometricRevocations, and all 10 biometric signing/submission call sites via withBiometricUnlockKey."
         },
         "l4_ux_i18n": {
           "status": "N/A",
@@ -3562,7 +3607,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Rust generation gate shipped in APK b9b71b24; TS protectionMutex.runExclusive and whole-operation withBiometricUnlockKey added in Batch 1 post-APK."
+          "note": "Requires post-Batch-1 APK verification on Android 35 and physical biometric hardware."
         }
       }
     },
@@ -13018,7 +13063,7 @@
       "targets": [
         {
           "file": "src/ui/AppPassphraseFields.tsx",
-          "blobSha": "fb20f295a9168a76ace5de44d133992bb1219f83",
+          "blobSha": "9f130bf2b26bb437ddeddb2be2c4d182ba8ddd37",
           "lines": "L8-L61",
           "symbols": [
             "createAppPassphraseFields",
@@ -13029,7 +13074,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported NewPassphraseGuidance live assessment UI (15-char recommendation, numeric-only/predictable rejection text, confirmation field, short-passphrase risk acceptance toggle, and disabled busy state) into NSH AppPassphraseFields driven by verbatim assessNewProtectionPassphrase."
+          "note": "Ported NewPassphraseGuidance live assessment UI (15-char recommendation, numeric-only/predictable rejection text, confirmation field, short-passphrase risk acceptance toggle, and forwarded disabled busy state) into NSH AppPassphraseFields driven by verbatim assessNewProtectionPassphrase."
         },
         "l2_tests": {
           "status": "PASS",
@@ -13055,7 +13100,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Verified on Android 35 APK b9b71b24 during onboarding; Batch 1 added disabled busy prop post-APK."
+          "note": "Pending post-Batch-1 APK verification."
         }
       }
     },
@@ -13072,7 +13117,7 @@
       "targets": [
         {
           "file": "src/ui/AppPassphraseFields.tsx",
-          "blobSha": "fb20f295a9168a76ace5de44d133992bb1219f83",
+          "blobSha": "9f130bf2b26bb437ddeddb2be2c4d182ba8ddd37",
           "lines": "L22-L61",
           "symbols": [
             "AppPassphraseFields"
@@ -13116,27 +13161,29 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "92967260519dba77dc4a3b8d352da1c2ccf76347",
-          "lines": "L807-L833",
+          "blobSha": "526af544a3a3c4b61d2748cfbabc46135a371df1",
+          "lines": "L812-L845",
           "symbols": [
             "SecuritySettingsPage",
-            "clearRotation"
+            "clearRotation",
+            "passphraseChanged"
           ]
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "92967260519dba77dc4a3b8d352da1c2ccf76347",
-          "lines": "L1058-L1104",
+          "blobSha": "526af544a3a3c4b61d2748cfbabc46135a371df1",
+          "lines": "L1090-L1134",
           "symbols": [
             "reprotectWalletPasscode",
             "migrateLegacyAppPassphrase",
-            "clearRotation"
+            "clearRotation",
+            "passphraseChanged"
           ]
         },
         {
           "file": "src/ui/AppPassphraseFields.tsx",
-          "blobSha": "fb20f295a9168a76ace5de44d133992bb1219f83",
-          "lines": "L62-L83",
+          "blobSha": "9f130bf2b26bb437ddeddb2be2c4d182ba8ddd37",
+          "lines": "L62-L84",
           "symbols": [
             "LegacyPassphraseFields"
           ]
@@ -13145,33 +13192,37 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported ChangePassphraseScreen into a FLAG_SECURE sensitive BottomSheet inside SecuritySettingsPage: collects current passphrase (or legacy per-wallet passcodes), validates new passphrase with AppPassphraseFields, disables inputs while busy, clears sensitive inputs on failed submit and on background/inactive transitions, and calls reprotectWalletPasscode."
+          "note": "Ported ChangePassphraseScreen into a FLAG_SECURE sensitive BottomSheet inside SecuritySettingsPage: collects current passphrase (or legacy per-wallet passcodes with disabled={rotationBusy()}), validates new passphrase with AppPassphraseFields(disabled={rotationBusy()}), clears sensitive inputs on failed submit and inactive/background transitions, and sets session.passphraseChanged on success."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
               "file": "App.test.tsx",
-              "test": "18. Reprotect preserves biometric enrollment and Biometric Transaction Signing toggle applies immediately"
+              "test": "18. Security Settings rotates App Passphrase, gates Biometric Transaction Signing with passphrase, and signs SEP-53 with new passphrase"
             },
             {
               "file": "App.test.tsx",
               "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: reprotectWalletPasscode preserves biometric enrollment across all protected signers and rotates SecureStorage slot receipts"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "End-to-end passphrase rotation verified in App.test.tsx tests 4 and 18 followed by SEP-53 signing with rotated passphrase."
+          "note": "End-to-end passphrase rotation, confirmation banner, and biometric slot preservation verified in App.test.tsx test 18 and securityParity.test.ts."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Uses localized settings.changePassphrase, recovery.changeNote, account.currentPasscode, and security.legacyPassphrases."
+          "note": "Uses localized settings.changePassphrase, session.passphraseChanged, recovery.changeNote, account.currentPasscode, and security.legacyPassphrases."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 1 added failed-submit clear, busy field disabling, and inactive-lifecycle cleanup post-APK b9b71b24; pending next APK walkthrough."
+          "note": "Pending post-Batch-1 APK walkthrough."
         }
       }
     },
@@ -13250,7 +13301,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "ProtectedSheetContent FLAG_SECURE verified on Android 35 APK b9b71b24; Batch 1 mnemonicPassphrase export and error distinction added post-APK."
+          "note": "Pending post-Batch-1 APK verification on Android 35."
         }
       }
     },
@@ -13312,8 +13363,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "92967260519dba77dc4a3b8d352da1c2ccf76347",
-          "lines": "L807-L975",
+          "blobSha": "526af544a3a3c4b61d2748cfbabc46135a371df1",
+          "lines": "L812-L990",
           "symbols": [
             "SecuritySettingsPage"
           ]
@@ -13356,10 +13407,14 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "92967260519dba77dc4a3b8d352da1c2ccf76347",
-          "lines": "L807-L1133",
+          "blobSha": "526af544a3a3c4b61d2748cfbabc46135a371df1",
+          "lines": "L812-L1162",
           "symbols": [
             "SecuritySettingsPage",
+            "signingUnavailable",
+            "passphraseChanged",
+            "screenCaptureProtectionApplied",
+            "canLockSession",
             "setBiometricAppUnlockEnabled",
             "setBiometricTxSigningEnabled",
             "setAutoLockTimeoutSec",
@@ -13370,18 +13425,22 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported SecuritySettingsScreen into SettingsScreen.SecuritySettingsPage: busy-locked biometric unlock switch with error alert (ignoring cancel), passphrase-gated biometric tx signing BottomSheet (disabled when no protected wallets, clears passcode on failure), {0,30,60,300}s timeout picker, disabled-when-non-dev capture protection switch with confirmation sheet, change passphrase entry, and inactive/background cleanup."
+          "note": "Ported SecuritySettingsScreen into SettingsScreen.SecuritySettingsPage: session.passphraseChanged header feedback, biometric unlock switch with biometricNote subtitle and busy lock, passphrase-gated biometric tx signing sheet + tap-to-re-enroll row when OS credentials become unavailable (refreshed on active), {0,30,60,300}s timeout picker, OS-confirmed screenCaptureProtectionApplied switch (never lies protected on failure), canLockSession-gated Lock Now, and inactive/background cleanup."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setDeveloperMode(false) restores screenCaptureProtection and setAutoLockTimeoutSec enforces 0/30/60/300s"
+              "test": "Batch1: screen capture separates desired vs OS-confirmed state, rejects native/prefs failures, and restores on setDeveloperMode(false)"
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: wallet setBiometricTxSigningEnabled enforces protected signer requirement and read-only passphrase verification"
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
+            },
+            {
+              "file": "App.test.tsx",
+              "test": "18. Security Settings rotates App Passphrase, gates Biometric Transaction Signing with passphrase, and signs SEP-53 with new passphrase"
             },
             {
               "file": "App.test.tsx",
@@ -13391,16 +13450,16 @@
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Directly drives wallet.ts security actions, nsh-privacy-shield capture guard, and lockAppNow."
+          "note": "Directly drives wallet.ts security actions, verified PrivacyShield FLAG_SECURE status, biometric re-enrollment flow, and canLockSession."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "All switches, timeout labels, error alerts, and confirmation sheets use localized i18n keys with 0 violations."
+          "note": "Implements biometricNote, transactionBiometricsUnavailable re-enrollment row, session.passphraseChanged banner, and error surfacing across en/zh/zh-TW (0 check_i18n violations)."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 1 added busy guards, disabled capture switch outside Developer Mode, passphrase-gated tx signing sheet, and error clearing post-APK b9b71b24; requires next APK build and physical biometric hardware."
+          "note": "Requires post-Batch-1 APK build on Android 35 and physical biometric hardware."
         }
       }
     },
@@ -13471,7 +13530,7 @@
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 1 added stopSessionBiometrics() cleanup on unmount/background post-APK b9b71b24; lock overlay and biometric prompt require next APK verification on Android 35 and physical biometric hardware."
+          "note": "Pending post-Batch-1 APK verification on Android 35 and physical biometric hardware."
         }
       }
     },
@@ -13543,8 +13602,16 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4e660e52775954d47b66e821abb87974321da76a",
-          "lines": "L1765-L1773",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1281-L1284",
+          "symbols": [
+            "canLockSession"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "bbfd69ec77409dd457c32415494456bbae6b311a",
+          "lines": "L1957-L1965",
           "symbols": [
             "lockAppNow"
           ]
@@ -13553,7 +13620,7 @@
       "layers": {
         "l1_source": {
           "status": "N/A",
-          "note": "5-line React createContext defining SessionControlsContext ({canLock, lock}); NSH does not use React Context and exposes module-scoped appLocked signal and lockAppNow() directly from src/state/wallet.ts."
+          "note": "5-line React createContext defining SessionControlsContext ({canLock, lock}); NSH replaces React Context with module-scoped canLockSession() (true only when appLockEnabled && requiresExistingAppPassphrase) and lockAppNow() in src/state/wallet.ts."
         },
         "l2_tests": {
           "status": "N/A",
@@ -13561,7 +13628,7 @@
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "lockAppNow() is wired to SettingsScreen SecuritySettingsPage Lock Now action."
+          "note": "SettingsScreen gates Lock Now row on canLockSession() and triggers lockAppNow()."
         },
         "l4_ux_i18n": {
           "status": "N/A",

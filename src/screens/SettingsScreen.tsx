@@ -36,6 +36,11 @@ import {
   autoLockTimeoutSec,
   biometricAppUnlockEnabled,
   biometricTxSigningEnabled,
+  canLockSession,
+  isBiometricTxSigningUnavailable,
+  pendingBiometricRevocations,
+  refreshBiometricEnrollments,
+  screenCaptureProtectionApplied,
   biometricsAvailable,
   contacts,
   dappGrants,
@@ -817,13 +822,19 @@ export function SecuritySettingsPage() {
   const legacy = createLegacyPassphraseFields();
   const legacyMode = signal(false);
   const rotationBusy = signal(false);
+  const passphraseChanged = signal(false);
   const protectedWallets = () => wallets().filter(w => w.protected);
+  const signingUnavailable = () => isBiometricTxSigningUnavailable();
   const clearRotation = () => { curPasscode.set(""); newProtection.reset(); legacy.reset(); legacyMode.set(false); };
   const clearBioTx = () => { bioTxPasscode.set(""); bioTxDraft.set(null); };
   cleanup(() => { clearRotation(); clearBioTx(); });
   effect(() => {
     const state = lifecycle();
-    if (state !== "active" && !(state === "inactive" && bioUnlockBusy())) queueMicrotask(() => {
+    if (state === "active") {
+      void refreshBiometricEnrollments();
+      return;
+    }
+    if (!(state === "inactive" && bioUnlockBusy())) queueMicrotask(() => {
       const latest = lifecycle();
       if (latest !== "active" && !(latest === "inactive" && bioUnlockBusy())) {
         clearRotation(); clearBioTx(); reprotectOpen.set(false); captureConfirmOpen.set(false);
@@ -841,7 +852,7 @@ export function SecuritySettingsPage() {
   return (
     <SettingsPageShell title={t("settings.security")}>
       <Text style={{ fontSize: 13, lineHeight: 19, color: appTheme().colors.textSecondary }}>
-        {t("settings.securityHint")}
+        {t(passphraseChanged() ? "session.passphraseChanged" : "settings.securityHint")}
       </Text>
       <GroupedCard>
         <View
@@ -879,6 +890,7 @@ export function SecuritySettingsPage() {
           <View style={{ flex: 1 }}>
             <AppSwitchRow
               title={t("security.settings.biometric")}
+              subtitle={t("security.settings.biometricNote")}
               checked={biometricAppUnlockEnabled()}
               disabled={bioUnlockBusy() || bioTxBusy() || rotationBusy()}
               last={true}
@@ -910,7 +922,7 @@ export function SecuritySettingsPage() {
           <View style={{ flex: 1 }}>
             <AppSwitchRow
               title={t("settings.bioTxSigning")}
-              subtitle={t("settings.bioTxSubtitle")}
+              subtitle={signingUnavailable() ? t("security.settings.transactionBiometricsUnavailable") : t("security.settings.transactionBiometricsNote")}
               checked={biometricTxSigningEnabled()}
               disabled={bioTxBusy() || (protectedWallets().length === 0 && !biometricTxSigningEnabled())}
               last={true}
@@ -927,6 +939,20 @@ export function SecuritySettingsPage() {
             />
           </View>
         </View>
+        <If when={signingUnavailable() && protectedWallets().length > 0 && !bioTxBusy()}>
+          <ListRow
+            appearance="settings"
+            leading={<SettingsIconTile name="fingerprint" />}
+            title={t("security.settings.transactionBiometrics")}
+            subtitle={t("security.settings.transactionBiometricsUnavailable")}
+            navigation={true}
+            onPress={() => {
+              secErr.set(null);
+              bioTxPasscode.set("");
+              bioTxDraft.set(true);
+            }}
+          />
+        </If>
         <ListRow
           appearance="settings"
           leading={<SettingsIconTile name="clock" />}
@@ -957,8 +983,8 @@ export function SecuritySettingsPage() {
             <View style={{ flex: 1 }}>
               <AppSwitchRow
                 title={t("privacy.screenCapture")}
-                subtitle={!developerMode() || screenCaptureProtectionEnabled() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
-                checked={!developerMode() || screenCaptureProtectionEnabled()}
+                subtitle={screenCaptureProtectionApplied() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
+                checked={screenCaptureProtectionApplied()}
                 disabled={!developerMode() || bioUnlockBusy() || bioTxBusy() || rotationBusy()}
                 last={true}
                 onChange={(checked) => {
@@ -986,18 +1012,22 @@ export function SecuritySettingsPage() {
             }}
           />
         </If>
-        <ListRow
-          appearance="settings"
-          leading={<SettingsIconTile name="lock" />}
-          title={t("settings.lockNow")}
-          navigation={true}
-          last={true}
-          onPress={lockAppNow}
-        />
+        <If when={canLockSession()}>
+          <ListRow
+            appearance="settings"
+            leading={<SettingsIconTile name="lock" />}
+            title={t("settings.lockNow")}
+            navigation={true}
+            last={true}
+            onPress={lockAppNow}
+          />
+        </If>
       </GroupedCard>
 
-      <If when={secErr() && !reprotectOpen() && bioTxDraft() === null}>
-        {(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}
+      <If when={(secErr() || pendingBiometricRevocations().length > 0 || (privacyShieldCaps().screenCaptureSupported && (!developerMode() || screenCaptureProtectionEnabled()) && !screenCaptureProtectionApplied())) && !reprotectOpen() && bioTxDraft() === null}>
+        <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
+          {secErr() ?? t("security.settings.error")}
+        </Text>
       </If>
 
       <BottomSheet
@@ -1070,7 +1100,7 @@ export function SecuritySettingsPage() {
           <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={curPasscode()} masked={true} disabled={rotationBusy()} onChange={(v) => curPasscode.set(v)} />
         </If>
         <If when={legacyMode()}>
-          <LegacyPassphraseFields fields={legacy} wallets={protectedWallets()} />
+          <LegacyPassphraseFields fields={legacy} wallets={protectedWallets()} disabled={rotationBusy()} />
         </If>
         <AppPassphraseFields fields={newProtection} existing={false} disabled={rotationBusy()} />
         <If when={protectedWallets().length > 1 && !rotationBusy()}>
@@ -1092,7 +1122,7 @@ export function SecuritySettingsPage() {
               const ok = legacyMode()
                 ? await migrateLegacyAppPassphrase(legacy.entries(protectedWallets().map(w => w.name)), next, confirm, risk)
                 : await reprotectWalletPasscode(curPasscode(), next, confirm, risk);
-              if (ok) { clearRotation(); reprotectOpen.set(false); }
+              if (ok) { clearRotation(); reprotectOpen.set(false); passphraseChanged.set(true); }
             } catch (err) {
               clearRotation();
               secErr.set(protectionErrorText(err));

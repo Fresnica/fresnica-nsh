@@ -213,17 +213,23 @@ pub fn set_screen_capture_protected(enabled: bool) -> Result<bool, String> {
     with_env(move |env| {
         let activity = current_activity(env)?;
         let cls = load_helper_class(env, &activity)?;
-        env.call_static_method(
-            &cls,
-            jni_str!("setScreenCaptureProtected"),
-            jni_sig!("(Landroid/app/Activity;Z)V"),
-            &[JValue::Object(&activity), JValue::Bool(enabled)],
-        )
-        .map_err(|e| {
-            let _ = env.exception_clear();
-            format!("helper setScreenCaptureProtected error: {e}")
-        })?;
-        Ok(enabled)
+        let confirmed = env
+            .call_static_method(
+                &cls,
+                jni_str!("setScreenCaptureProtected"),
+                jni_sig!("(Landroid/app/Activity;Z)Z"),
+                &[JValue::Object(&activity), JValue::Bool(enabled)],
+            )
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                format!("helper setScreenCaptureProtected error: {e}")
+            })?
+            .z()
+            .map_err(|e| format!("setScreenCaptureProtected cast: {e}"))?;
+        if !confirmed {
+            return Err("screen-capture-protection-unconfirmed".to_owned());
+        }
+        Ok(true)
     })
 }
 

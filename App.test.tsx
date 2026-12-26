@@ -592,7 +592,7 @@ test("17. Valuation computes exact BigInt fiat estimates, switches USD/EUR/CNY, 
   expect(app.texts().join("\n")).not.toContain("$25.00");
 });
 
-test("18. Reprotect preserves biometric enrollment and Biometric Transaction Signing toggle applies immediately", async () => {
+test("18. Security Settings rotates App Passphrase, gates Biometric Transaction Signing with passphrase, and signs SEP-53 with new passphrase", async () => {
   const app = await open("./App.tsx");
   await app.press("Create new wallet");
   await app.type("Wallet name", "BioPreserve");
@@ -611,6 +611,14 @@ test("18. Reprotect preserves biometric enrollment and Biometric Transaction Sig
   await app.type("Current passcode", "oldpass-1");
   await enterNewAppPassphrase(app, "newpass-2");
   await app.press("Save");
+  expect(app.texts().join("\n")).toContain("App passphrase changed.");
+
+  // Toggling Biometric Transaction Signing opens the passphrase prompt and rejects the old passphrase.
+  await app.press("Biometric Transaction Signing");
+  await app.type("Current passcode", "oldpass-1");
+  await app.press("Confirm");
+  expect(app.texts().join("\n")).toContain("Incorrect wallet passphrase.");
+  await app.press("Cancel");
   await app.press("Back");
 
   await app.press("Home");
