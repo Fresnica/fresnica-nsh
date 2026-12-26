@@ -1,17 +1,8 @@
-import { Scroll, Text, View, signal } from "nsh";
-import { Button } from "nsh/base";
-import {
-  ACCOUNT_PICKER_AVATAR_SIZE,
-  createStyles,
-} from "../../core/ref/features/accounts/AccountPickerSheet.styles";
-import { PendingBackupBadge } from "../../core/ref/features/accounts/PendingBackupBadge";
-import { isAccountReadOnly } from "../../core/ref/capabilities/account/isAccountReadOnly";
-import { discreetAccountLabel } from "../../core/ref/discreetAccountLabel";
-import { formatPublicAddress } from "../../core/ref/formatPublicAddress";
+// Production wrapper over minimally-adapted upstream ref-mobile AccountPickerSheet.tsx.
+import { AccountPickerSheet as RefAccountPickerSheet } from "../../core/ref/features/accounts/AccountPickerSheet";
+import type { AccountRecord } from "../../core/ref/capabilities/account/types";
 import { findReviewValueCollisions } from "../../core/ref/reviewValueCollisions";
-import { AccountAvatar, BottomSheet, IconButton } from "../../ui/components";
-import { AppIcon } from "../../ui/icons";
-import { useAppTheme, useLocalization, useThemedStyles } from "../../ui/refHostAdapter";
+import { nshAccountId } from "../../state/security/nshSecurityPorts";
 import type { WalletSummary } from "../../types";
 
 export type AccountPickerSheetProps = Readonly<{
@@ -27,164 +18,63 @@ export type AccountPickerSheetProps = Readonly<{
   onClose: () => void;
 }>;
 
-/**
- * Pure helper computing display collision sets for both abbreviated addresses
- * (via verbatim `findReviewValueCollisions`) and duplicate account labels.
- */
+/** Strict upstream B18 disambiguation: expand ONLY on abbreviated address collision. */
 export function computeAccountDisplayDisambiguation(
   wallets: readonly Pick<WalletSummary, "address">[],
 ): ReadonlySet<string> {
   return findReviewValueCollisions(wallets.map((w) => w.address));
 }
 
-export function AccountPickerSheet(props: AccountPickerSheetProps) {
-  const { t } = useLocalization();
-  const styles = useThemedStyles(createStyles);
-  const theme = useAppTheme();
-  const selecting = signal(false);
-  const selectError = signal(false);
-  let selectionEpoch = 0;
-
-  const labels = () =>
-    props.wallets.map((w, idx) =>
-      props.hideAddresses
-        ? discreetAccountLabel({ label: props.displayName(w), address: w.address }) ??
-          t("home.privacy.numberedAccount", { index: idx + 1 })
-        : props.displayName(w) || t("home.privacy.numberedAccount", { index: idx + 1 }),
-    );
-
-  const addressCollisions = () =>
-    props.hideAddresses
-      ? null
-      : computeAccountDisplayDisambiguation(props.wallets);
-
-  const handleSelect = async (w: WalletSummary) => {
-    if (selecting() || !props.open) return;
-    const ticket = ++selectionEpoch;
-    selecting.set(true);
-    selectError.set(false);
-    try {
-      const stillPresent = props.wallets.some(
-        (c) => c.network === w.network && c.name === w.name && c.address === w.address,
-      );
-      if (!stillPresent) {
-        selectError.set(true);
-        return;
-      }
-      await props.onSelectWallet(w);
-      if (ticket === selectionEpoch && props.open) {
-        props.onClose();
-      }
-    } catch {
-      if (ticket === selectionEpoch) selectError.set(true);
-    } finally {
-      if (ticket === selectionEpoch) selecting.set(false);
-    }
+function toAccountRecord(w: WalletSummary, idx: number, label: string): AccountRecord {
+  const epoch = new Date(0);
+  return {
+    id: nshAccountId(w),
+    address: w.address,
+    identityKind: w.address.startsWith("C") ? "contract" : "classic",
+    networkId: w.network === "testnet" ? "stellar-testnet" : "stellar-mainnet",
+    label,
+    sortOrder: idx,
+    hidden: Boolean(w.hidden),
+    createdAt: epoch,
+    updatedAt: epoch,
   };
+}
+
+export function AccountPickerSheet(props: AccountPickerSheetProps) {
+  const byId = () => {
+    const map = new Map<string, WalletSummary>();
+    for (const w of props.wallets) map.set(nshAccountId(w), w);
+    return map;
+  };
+  const records = () =>
+    props.wallets.map((w, idx) => toAccountRecord(w, idx, props.displayName(w)));
+  const selectedId = () => {
+    const sel = props.wallets.find((w) => w.name === props.selectedWalletName);
+    return sel ? nshAccountId(sel) : "";
+  };
+  const deferredIds = () =>
+    props.wallets.filter((w) => props.isBackupPending(w)).map((w) => nshAccountId(w));
 
   return (
-    <BottomSheet
-      open={props.open}
-      title={t("home.selectWallet")}
-      onClose={() => {
-        if (!selecting()) {
-          selectError.set(false);
-          props.onClose();
-        }
+    <RefAccountPickerSheet
+      accounts={records()}
+      deferredBackupAccountIds={deferredIds()}
+      selectedAccountId={selectedId()}
+      visible={props.open}
+      active={props.open}
+      hideAddresses={props.hideAddresses}
+      onToggleAddresses={props.onToggleAddresses}
+      isWatchOnlyAccount={(accountId) => {
+        const w = byId().get(accountId);
+        return !w || !w.protected;
       }}
-      headerTrailing={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-          <IconButton
-            icon={props.hideAddresses ? "eyeOff" : "eye"}
-            size={18}
-            color={props.hideAddresses ? theme.colors.actionPrimary : theme.colors.textSecondary}
-            accessibilityLabel={t(props.hideAddresses ? "accounts.select.showAddresses" : "settings.privacy.discreetHome")}
-            disabled={selecting()}
-            onPress={props.onToggleAddresses}
-          />
-          <IconButton
-            icon="plus"
-            size={18}
-            color={theme.colors.textPrimary}
-            accessibilityLabel={t("home.addWallet")}
-            disabled={selecting()}
-            onPress={() => {
-              if (selecting()) return;
-              props.onClose();
-              props.onAddAccount();
-            }}
-          />
-        </View>
-      }
-    >
-      <Scroll style={styles.scroll}>
-        <View style={styles.content}>
-          <Each of={props.wallets} key={(w) => `${w.network}:${w.name}:${w.address}`}>
-            {(w, idx) => {
-              const label = () => labels()[idx()] ?? props.displayName(w());
-              const identityKind = () => (w().address.startsWith("C") ? "contract" : "classic");
-              const readOnly = () => isAccountReadOnly(identityKind(), Boolean(w().protected));
-              const readOnlyLabel = () => (readOnly() ? t("accounts.access.readOnly") : undefined);
-              const kindLabel = () => (identityKind() === "contract" ? t("accounts.select.kind.contract") : undefined);
-              const backupUnverified = () => props.isBackupPending(w());
-              const selected = () => w().name === props.selectedWalletName;
-              const fullAddress = () => addressCollisions()?.has(w().address) === true;
-              const a11yLabel = () =>
-                [
-                  label(),
-                  kindLabel(),
-                  readOnlyLabel(),
-                  backupUnverified() ? t("accounts.backup.unverified") : undefined,
-                  !props.hideAddresses && label() !== w().address ? w().address : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(", ");
-
-              return (
-                <Button
-                  accessibilityLabel={a11yLabel()}
-                  accessibilityState={{ disabled: selecting(), selected: selected() }}
-                  disabled={selecting()}
-                  onPress={() => { void handleSelect(w()); }}
-                  style={[styles.row, selecting() ? styles.rowDisabled : undefined]}
-                >
-                  <If when={idx() < props.wallets.length - 1}>
-                    <View style={styles.divider} />
-                  </If>
-                  <AccountAvatar
-                    address={w().address}
-                    active={props.open && !backupUnverified()}
-                    size={ACCOUNT_PICKER_AVATAR_SIZE}
-                  />
-                  <View style={styles.identity}>
-                    <View style={styles.nameRow}>
-                      <Text style={styles.label}>{label()}</Text>
-                      <If when={kindLabel()}>{(k) => <Text style={styles.kind}>{k()}</Text>}</If>
-                      <If when={readOnlyLabel()}>{(r) => <Text style={styles.kind}>{r()}</Text>}</If>
-                      <If when={backupUnverified()}>
-                        <PendingBackupBadge />
-                      </If>
-                    </View>
-                    <If when={!props.hideAddresses}>
-                      <Text style={styles.address}>
-                        {fullAddress() ? w().address : formatPublicAddress(w().address)}
-                      </Text>
-                    </If>
-                  </View>
-                  <View style={styles.checkSlot}>
-                    <If when={selected()}>
-                      <AppIcon name="check" size={20} color={theme.colors.actionPrimary} strokeWidth={2.4} />
-                    </If>
-                  </View>
-                </Button>
-              );
-            }}
-          </Each>
-          <If when={selectError()}>
-            <Text style={styles.error}>{t("accounts.select.error")}</Text>
-          </If>
-        </View>
-      </Scroll>
-    </BottomSheet>
+      onAddAccount={props.onAddAccount}
+      onRequestClose={props.onClose}
+      onSelectAccount={async (accountId) => {
+        const w = byId().get(accountId);
+        if (!w) throw new Error("account-not-found");
+        await props.onSelectWallet(w);
+      }}
+    />
   );
 }

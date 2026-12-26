@@ -9,6 +9,7 @@ import { isWatchOnly as refIsWatchOnly } from "../../core/ref/capabilities/accou
 import type { WatchOnlySignerRemoval } from "../../core/ref/capabilities/account/watchOnlyConversion";
 import { walletIdentity } from "../../core/accountManagement";
 import { securityCodeError } from "../../core/securityPolicy";
+import { executeNativeCommit } from "./accountCommitContract";
 import { createNshAccountSignerRepository, nshAccountId } from "../security/nshSecurityPorts";
 import type { NetworkId, WalletSummary } from "../../types";
 
@@ -90,26 +91,37 @@ export function createNshMutableAccountRepository(deps: NshMutableAccountReposit
 
     createAccount: (account) => {
       const net = deps.getNetwork();
-      const raw = deps.getBridge().addWatchWallet(net, account.label.trim() || "Watch-only", account.address);
-      const saved = JSON.parse(raw) as WalletSummary;
-      deps.onWalletCommitted?.(saved, "watch");
+      executeNativeCommit<WalletSummary, WalletSummary>({
+        opLabel: `watch:${account.address}`,
+        callNative: () => deps.getBridge().addWatchWallet(net, account.label.trim() || "Watch-only", account.address),
+        parseAndValidate: (raw) => JSON.parse(raw) as WalletSummary,
+        extractValue: (saved) => saved,
+        postCommitTasks: (saved) => [{ label: "select", run: () => deps.onWalletCommitted?.(saved, "watch") }],
+        isSelectionError: (label) => label === "select",
+      });
     },
 
     createAccountWithSigner: ({ account, signer }) => {
       const net = deps.getNetwork();
       const proofJson = deps.consumeCommitProofJson ? deps.consumeCommitProofJson() : "";
-      const raw = deps.getBridge().commitStagedWalletProvision(
-        net,
-        signer.envelopeJson ?? "",
-        account.address,
-        account.label,
-        signer.backupState ?? "",
-        "",
-        "",
-        proofJson,
-      );
-      const saved = JSON.parse(raw) as WalletSummary;
-      deps.onWalletCommitted?.(saved, "create");
+      executeNativeCommit<WalletSummary, WalletSummary>({
+        opLabel: `create:${account.address}`,
+        callNative: () =>
+          deps.getBridge().commitStagedWalletProvision(
+            net,
+            signer.envelopeJson ?? "",
+            account.address,
+            account.label,
+            signer.backupState ?? "",
+            "",
+            "",
+            proofJson,
+          ),
+        parseAndValidate: (raw) => JSON.parse(raw) as WalletSummary,
+        extractValue: (saved) => saved,
+        postCommitTasks: (saved) => [{ label: "select", run: () => deps.onWalletCommitted?.(saved, "create") }],
+        isSelectionError: (label) => label === "select",
+      });
     },
 
     upgradeWatchOnlyAccountWithSigner: ({ accountId, signer }) => {
@@ -117,18 +129,24 @@ export function createNshMutableAccountRepository(deps: NshMutableAccountReposit
       if (!target) throw securityCodeError("account-not-found");
       if (target.protected) throw securityCodeError("account-not-watch-only");
       const net = deps.getNetwork();
-      const raw = deps.getBridge().commitStagedWalletProvision(
-        net,
-        signer.envelopeJson ?? "",
-        target.address,
-        "",
-        signer.backupState ?? "",
-        target.name,
-        target.address,
-        "",
-      );
-      const saved = JSON.parse(raw) as WalletSummary;
-      deps.onWalletCommitted?.(saved, "upgrade");
+      executeNativeCommit<WalletSummary, WalletSummary>({
+        opLabel: `upgrade:${target.name}`,
+        callNative: () =>
+          deps.getBridge().commitStagedWalletProvision(
+            net,
+            signer.envelopeJson ?? "",
+            target.address,
+            "",
+            signer.backupState ?? "",
+            target.name,
+            target.address,
+            "",
+          ),
+        parseAndValidate: (raw) => JSON.parse(raw) as WalletSummary,
+        extractValue: (saved) => saved,
+        postCommitTasks: (saved) => [{ label: "select", run: () => deps.onWalletCommitted?.(saved, "upgrade") }],
+        isSelectionError: (label) => label === "select",
+      });
     },
 
     removeUniqueAccountSigner: (expected) => {

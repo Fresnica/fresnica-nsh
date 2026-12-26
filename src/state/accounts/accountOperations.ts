@@ -24,6 +24,11 @@ import { exactWallet, type WalletTarget } from "../../core/accountManagement";
 import type { StagedRevocation } from "../../core/credentialLifecycle";
 import { nshAccountId } from "../security/nshSecurityPorts";
 import { createNshMutableAccountRepository } from "./nshAccountRepository";
+import {
+  executeNativeCommit,
+  loadPersistentAccountCleanups,
+  savePersistentAccountCleanups,
+} from "./accountCommitContract";
 import type { NetworkId, WalletSummary } from "../../types";
 
 export { stellarHdPath, type ExistingWalletHdSourceCandidate };
@@ -56,6 +61,8 @@ export interface AccountOperationsDeps {
   readonly reconcilePendingBiometricRevocations: () => Promise<string[]>;
   readonly clearDeferredBackupFor: (walletName: string) => void;
   readonly hasEnrolledBiometricSlot?: (walletName: string) => boolean;
+  readonly hasPhysicalBiometricSlot?: (walletName: string) => Promise<boolean>;
+  readonly revokeSingleWalletSignerInsideExclusive?: (walletName: string) => Promise<boolean>;
   readonly onClearMemoryPartitions?: (partitions: ReadonlyArray<{ kind: "balance" | "history" | "claimable" | "contractAssets"; networkId: string; accountAddress: string }>) => void;
   readonly persistPendingCleanups?: (entries: readonly string[]) => void;
   readonly onAccountRenamed: (wallet: WalletSummary, prevLabel: string) => void;
@@ -76,8 +83,20 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     if (added.length > 0) {
       const next = [...prev, ...added];
       pendingAccountCleanups.set(next);
-      try { deps.persistPendingCleanups?.(next); } catch { /* keep in-memory queue */ }
+      try {
+        deps.persistPendingCleanups?.(next);
+      } catch {
+        // fallback directly to durable redb cache
+      }
+      savePersistentAccountCleanups(deps.getBridge(), next);
     }
+  };
+
+  const hydratePendingCleanups = (): string[] => {
+    const loaded = loadPersistentAccountCleanups(deps.getBridge());
+    const merged = Array.from(new Set([...pendingAccountCleanups(), ...loaded]));
+    pendingAccountCleanups.set(merged);
+    return merged;
   };
 
   const repo = (
@@ -222,69 +241,10 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     return watchOnlyConversionSigner(repo(), { id: nshAccountId(w), address: w.address }) !== undefined;
   };
 
-  const executeDetachChecked = (
-    w: WalletSummary,
-    expected: WatchOnlySignerRemoval,
-    expectedSlotId: string,
-    passcode: string,
-    deferReconcile = false,
-    existingStaged: StagedRevocation | null = null,
-  ): WatchOnlyConversionOutcome => {
-    const net = deps.getNetwork();
-    const stagedRevocation = existingStaged ?? deps.stageAccountMutationRevocation(w.name);
-    let parsed: {
-      wallet: WalletSummary;
-      detached: boolean;
-      cleanupPending?: boolean;
-      cleanupErrors?: string[];
-    };
-    let raw: string;
-    try {
-      raw = deps
-        .getBridge()
-        .detachWalletSignerChecked(net, w.name, expected.account.address, expectedSlotId, passcode);
-    } catch (err) {
-      // Native Rust returned Err -> definitively uncommitted -> safe to roll back ONLY this staged revocation.
-      if (!existingStaged) deps.rollbackAccountMutationRevocation(stagedRevocation);
-      throw err;
-    }
-    // Native call returned -> DO NOT roll back staged revocation even if JSON parse fails!
-    parsed = JSON.parse(raw) as typeof parsed;
-    if (!parsed.detached) throw securityCodeError("watch-only-conversion-failed");
-    // Native detach COMMITTED -> NEVER roll back staged revocation!
-    const cleanupErrors: string[] = Array.isArray(parsed.cleanupErrors) ? [...parsed.cleanupErrors] : [];
-    let cleanupPending = Boolean(parsed.cleanupPending) || cleanupErrors.length > 0;
-    try {
-      deps.clearDeferredBackupFor(parsed.wallet.name);
-    } catch (err) {
-      cleanupPending = true;
-      cleanupErrors.push(`deferred-backup:${String(err)}`);
-    }
-    if (!deferReconcile) {
-      void deps.reconcilePendingBiometricRevocations().catch((err) => {
-        recordCleanupPending(`detach:${w.name}`, [`revoke-reconcile:${String(err)}`]);
-      });
-    }
-    try {
-      deps.onAccountDetached(parsed.wallet);
-    } catch (err) {
-      cleanupPending = true;
-      cleanupErrors.push(`ui-refresh:${String(err)}`);
-    }
-    if (cleanupPending) {
-      recordCleanupPending(`detach:${w.name}`, cleanupErrors);
-    }
-    return { committed: true, wallet: parsed.wallet, cleanupPending, cleanupErrors };
-  };
-
-  /**
-   * Executes watch-only conversion through verbatim `ref-mobile` `prepareWatchOnlyConversion`.
-   * Native Rust detach runs inside `repository.removeUniqueAccountSigner`, while biometric
-   * slot revocation is staged prior to commit and reconciled immediately AFTER `protectionMutex` releases.
-   */
   /**
    * Prepares a watch-only conversion bound to the exact account, slot, revision, scopeEpoch,
    * and authGeneration visible BEFORE displaying the confirmation sheet (B14 / B24 parity).
+   * Uses the unified `executeNativeCommit` boundary and honest physical biometric slot probes.
    */
   const prepareConvertAccountToWatchOnly = (target: WalletTarget) => {
     const w = resolveManaged(target);
@@ -294,59 +254,65 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     const expectedSlotId = deps.getBridge().systemAuthSlotId(net, w.name);
     const initialScopeEpoch = deps.getScopeEpoch();
     const initialAuthGen = deps.getAuthGeneration();
+    const initialRevision = `${w.network}:${w.name}:${w.address}:${w.hidden ? "H" : "V"}:${expectedSlotId}`;
 
-    let stagedRevocation: StagedRevocation | null = null;
     let outcome: WatchOnlyConversionOutcome | null = null;
-    let nativeCallReturned = false;
-    let rolledBack = false;
     let activePasscode = "";
     const deferredDappRevokes: string[] = [];
 
-    const safeRollbackOnce = () => {
-      if (stagedRevocation && !nativeCallReturned && !rolledBack) {
-        rolledBack = true;
-        deps.rollbackAccountMutationRevocation(stagedRevocation);
+    const checkHasPhysicalSlot = async (): Promise<boolean> => {
+      if (deps.hasPhysicalBiometricSlot) {
+        return deps.hasPhysicalBiometricSlot(w.name);
       }
+      return deps.hasEnrolledBiometricSlot ? deps.hasEnrolledBiometricSlot(w.name) : false;
     };
 
     const convRepo = repo({
       onRemoveUniqueAccountSigner: (expected, targetWallet) => {
-        const currentStaged = stagedRevocation ?? deps.stageAccountMutationRevocation(targetWallet.name);
-        stagedRevocation = currentStaged;
-        let raw: string;
-        try {
-          raw = deps
-            .getBridge()
-            .detachWalletSignerChecked(net, targetWallet.name, expected.account.address, expectedSlotId, activePasscode);
-        } catch (err) {
-          safeRollbackOnce();
-          throw err;
-        }
-        // Native call returned -> NEVER roll back staged revocation!
-        nativeCallReturned = true;
-        const parsed = JSON.parse(raw) as {
-          wallet: WalletSummary;
-          detached: boolean;
-          cleanupPending?: boolean;
-          cleanupErrors?: string[];
+        const res = executeNativeCommit<
+          { wallet: WalletSummary; detached: boolean; cleanupPending?: boolean; cleanupErrors?: string[] },
+          WalletSummary
+        >({
+          opLabel: `detach:${targetWallet.name}`,
+          stage: () => deps.stageAccountMutationRevocation(targetWallet.name),
+          rollback: (staged) => deps.rollbackAccountMutationRevocation(staged),
+          callNative: () =>
+            deps
+              .getBridge()
+              .detachWalletSignerChecked(net, targetWallet.name, expected.account.address, expectedSlotId, activePasscode),
+          parseAndValidate: (raw) => {
+            const parsed = JSON.parse(raw) as {
+              wallet: WalletSummary;
+              detached: boolean;
+              cleanupPending?: boolean;
+              cleanupErrors?: string[];
+            };
+            if (!parsed || !parsed.detached || !parsed.wallet) {
+              throw securityCodeError("watch-only-conversion-failed");
+            }
+            return parsed;
+          },
+          extractValue: (parsed) => parsed.wallet,
+          initialCleanupPending: (parsed) => Boolean(parsed.cleanupPending),
+          initialCleanupErrors: (parsed) => (Array.isArray(parsed.cleanupErrors) ? parsed.cleanupErrors : []),
+          postCommitTasks: (_parsed, detachedWallet) => [
+            {
+              label: "deferred-backup",
+              run: () => deps.clearDeferredBackupFor(detachedWallet.name),
+            },
+            {
+              label: "ui-refresh",
+              run: () => deps.onAccountDetached(detachedWallet),
+            },
+          ],
+          recordCleanupPending,
+        });
+        outcome = {
+          committed: true,
+          wallet: res.value,
+          cleanupPending: res.cleanupPending,
+          cleanupErrors: res.cleanupErrors,
         };
-        if (!parsed.detached) throw securityCodeError("watch-only-conversion-failed");
-        const cleanupErrors: string[] = Array.isArray(parsed.cleanupErrors) ? [...parsed.cleanupErrors] : [];
-        let cleanupPending = Boolean(parsed.cleanupPending) || cleanupErrors.length > 0;
-        try {
-          deps.clearDeferredBackupFor(parsed.wallet.name);
-        } catch (err) {
-          cleanupPending = true;
-          cleanupErrors.push(`deferred-backup:${String(err)}`);
-        }
-        try {
-          deps.onAccountDetached(parsed.wallet);
-        } catch (err) {
-          cleanupPending = true;
-          cleanupErrors.push(`ui-refresh:${String(err)}`);
-        }
-        if (cleanupPending) recordCleanupPending(`detach:${targetWallet.name}`, cleanupErrors);
-        outcome = { committed: true, wallet: parsed.wallet, cleanupPending, cleanupErrors };
       },
     });
 
@@ -355,11 +321,12 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
       if (!current || current.name !== w.name || current.address !== w.address) {
         throw securityCodeError("watch-only-conversion-retired");
       }
-      if (deps.getScopeEpoch() !== initialScopeEpoch || deps.getAuthGeneration() !== initialAuthGen && !stagedRevocation) {
+      if (deps.getScopeEpoch() !== initialScopeEpoch || deps.getAuthGeneration() !== initialAuthGen) {
         throw securityCodeError("watch-only-conversion-retired");
       }
       const liveSlot = deps.getBridge().systemAuthSlotId(net, current.name);
-      if (liveSlot !== expectedSlotId) {
+      const liveRevision = `${current.network}:${current.name}:${current.address}:${current.hidden ? "H" : "V"}:${liveSlot}`;
+      if (liveSlot !== expectedSlotId || liveRevision !== initialRevision) {
         throw securityCodeError("watch-only-conversion-retired");
       }
       if (isBackupPendingForAccount(current)) {
@@ -388,21 +355,15 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
               verifyInput.expectedSignerPublicKey,
               verifyInput.appPassphrase,
             ),
-          hasSystemAuthDomain: async () =>
-            deps.hasEnrolledBiometricSlot ? deps.hasEnrolledBiometricSlot(w.name) : false,
+          hasSystemAuthDomain: async () => checkHasPhysicalSlot(),
           removeSignerSystemAuth: async () => {
-            if (!stagedRevocation) {
-              stagedRevocation = deps.stageAccountMutationRevocation(w.name);
+            if (deps.revokeSingleWalletSignerInsideExclusive) {
+              return deps.revokeSingleWalletSignerInsideExclusive(w.name);
             }
+            deps.stageAccountMutationRevocation(w.name);
             return true;
           },
-          hasSignerSystemAuth: async () => {
-            // Query real enrollment truth (never fake completion from local stagedRevocation variable).
-            // Once durable revocation is staged, actual OS slot deletion runs immediately post-mutex
-            // via reconcilePendingBiometricRevocations() to avoid mutex self-deadlock.
-            if (!deps.hasEnrolledBiometricSlot) return false;
-            return deps.hasEnrolledBiometricSlot(w.name) && stagedRevocation === null;
-          },
+          hasSignerSystemAuth: async () => checkHasPhysicalSlot(),
         },
         wholeTransactionProtection: {
           runExclusive: deps.runProtectionExclusive,
@@ -428,9 +389,6 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
           backupAcknowledged: input.backupAcknowledged,
           signal: input.signal,
         });
-      } catch (err) {
-        safeRollbackOnce();
-        throw err;
       } finally {
         activePasscode = "";
       }
@@ -477,6 +435,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
       expectedSlotId,
       initialScopeEpoch,
       initialAuthGen,
+      initialRevision,
       execute,
     };
   };
@@ -496,20 +455,49 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
   };
 
   const detachWalletSignerSync = (passcode: string, target?: WalletTarget): WalletSummary => {
-    // Always allow synchronous detach to stage revocation immediately (Batch 1 R6 invariant).
     const w = resolveManaged(target);
     if (isBackupPendingForAccount(w)) throw securityCodeError("account-delete-requires-verified-backup");
     const accountId = nshAccountId(w);
     const signer = watchOnlyConversionSigner(repo(), { id: accountId, address: w.address });
     if (!signer) throw securityCodeError("watch-only-conversion-unavailable");
-    const expectedSlotId = deps.getBridge().systemAuthSlotId(deps.getNetwork(), w.name);
-    const expected: WatchOnlySignerRemoval = {
-      account: { id: accountId, address: w.address },
-      signerId: signer.id,
-      envelopeJson: signer.envelopeJson,
-      envelopeRevision: signer.envelopeRevision,
-    };
-    return executeDetachChecked(w, expected, expectedSlotId, passcode).wallet;
+    const net = deps.getNetwork();
+    const expectedSlotId = deps.getBridge().systemAuthSlotId(net, w.name);
+    const res = executeNativeCommit<
+      { wallet: WalletSummary; detached: boolean; cleanupPending?: boolean; cleanupErrors?: string[] },
+      WalletSummary
+    >({
+      opLabel: `detach:${w.name}`,
+      stage: () => deps.stageAccountMutationRevocation(w.name),
+      rollback: (staged) => deps.rollbackAccountMutationRevocation(staged),
+      callNative: () =>
+        deps
+          .getBridge()
+          .detachWalletSignerChecked(net, w.name, w.address, expectedSlotId, passcode),
+      parseAndValidate: (raw) => {
+        const parsed = JSON.parse(raw) as {
+          wallet: WalletSummary;
+          detached: boolean;
+          cleanupPending?: boolean;
+          cleanupErrors?: string[];
+        };
+        if (!parsed || !parsed.detached || !parsed.wallet) {
+          throw securityCodeError("watch-only-conversion-failed");
+        }
+        return parsed;
+      },
+      extractValue: (parsed) => parsed.wallet,
+      initialCleanupPending: (parsed) => Boolean(parsed.cleanupPending),
+      initialCleanupErrors: (parsed) => (Array.isArray(parsed.cleanupErrors) ? parsed.cleanupErrors : []),
+      postCommitTasks: (_parsed, detachedWallet) => [
+        { label: "deferred-backup", run: () => deps.clearDeferredBackupFor(detachedWallet.name) },
+        { label: "ui-refresh", run: () => deps.onAccountDetached(detachedWallet) },
+      ],
+      recordCleanupPending,
+    });
+    void deps.reconcilePendingBiometricRevocations().catch((err) => {
+      recordCleanupPending(`detach:${w.name}`, [`revoke-reconcile:${String(err)}`]);
+    });
+    return res.value;
   };
 
   /**
@@ -542,20 +530,32 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
         const expectedSlotId = targetWallet.protected
           ? deps.getBridge().systemAuthSlotId(net, targetWallet.name)
           : "";
-        const stagedRevocation = targetWallet.protected
-          ? deps.stageAccountMutationRevocation(targetWallet.name)
-          : null;
-        let raw: string;
-        try {
-          raw = deps.getBridge().removeWalletChecked(net, targetWallet.name, targetWallet.address, expectedSlotId);
-        } catch (err) {
-          // Native Rust returned Err -> definitively uncommitted -> safe to roll back ONLY unused staged revocation.
-          if (stagedRevocation) deps.rollbackAccountMutationRevocation(stagedRevocation);
-          throw err;
+        const res = executeNativeCommit<
+          { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] },
+          { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] }
+        >({
+          opLabel: `delete:${targetWallet.name}`,
+          stage: targetWallet.protected
+            ? () => deps.stageAccountMutationRevocation(targetWallet.name)
+            : undefined,
+          rollback: (staged) => deps.rollbackAccountMutationRevocation(staged),
+          callNative: () =>
+            deps.getBridge().removeWalletChecked(net, targetWallet.name, targetWallet.address, expectedSlotId),
+          parseAndValidate: (raw) => {
+            const parsed = JSON.parse(raw) as { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] };
+            if (!parsed || !parsed.deleted) throw securityCodeError("account-delete-failed");
+            return parsed;
+          },
+          extractValue: (parsed) => parsed,
+          initialCleanupPending: (parsed) => Boolean(parsed.cleanupPending),
+          initialCleanupErrors: (parsed) => (Array.isArray(parsed.cleanupErrors) ? parsed.cleanupErrors : []),
+          recordCleanupPending,
+        });
+        commitParsed = res.value;
+        if (res.cleanupPending) {
+          cleanupPending = true;
+          cleanupErrors.push(...res.cleanupErrors);
         }
-        // Native call returned -> NEVER roll back staged revocation even if JSON parse fails!
-        commitParsed = JSON.parse(raw) as { deleted: boolean; cleanupPending?: boolean; cleanupErrors?: string[] };
-        if (!commitParsed.deleted) throw securityCodeError("account-delete-failed");
       },
     });
 
@@ -711,6 +711,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
 
   return {
     pendingAccountCleanups,
+    hydratePendingCleanups,
     orderWalletsUsingRef,
     moveWallet,
     renameWallet,

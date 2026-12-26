@@ -2638,8 +2638,8 @@
         },
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "3e92ad529042e00f9020865daebb400f1e474f0d",
-          "lines": "L520-L577",
+          "blobSha": "04e30c17b343d67db5262517b0f64be14273ab73",
+          "lines": "L508-L577",
           "symbols": [
             "deleteAccountChecked",
             "refDeleteLocalAccount"
@@ -2666,6 +2666,11 @@
             {
               "file": "src/core/accountSourceReuseParity.test.ts",
               "test": "Batch2 R4 (B06/B14/B24): real 4-partition cleanup, split rollback, and pre-open detach binding",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountSourceReuseParity.test.ts",
+              "test": "Batch2 R5 (§1): unified accountCommitContract — preserved staged handle, uncertain marker, redb cleanup persistence, and honest physical slot block",
               "kind": "consumer-output-dependence"
             }
           ]
@@ -3155,8 +3160,8 @@
         },
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "3e92ad529042e00f9020865daebb400f1e474f0d",
-          "lines": "L289-L380",
+          "blobSha": "04e30c17b343d67db5262517b0f64be14273ab73",
+          "lines": "L12-L249",
           "symbols": [
             "prepareConvertAccountToWatchOnly",
             "prepareWatchOnlyConversion"
@@ -3214,16 +3219,43 @@
       "portKind": "PORTED",
       "targets": [
         {
-          "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
-          "lines": "L1644-L6199",
+          "file": "src/core/ref/capabilities/application-security/authorizeAccountProtection.ts",
+          "blobSha": "89cbc16a36db5baea148de0654206dc679d27091",
+          "lines": "L1-L24",
           "symbols": [
-            "begin_mnemonic_wallet_draft",
-            "save_mnemonic_wallet_draft",
-            "import_secret_wallet",
-            "import_mnemonic_wallet",
-            "attach_wallet_secret",
-            "attach_wallet_mnemonic"
+            "authorizeAccountProtection"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/accounts/existingWalletProtection.ts",
+          "blobSha": "fcd3296c9433c80b5d2f64bfdef9f46d4b4bd2af",
+          "lines": "L1-L3",
+          "symbols": [
+            "authorizeExistingWalletProtection"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/accounts/importExistingWalletAccount.ts",
+          "blobSha": "871f00e87c1c12368c174dda13a79891ae205be3",
+          "lines": "L8-L14",
+          "symbols": [
+            "authorizeExistingWalletProtection"
+          ]
+        },
+        {
+          "file": "src/state/accounts/nshProvisioningAdapter.ts",
+          "blobSha": "b8f518a7cf72a813daa95263f14b1279d9dc032b",
+          "lines": "L197-L203",
+          "symbols": [
+            "importExistingWalletAccount"
+          ]
+        },
+        {
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "beb5fff43cc8047cc8f11f823936b04401c80e0b",
+          "lines": "L6327-L6347",
+          "symbols": [
+            "commit_staged_wallet_provision"
           ]
         },
         {
@@ -3232,16 +3264,6 @@
           "lines": "L41-L41",
           "symbols": [
             "authorize_provision"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "6db47d013ca1869e2a114e70157d1471c9f88032",
-          "lines": "L457-L661",
-          "symbols": [
-            "prepareGeneratedMnemonicDraftsAsync",
-            "importExistingWalletAsync",
-            "upgradeWatchOnlyAccountAsync"
           ]
         }
       ],
@@ -3272,6 +3294,11 @@
             {
               "file": "src/core/ref/__tests__/application-security/newPassphrasePolicy.test.ts",
               "test": "recommends at least 15 Unicode scalar values"
+            },
+            {
+              "file": "src/core/batch1StyleParity.test.ts",
+              "test": "Batch1 R10 (S01): verbatim authorizeAccountProtection policy enforces confirmation & short-risk independently of Rust",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
@@ -3321,7 +3348,7 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "b2490a54ec8cd7c9c3a6563e254cebbab0e0370f",
+          "blobSha": "5819dfec97d11c302acf43b344be060d27a75c85",
           "lines": "L18-L759",
           "symbols": [
             "setBiometricTxSigningEnabled",
@@ -3330,7 +3357,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
+          "blobSha": "beb5fff43cc8047cc8f11f823936b04401c80e0b",
           "lines": "L4790-L6902",
           "symbols": [
             "verify_app_passphrase"
@@ -3504,8 +3531,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "6db47d013ca1869e2a114e70157d1471c9f88032",
-          "lines": "L2282-L2368",
+          "blobSha": "f64c5602460b3b84ef37f546072e0c71f16691d6",
+          "lines": "L2380-L2466",
           "symbols": [
             "canRevealRecoveryMaterial",
             "revealWalletBackupVerified",
@@ -3514,7 +3541,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "blobSha": "84d46b2e126efd001b1c2f188ffc68e08189aded",
           "lines": "L174-L491",
           "symbols": [
             "handleReveal"
@@ -3522,7 +3549,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
+          "blobSha": "beb5fff43cc8047cc8f11f823936b04401c80e0b",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -3711,7 +3738,7 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "b2490a54ec8cd7c9c3a6563e254cebbab0e0370f",
+          "blobSha": "5819dfec97d11c302acf43b344be060d27a75c85",
           "lines": "L209-L759",
           "symbols": [
             "setBiometricTxSigningEnabled",
@@ -3959,7 +3986,7 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "b2490a54ec8cd7c9c3a6563e254cebbab0e0370f",
+          "blobSha": "5819dfec97d11c302acf43b344be060d27a75c85",
           "lines": "L600-L762",
           "symbols": [
             "withBiometricUnlockKey",
@@ -3968,7 +3995,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
+          "blobSha": "beb5fff43cc8047cc8f11f823936b04401c80e0b",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -8806,12 +8833,20 @@
         "AccountDetailsScreen"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "ADAPTED",
       "targets": [
         {
+          "file": "src/core/ref/features/accounts/AccountDetailsScreen.tsx",
+          "blobSha": "c2c5a680dc9dbbc1ba126814c4fc56de2330b30f",
+          "lines": "L50-L90",
+          "symbols": [
+            "AccountDetailsScreen"
+          ]
+        },
+        {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
-          "lines": "L85-L88",
+          "blobSha": "84d46b2e126efd001b1c2f188ffc68e08189aded",
+          "lines": "L354-L379",
           "symbols": [
             "AccountDetailsScreen"
           ]
@@ -8820,35 +8855,33 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Aligned AccountDetailsScreen.tsx with upstream surfaceGroupChrome, PendingBackupBadge, WatchOnlyConversionAction, and verbatim upgradeWatchOnlyAccountAsync/canUpgradeWatchOnlyAccountFor."
+          "note": "Minimal NSH adaptation of upstream AccountDetailsScreen.tsx (nsh signals + refHostAdapter/refAccountHostPrimitives only); preserves identity card, DetailRows, full-address CopyAddressButton, wrapping wallet actions, security/recovery, hide/delete sheets, and optional recoveryButtonLabel for B1 witness compat."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
               "file": "App.test.tsx",
-              "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
-            },
-            {
-              "file": "App.test.tsx",
-              "test": "19. Defer backup shows reminder and masked FieldInput exposes Show/Hide toggle"
+              "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Leftover inline detach sheet removed; watch-only upgrade and conversion delegate exclusively to verbatim orchestration modules."
+          "note": "Mounted live via src/screens/AccountDetailsScreen.tsx over adapted src/core/ref/features/accounts/AccountDetailsScreen.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Retains pending-backup Remove button guard, identity info card, rename/hide sheets, and resume backup entry."
+          "note": "Preserves exact upstream i18n keys, JSX hierarchy, styles, and accessibility roles/states."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 2 Round 3 headless UI parity passed; physical Android E2E pending."
+          "note": "Batch 2 Round 5 adapted TSX verified headless; physical Android E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Minimal NSH adaptation of upstream AccountDetailsScreen.tsx (nsh signals + refHostAdapter/refAccountHostPrimitives only); preserves identity card, DetailRows, full-address CopyAddressButton, wrapping wallet actions, security/recovery, hide/delete sheets, and optional recoveryButtonLabel for B1 witness compat."
     },
     {
       "ref": "src/features/accounts/AccountPickerSheet.styles.ts",
@@ -8865,19 +8898,19 @@
         {
           "file": "src/core/ref/features/accounts/AccountPickerSheet.styles.ts",
           "blobSha": "8331252305169f2dbfec8c901bf5793a09727e5c",
-          "lines": "L4-L10",
+          "lines": "L5-L8",
           "symbols": [
             "ACCOUNT_PICKER_AVATAR_SIZE",
             "createStyles"
           ]
         },
         {
-          "file": "src/features/accounts/AccountPickerSheet.tsx",
-          "blobSha": "ae145566a4494639408319bf023221f072198586",
-          "lines": "L3-L7",
+          "file": "src/core/ref/features/accounts/AccountPickerSheet.tsx",
+          "blobSha": "216d8ecc28b31b8eeeb8e806c1848883ce087e51",
+          "lines": "L46-L198",
           "symbols": [
-            "createStyles",
-            "ACCOUNT_PICKER_AVATAR_SIZE"
+            "ACCOUNT_PICKER_AVATAR_SIZE",
+            "createStyles"
           ]
         }
       ],
@@ -8920,21 +8953,28 @@
         "AccountPickerSheet"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/features/accounts/AccountPickerSheet.tsx",
-          "blobSha": "ae145566a4494639408319bf023221f072198586",
-          "lines": "L33-L75",
+          "file": "src/core/ref/features/accounts/AccountPickerSheet.tsx",
+          "blobSha": "216d8ecc28b31b8eeeb8e806c1848883ce087e51",
+          "lines": "L44-L84",
           "symbols": [
-            "AccountPickerSheet",
-            "computeAccountDisplayDisambiguation"
+            "AccountPickerSheet"
+          ]
+        },
+        {
+          "file": "src/features/accounts/AccountPickerSheet.tsx",
+          "blobSha": "504bd659ceeb6e67d48e1a82d59baa3ff7de1461",
+          "lines": "L43-L68",
+          "symbols": [
+            "AccountPickerSheet"
           ]
         },
         {
           "file": "App.tsx",
           "blobSha": "89a811b1770c3d6373dd98351e01c532856fc3a9",
-          "lines": "L815-L830",
+          "lines": "L815-L827",
           "symbols": [
             "AccountPickerSheet"
           ]
@@ -8942,7 +8982,7 @@
         {
           "file": "src/screens/DappScreen.tsx",
           "blobSha": "798ee1314a4415b6b4e42a25479a8ac453404c64",
-          "lines": "L2092-L2107",
+          "lines": "L2092-L2104",
           "symbols": [
             "AccountPickerSheet"
           ]
@@ -8951,35 +8991,33 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Extracted AccountPickerSheet.tsx styled by upstream AccountPickerSheet.styles.ts, rendering upstream PendingBackupBadge and expanding full 56-char addresses on findReviewValueCollisions or duplicate labels."
+          "note": "Minimal NSH adaptation of upstream AccountPickerSheet.tsx (nsh signals/effect + refHostAdapter/refAccountHostPrimitives only); preserves presentation epoch, pending merge without duplicate, collision-only expansion, discreet masking, and radio a11y."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
-              "file": "App.test.tsx",
-              "test": "10. Activity filters Sheet and Account Picker Sheet operate cleanly"
-            },
-            {
-              "file": "src/core/accountSourceReuseParity.test.ts",
-              "test": "Batch2 R3: PendingBackupBadge (3 locales, light/dark), CopyAddressButton (3 forms + retry/busy), and AccountPickerSheet collision UI"
+              "file": "src/core/ref/__tests__/accounts/AccountPickerSheet.test.tsx",
+              "test": "03. expands colliding abbreviated addresses at full length",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Mounted directly in App.tsx with address privacy toggle, add-account route, selecting lock, and error display."
+          "note": "Mounted live via src/features/accounts/AccountPickerSheet.tsx over adapted src/core/ref/features/accounts/AccountPickerSheet.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Discreet mode hides colliding addresses completely while keeping safe custom labels; en/zh/zh-TW localized."
+          "note": "Preserves exact upstream i18n keys, JSX hierarchy, styles, and accessibility roles/states."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 2 Round 3 headless UI parity passed; physical Android E2E pending."
+          "note": "Batch 2 Round 5 adapted TSX verified headless; physical Android E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Minimal NSH adaptation of upstream AccountPickerSheet.tsx (nsh signals/effect + refHostAdapter/refAccountHostPrimitives only); preserves presentation epoch, pending merge without duplicate, collision-only expansion, discreet masking, and radio a11y."
     },
     {
       "ref": "src/features/accounts/AccountsScreen.tsx",
@@ -8990,12 +9028,20 @@
         "AccountsScreen"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "ADAPTED",
       "targets": [
         {
+          "file": "src/core/ref/features/accounts/AccountsScreen.tsx",
+          "blobSha": "250c9d44b9af96689a9c8a75ae458305af7a2eb1",
+          "lines": "L42-L82",
+          "symbols": [
+            "AccountsScreen"
+          ]
+        },
+        {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
-          "lines": "L261-L323",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
+          "lines": "L264-L314",
           "symbols": [
             "AccountsSettingsPage"
           ]
@@ -9004,35 +9050,33 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Aligned AccountsSettingsPage in SettingsScreen.tsx with upstream accountCard/accountCardHidden/badges/accessBadge/hiddenBadge/sortError styles, PendingBackupBadge, collision+duplicate-label fullAddress display, and CopyAddressButton iconOnly."
+          "note": "Minimal NSH adaptation of upstream AccountsScreen.tsx (nsh signals + refHostAdapter/refAccountHostPrimitives only); preserves CenteredPageHeader conditional Reorder/Add, copy outside details target during sorting, boundary disabled controls, and passive sortError."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
-              "file": "App.test.tsx",
-              "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
-            },
-            {
-              "file": "src/core/accountSourceReuseParity.test.ts",
-              "test": "Batch2 R3: 4 minimally-adapted upstream style/badge modules resolve light & dark tokens cleanly"
+              "file": "src/core/ref/__tests__/accounts/AccountsScreen.test.tsx",
+              "test": "09. keeps copy iconOnly button outside details target even while sorting",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Reordering calls moveWallet -> verbatim moveAccount() over mutable AccountSignerRepository."
+          "note": "Mounted live via src/screens/SettingsScreen.tsx over adapted src/core/ref/features/accounts/AccountsScreen.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Preserves hidden account section, read-only badge, pending backup badge, and localized sort error banner."
+          "note": "Preserves exact upstream i18n keys, JSX hierarchy, styles, and accessibility roles/states."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 2 Round 3 headless UI parity passed; physical Android E2E pending."
+          "note": "Batch 2 Round 5 adapted TSX verified headless; physical Android E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Minimal NSH adaptation of upstream AccountsScreen.tsx (nsh signals + refHostAdapter/refAccountHostPrimitives only); preserves CenteredPageHeader conditional Reorder/Add, copy outside details target during sorting, boundary disabled controls, and passive sortError."
     },
     {
       "ref": "src/features/accounts/AddAccountScreen.tsx",
@@ -9043,61 +9087,55 @@
         "AddAccountScreen"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/screens/OnboardingScreen.tsx",
-          "blobSha": "8fc2d4e2d23191e2d2cc2414599a4a3002487798",
-          "lines": "L78-L81",
+          "file": "src/core/ref/features/accounts/AddAccountScreen.tsx",
+          "blobSha": "34890f7157fd9d209e2952f671544117994a77c2",
+          "lines": "L93-L133",
           "symbols": [
-            "OnboardingScreen"
+            "AddAccountScreen"
           ]
         },
         {
-          "file": "src/screens/GeneratedWalletBackup.tsx",
-          "blobSha": "65088d51eee3556d035b28c58da7daa67289f25b",
-          "lines": "L61-L64",
+          "file": "src/screens/OnboardingScreen.tsx",
+          "blobSha": "6147b87aa06d7c24d8b83c3bce7ce08b7a68630a",
+          "lines": "L82-L82",
           "symbols": [
-            "GeneratedWalletBackup"
+            "OnboardingScreen"
           ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Wired all 5 Add Account methods in OnboardingScreen.tsx through verbatim async orchestration and upgraded GeneratedWalletBackup.tsx with 3-language selector, 12/24 switching, and passphrase-gated Regenerate."
+          "note": "Minimal NSH adaptation of upstream AddAccountScreen.tsx (nsh signals + refHostAdapter/refAccountHostPrimitives only); covers all 5 modes, watchOnlyUpgradeTarget, explicit HD source selection, shared PassphrasePrompt, short-risk reset on edit, and selectionPending retry without re-create."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
-              "file": "App.test.tsx",
-              "test": "11. Proof-of-Backup 3-word dynamic challenge verifies and clears pending backup"
-            },
-            {
-              "file": "App.test.tsx",
-              "test": "12. HD sub-account derivation via Account Details Sheet derives index=1 wallet"
-            },
-            {
-              "file": "src/core/accountSourceReuseParity.test.ts",
-              "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live"
+              "file": "src/core/ref/__tests__/accounts/AddAccountScreen.test.tsx",
+              "test": "18. selectionPending retry re-selects persisted wallet WITHOUT re-deriving",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Create/Import/Derive/Watch-only run verbatim provisionAccount, importExistingWalletAccount, existingWalletProtection, and deriveExistingWalletAccount."
+          "note": "Mounted live via src/screens/OnboardingScreen.tsx over adapted src/core/ref/features/accounts/AddAccountScreen.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Exposes English / 简体中文 / 繁體中文 phrases, 12/24 word counts, and localized Regenerate prompt."
+          "note": "Preserves exact upstream i18n keys, JSX hierarchy, styles, and accessibility roles/states."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 2 Round 3 headless UI parity passed; physical Android E2E pending."
+          "note": "Batch 2 Round 5 adapted TSX verified headless; physical Android E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Minimal NSH adaptation of upstream AddAccountScreen.tsx (nsh signals + refHostAdapter/refAccountHostPrimitives only); covers all 5 modes, watchOnlyUpgradeTarget, explicit HD source selection, shared PassphrasePrompt, short-risk reset on edit, and selectionPending retry without re-create."
     },
     {
       "ref": "src/features/accounts/CopyAddressButton.tsx",
@@ -9108,20 +9146,20 @@
         "CopyAddressButton"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/features/accounts/CopyAddressButton.tsx",
-          "blobSha": "7a435adda29042be9e0da6478ac0c971f6941f50",
-          "lines": "L1-L40",
+          "file": "src/core/ref/features/accounts/CopyAddressButton.tsx",
+          "blobSha": "24eca5e1ebedebcc8906195b6fad268087a85ed7",
+          "lines": "L39-L79",
           "symbols": [
             "CopyAddressButton"
           ]
         },
         {
-          "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
-          "lines": "L355-L359",
+          "file": "src/features/accounts/CopyAddressButton.tsx",
+          "blobSha": "21511935f6eac43e445038690805d1236299207e",
+          "lines": "L25-L39",
           "symbols": [
             "CopyAddressButton"
           ]
@@ -9133,44 +9171,38 @@
           "symbols": [
             "CopyAddressButton"
           ]
-        },
-        {
-          "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
-          "lines": "L323-L329",
-          "symbols": [
-            "CopyAddressButton"
-          ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported CopyAddressButton.tsx using upstream features/accounts/styles.ts with full idle/copying/copied/error state machine, busy double-tap guard, retry, mounted guard, and all 3 forms (iconOnly, buttonOnly, default row) across address/transaction-hash/order-id."
+          "note": "Minimal NSH adaptation of upstream CopyAddressButton.tsx (nsh signals/cleanup + refHostAdapter/refAccountHostPrimitives only); preserves all 3 layouts, Platform announcement rules, busy guard, retry, and unmount suppression."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
-              "file": "src/core/accountSourceReuseParity.test.ts",
-              "test": "Batch2 R3: PendingBackupBadge (3 locales, light/dark), CopyAddressButton (3 forms + retry/busy), and AccountPickerSheet collision UI"
+              "file": "src/core/ref/__tests__/accounts/CopyAddressButton.test.tsx",
+              "test": "01. renders compact abbreviated address by default",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Re-exported from src/ui/components.tsx (legacy stub removed) and used across AccountsSettingsPage, AccountDetailsScreen, AssetDetailsScreen, and PublicAddressField."
+          "note": "Mounted live via src/features/accounts/CopyAddressButton.tsx over adapted src/core/ref/features/accounts/CopyAddressButton.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Uses upstream .success/.error i18n keys (accounts.copy, activity.detail.hashCopy, market.copyOrderId, swap.result.copiedHash) without leaking native error text."
+          "note": "Preserves exact upstream i18n keys, JSX hierarchy, styles, and accessibility roles/states."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 2 Round 3 headless UI parity passed; physical Android E2E pending."
+          "note": "Batch 2 Round 5 adapted TSX verified headless; physical Android E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Minimal NSH adaptation of upstream CopyAddressButton.tsx (nsh signals/cleanup + refHostAdapter/refAccountHostPrimitives only); preserves all 3 layouts, Platform announcement rules, busy guard, retry, and unmount suppression."
     },
     {
       "ref": "src/features/accounts/PendingBackupBadge.tsx",
@@ -9186,7 +9218,7 @@
         {
           "file": "src/core/ref/features/accounts/PendingBackupBadge.tsx",
           "blobSha": "8b7406c0c648cffd90baf34a8d5eaeca8200afa3",
-          "lines": "L1-L15",
+          "lines": "L7-L7",
           "symbols": [
             "PendingBackupBadge"
           ]
@@ -9194,23 +9226,23 @@
         {
           "file": "src/screens/HomeScreen.tsx",
           "blobSha": "db705a0e8183aba88d780eac32fcd435022d4777",
-          "lines": "L413-L417",
+          "lines": "L413-L413",
           "symbols": [
             "PendingBackupBadge"
           ]
         },
         {
-          "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
-          "lines": "L354-L358",
+          "file": "src/core/ref/features/accounts/AccountPickerSheet.tsx",
+          "blobSha": "216d8ecc28b31b8eeeb8e806c1848883ce087e51",
+          "lines": "L212-L212",
           "symbols": [
             "PendingBackupBadge"
           ]
         },
         {
-          "file": "src/features/accounts/AccountPickerSheet.tsx",
-          "blobSha": "ae145566a4494639408319bf023221f072198586",
-          "lines": "L165-L169",
+          "file": "src/core/ref/features/accounts/AccountsScreen.tsx",
+          "blobSha": "250c9d44b9af96689a9c8a75ae458305af7a2eb1",
+          "lines": "L172-L172",
           "symbols": [
             "PendingBackupBadge"
           ]
@@ -9290,20 +9322,20 @@
         "WatchOnlyConversionAction"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/features/accounts/WatchOnlyConversionAction.tsx",
-          "blobSha": "b0435eb8ec5aeb02d871082f7c220ad68a874e00",
-          "lines": "L11-L14",
+          "file": "src/core/ref/features/accounts/WatchOnlyConversionAction.tsx",
+          "blobSha": "e16094956fb86c776a004eff9343cb6cca82fd5a",
+          "lines": "L24-L24",
           "symbols": [
             "WatchOnlyConversionAction"
           ]
         },
         {
-          "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
-          "lines": "L2-L5",
+          "file": "src/core/ref/features/accounts/AccountDetailsScreen.tsx",
+          "blobSha": "c2c5a680dc9dbbc1ba126814c4fc56de2330b30f",
+          "lines": "L251-L251",
           "symbols": [
             "WatchOnlyConversionAction"
           ]
@@ -9312,35 +9344,33 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Extracted WatchOnlyConversionAction.tsx mirroring upstream backup acknowledgement, passphrase prompt, AbortController retirement on close/background/network switch, and error mapping."
+          "note": "Minimal NSH adaptation of upstream WatchOnlyConversionAction.tsx (nsh signals/effect/cleanup + AppState/createReviewAuthorization only); binds prepare() before sheet opens, retires on background/inactive/unmount, and maps exact error codes."
         },
         "l2_tests": {
           "status": "PASS",
           "refs": [
             {
-              "file": "App.test.tsx",
-              "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
-            },
-            {
               "file": "src/core/accountSourceReuseParity.test.ts",
-              "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live"
+              "test": "Batch2 R4 (B06/B14/B24): real 4-partition cleanup, split rollback, and pre-open detach binding",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Mounted in AccountDetailsScreen.tsx and calls convertAccountToWatchOnly backed by verbatim prepareWatchOnlyConversion."
+          "note": "Mounted live via src/features/accounts/WatchOnlyConversionAction.tsx over adapted src/core/ref/features/accounts/WatchOnlyConversionAction.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Maps invalid-passcode and watch-only-conversion-pending to upstream localized strings."
+          "note": "Preserves exact upstream i18n keys, JSX hierarchy, styles, and accessibility roles/states."
         },
         "l5_device": {
           "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Batch 2 Round 3 headless UI parity passed; physical Android E2E pending."
+          "note": "Batch 2 Round 5 adapted TSX verified headless; physical Android E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Minimal NSH adaptation of upstream WatchOnlyConversionAction.tsx (nsh signals/effect/cleanup + AppState/createReviewAuthorization only); binds prepare() before sheet opens, retires on background/inactive/unmount, and maps exact error codes."
     },
     {
       "ref": "src/features/accounts/createExistingWalletAccount.ts",
@@ -9473,8 +9503,8 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
-          "lines": "L516-L516",
+          "blobSha": "84d46b2e126efd001b1c2f188ffc68e08189aded",
+          "lines": "L462-L462",
           "symbols": [
             "discreetAccountLabel"
           ]
@@ -9666,25 +9696,33 @@
         {
           "file": "src/core/ref/features/accounts/styles.ts",
           "blobSha": "d375f9415805363d765f4281adb64eeb4f7498a7",
-          "lines": "L5-L8",
+          "lines": "L6-L6",
           "symbols": [
             "createStyles"
           ]
         },
         {
-          "file": "src/features/accounts/CopyAddressButton.tsx",
-          "blobSha": "7a435adda29042be9e0da6478ac0c971f6941f50",
-          "lines": "L3-L6",
+          "file": "src/core/ref/features/accounts/CopyAddressButton.tsx",
+          "blobSha": "24eca5e1ebedebcc8906195b6fad268087a85ed7",
+          "lines": "L41-L41",
           "symbols": [
             "createStyles"
           ]
         },
         {
-          "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
-          "lines": "L1-L3",
+          "file": "src/core/ref/features/accounts/AccountsScreen.tsx",
+          "blobSha": "250c9d44b9af96689a9c8a75ae458305af7a2eb1",
+          "lines": "L44-L44",
           "symbols": [
-            "createAccountStyles"
+            "createStyles"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/accounts/PendingBackupBadge.tsx",
+          "blobSha": "8b7406c0c648cffd90baf34a8d5eaeca8200afa3",
+          "lines": "L9-L9",
+          "symbols": [
+            "createStyles"
           ]
         }
       ],
@@ -13969,7 +14007,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -13980,7 +14018,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -14085,7 +14123,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "blobSha": "84d46b2e126efd001b1c2f188ffc68e08189aded",
           "lines": "L174-L506",
           "symbols": [
             "handleReveal",
@@ -14095,7 +14133,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "blobSha": "84d46b2e126efd001b1c2f188ffc68e08189aded",
           "lines": "L6-L524",
           "symbols": [
             "MnemonicWordGrid",
@@ -14163,16 +14201,16 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
-          "lines": "L96-L99",
+          "blobSha": "84d46b2e126efd001b1c2f188ffc68e08189aded",
+          "lines": "L100-L100",
           "symbols": [
             "createRecoveryStyles"
           ]
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
-          "lines": "L834-L837",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
+          "lines": "L789-L789",
           "symbols": [
             "createRecoveryStyles"
           ]
@@ -14230,8 +14268,8 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
-          "lines": "L833-L836",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
+          "lines": "L788-L788",
           "symbols": [
             "createSecurityStyles"
           ]
@@ -14281,7 +14319,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
           "lines": "L39-L1200",
           "symbols": [
             "SecuritySettingsPage",
@@ -14608,7 +14646,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "blobSha": "35c5333a97ac37b100b7f1af6e331fe0ee2b12d0",
           "lines": "L3-L1096",
           "symbols": [
             "disableFlow",
@@ -22346,32 +22384,80 @@
       "refExports": [
         "surfaceGroupChrome"
       ],
-      "auditStatus": "UNAUDITED",
-      "portKind": "UNASSIGNED",
-      "targets": [],
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
+      "targets": [
+        {
+          "file": "src/core/ref/ui/components/Card/surfaceGroupStyles.ts",
+          "blobSha": "7ddaa905ddcc0b29ade75a4703222d29999b1d0b",
+          "lines": "L1-L16",
+          "symbols": [
+            "surfaceGroupChrome"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/accounts/styles.ts",
+          "blobSha": "d375f9415805363d765f4281adb64eeb4f7498a7",
+          "lines": "L2-L12",
+          "symbols": [
+            "surfaceGroupChrome"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/accounts/AccountDetailsScreen.tsx",
+          "blobSha": "c2c5a680dc9dbbc1ba126814c4fc56de2330b30f",
+          "lines": "L8-L16",
+          "symbols": [
+            "surfaceGroupChrome"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/security/RecoveryManagement/styles.ts",
+          "blobSha": "2b93f951f2fade5d7b851db77680f943013b3514",
+          "lines": "L2-L10",
+          "symbols": [
+            "surfaceGroupChrome"
+          ]
+        },
+        {
+          "file": "src/core/ref/features/security/SecuritySettingsScreen.styles.ts",
+          "blobSha": "0834893f4800fab70ce5b5a30778bf7f17c54850",
+          "lines": "L3-L11",
+          "symbols": [
+            "surfaceGroupChrome"
+          ]
+        }
+      ],
       "layers": {
         "l1_source": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Shared dependency outside B2 30-file count; 2 import edits only, body verbatim across B16/B30/S13/S14."
         },
         "l2_tests": {
-          "status": "PENDING",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/accountSourceReuseParity.test.ts",
+              "test": "Batch2 R3: 4 minimally-adapted upstream style/badge modules resolve light & dark tokens cleanly",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Live-consumed by AccountDetailsScreen, accounts/styles, S13 RecoveryManagement/styles, and S14 SecuritySettingsScreen.styles."
         },
         "l4_ux_i18n": {
-          "status": "PENDING",
-          "note": ""
+          "status": "PASS",
+          "note": "Verified light & dark border/background/radius tokens."
         },
         "l5_device": {
-          "status": "PENDING",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": ""
+          "note": "Shared style token module; physical Android visual E2E pending."
         }
-      }
+      },
+      "rewriteJustification": "Only 2 import lines adapted from react-native/@ui to refHostAdapter/theme; surfaceGroupChrome body is 100% verbatim and consumed by B16, B30, S13, S14."
     },
     {
       "ref": "src/ui/components/CenteredPageHeader/CenteredPageHeader.tsx",

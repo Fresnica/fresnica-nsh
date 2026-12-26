@@ -2,9 +2,13 @@ import { createStyles as createRecoveryStyles } from "../core/ref/features/secur
 import { useThemedStyles } from "../ui/refHostAdapter";
 import { surfaceGroupChrome } from "../core/ref/ui/components/Card/surfaceGroupStyles";
 import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
+import { AccountDetailsScreen as RefAccountDetailsScreen } from "../core/ref/features/accounts/AccountDetailsScreen";
 import { WatchOnlyConversionAction } from "../features/accounts/WatchOnlyConversionAction";
+import { nshAccountId } from "../state/security/nshSecurityPorts";
+import { prepareConvertAccountToWatchOnly } from "../state/wallet";
+import type { AccountRecord } from "../core/ref/capabilities/account/types";
 import { exactWallet, type WalletTarget } from "../core/accountManagement";
-import { Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
 import { t } from "../i18n";
 import { recoveryExportText, securityCodeError } from "../core/securityPolicy";
 import {
@@ -331,168 +335,110 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     props.onBack();
   };
 
+  const toRefRecord = (w: import("../types").WalletSummary): AccountRecord => ({
+    id: nshAccountId(w),
+    address: w.address,
+    identityKind: w.address.startsWith("C") ? "contract" : "classic",
+    networkId: w.network === "testnet" ? "stellar-testnet" : "stellar-mainnet",
+    label: walletDisplayName(w),
+    sortOrder: 0,
+    hidden: Boolean(w.hidden),
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  });
+
   return (
     <View style={{ flex: 1, backgroundColor: appTheme().colors.background }}>
-      <SubpageHeader
-        title={t("account.title")}
-        onBack={() => {
-          inspectedWalletName.set(null);
-          props.onBack();
-        }}
-      />
-      <Scroll style={{ flex: 1 }}>
-        <View style={{ padding: 16, paddingBottom: 32, gap: 18 }}>
-          <If when={targetWallet()}>
-            {(w) => (
-              <View style={{ gap: 18 }}>
-                {/* Match the reference's shared, vertically centred account identity. */}
-                <GroupedCard>
-                  <View style={{ paddingHorizontal: 16, paddingVertical: 20, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-                    <View style={{ minWidth: 190, flex: 1 }}>
-                      <AccountIdentity address={w().address} name={walletDisplayName(w())}
-                        avatar={<AccountAvatar address={w().address} size={49} active={selectedWallet()?.name === w().name && !w().hidden} />}
-                        nameAccessory={<If when={isWalletBackupDeferred(w())}><PendingBackupBadge /></If>}
-                        addressContent={<CopyAddressButton address={w().address} numberOfLines={0} appearance="interface-flow" />}
-                      />
-                    </View>
-                    <FresnicaButton label={t("account.rename")} variant="ghost" compact={true}
-                      onPress={() => { sheetMsg.set(null); labelInput.set(w().label ?? ""); renameOpen.set(true); }} />
-                  </View>
-                </GroupedCard>
-
-                {/* Info Card: Identity / Access / Network / Visibility + Copy address */}
-                <View style={surfaceGroupChrome(appTheme()).card}>
-                  <InfoRow label={t("account.identity")} value={w().address.startsWith("C") ? t("accounts.select.kind.contract") : t("account.classic")} />
-                  <If when={isWalletReadOnly(w())}>
-                    <InfoRow label={t("account.access")} value={t("common.readOnly")} />
-                  </If>
-                  <InfoRow
-                    label={t("account.network")}
-                    value={network() === "mainnet" ? t("network.mainnetFull") : t("network.testnetFull")}
-                  />
-                  <InfoRow
-                    label={t("account.visibility")}
-                    value={w().hidden ? t("account.hidden") : t("account.visible")}
-                    last={true}
-                  />
-                </View>
-
-                {/* Wallet actions (visible accounts only): Send & Manage assets side-by-side */}
-                <If when={!w().hidden}>
-                  <View style={{ gap: 8 }}>
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
-                      {t("account.walletActions")}
-                    </Text>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      <View style={{ flex: 1 }}>
-                        <FresnicaButton
-                          label={t("home.send")}
-                          disabled={!w().protected}
-                          onPress={() => {
-                            if (!ensureSelectedTarget()) return;
-                            activatePrimaryTab("home");
-                            homeStack.setRoutes(["home", "send-form"]);
-                          }}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <FresnicaButton
-                          label={t("home.manageAssets")}
-                          variant="secondary"
-                          onPress={() => {
-                            if (!ensureSelectedTarget()) return;
-                            activatePrimaryTab("home");
-                            homeStack.setRoutes(["home", "manage-assets"]);
-                          }}
-                        />
-                      </View>
-                    </View>
-                  </View>
-                </If>
-
-                {/* Security: Complete backup OR Recovery phrase + Convert to watch-only OR Add signing key */}
-                <View style={{ gap: 8 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
-                    {t("account.security")}
-                  </Text>
-                  <If when={isWalletBackupDeferred(w())}>
-                    <FresnicaButton
-                      label={t("account.completeBackup")}
-                      variant="secondary"
-                      onPress={() => {
-                        resumeTarget.set({ name: w().name, address: w().address });
-                      }}
-                    />
-                  </If>
-                  <If
-                    when={!isWalletBackupDeferred(w()) && w().protected}
-                    else={
-                      <If when={canUpgradeWatchOnlyAccountFor(w())}>
-                        <FresnicaButton
-                          label={t("account.addSigningKey")}
-                          variant="secondary"
-                          onPress={() => {
-                            sheetMsg.set(null);
-                            attachOpen.set(true);
-                          }}
-                        />
-                      </If>
-                    }
-                  >
-                    <View style={{ gap: 8 }}>
-                      <If when={canRevealRecoveryMaterial(w())}>
-                        <FresnicaButton
-                          label={t("account.revealSecretKey")}
-                          variant="secondary"
-                          onPress={() => {
-                            sheetMsg.set(null);
-                            clearRecovery();
-                            revealEpoch = backupScreenEpoch();
-                            revealOpen.set(true);
-                          }}
-                        />
-                      </If>
-                      <If when={canConvertToWatchOnly(w())}>
-                        <WatchOnlyConversionAction wallet={w()} />
-                      </If>
-                    </View>
-                  </If>
-                </View>
-
-                {/* Local actions: Hide / Restore + Remove from device */}
-                <View style={{ gap: 8 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
-                    {t("account.localActions")}
-                  </Text>
-                  <FresnicaButton
-                    label={w().hidden ? t("account.unhideAccount") : t("account.hideAccount")}
-                    variant="secondary"
-                    disabled={!w().hidden && (visibleWallets().length <= 1 || isWalletBackupDeferred(w()))}
-                    onPress={() => {
-                      visibilityError.set(null);
-                      try {
-                        setWalletHidden(w().name, !w().hidden, w());
-                      } catch (err) {
-                        visibilityError.set(String(err));
-                      }
-                    }}
-                  />
-                  <If when={!w().hidden && visibleWallets().length <= 1}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.visibility.lastVisible")}</Text></If>
-                  <If when={!w().hidden && isWalletBackupDeferred(w())}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.backup.beforeDelete")}</Text></If>
-                  <If when={visibilityError()}><Text style={{ color: appTheme().colors.textPrimary }}>{visibilityError()}</Text></If>
-                  <FresnicaButton
-                    label={t("account.removeFromDevice")}
-                    variant="danger"
-                    disabled={isWalletBackupDeferred(w())}
-                    onPress={() => { sheetMsg.set(null); deleteTarget.set({ name: w().name, address: w().address, network: w().network }); }}
-                  />
-                  <If when={isWalletBackupDeferred(w())}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.backup.beforeDelete")}</Text></If>
-                </View>
-              </View>
-            )}
-          </If>
-        </View>
-      </Scroll>
+      <If when={targetWallet()}>
+        {(w) => (
+          <RefAccountDetailsScreen
+            account={toRefRecord(w())}
+            canHide={visibleWallets().length > 1 && !isWalletBackupDeferred(w())}
+            protectsLegacyBackup={false}
+            active={selectedWallet()?.name === w().name}
+            readOnly={isWalletReadOnly(w())}
+            recoveryButtonLabel={t("account.revealSecretKey")}
+            onSend={
+              !w().hidden && w().protected
+                ? () => {
+                    if (!ensureSelectedTarget()) return;
+                    activatePrimaryTab("home");
+                    homeStack.setRoutes(["home", "send-form"]);
+                  }
+                : undefined
+            }
+            onManageAssets={
+              !w().hidden
+                ? () => {
+                    if (!ensureSelectedTarget()) return;
+                    activatePrimaryTab("home");
+                    homeStack.setRoutes(["home", "manage-assets"]);
+                  }
+                : undefined
+            }
+            onRename={(nextLabel) => {
+              labelInput.set(nextLabel);
+              const trimmed = nextLabel.trim();
+              if (!trimmed) throw securityCodeError("empty-label");
+              renameWallet(w().name, trimmed, w());
+            }}
+            onToggleHidden={() => {
+              setWalletHidden(w().name, !w().hidden, w());
+            }}
+            onDelete={() => {
+              const target = { name: w().name, address: w().address, network: w().network };
+              if (!removeSelectedWallet(target)) {
+                throw new Error(errorBanner() ?? "account-delete-error");
+              }
+              inspectedWalletName.set(null);
+              props.onBack();
+            }}
+            copyPublicText={async (text) => { await Clipboard.writeText(text); }}
+            onCompleteBackup={
+              isWalletBackupDeferred(w())
+                ? () => resumeTarget.set({ name: w().name, address: w().address })
+                : undefined
+            }
+            onOpenRecovery={
+              !isWalletBackupDeferred(w()) && w().protected && canRevealRecoveryMaterial(w())
+                ? () => {
+                    sheetMsg.set(null);
+                    clearRecovery();
+                    revealEpoch = backupScreenEpoch();
+                    revealOpen.set(true);
+                  }
+                : undefined
+            }
+            onUpgradeWatchOnly={
+              !isWalletBackupDeferred(w()) && !w().protected && canUpgradeWatchOnlyAccountFor(w())
+                ? () => {
+                    sheetMsg.set(null);
+                    attachOpen.set(true);
+                  }
+                : undefined
+            }
+            prepareWatchOnlyConversion={
+              !isWalletBackupDeferred(w()) && w().protected && canConvertToWatchOnly(w())
+                ? () => {
+                    const bound = prepareConvertAccountToWatchOnly(w());
+                    return async (input) => {
+                      await bound.execute({
+                        passcode: input.passphrase,
+                        backupAcknowledged: input.backupAcknowledged,
+                        signal: input.signal,
+                      });
+                    };
+                  }
+                : undefined
+            }
+            onConverted={() => undefined}
+            onBack={() => {
+              inspectedWalletName.set(null);
+              props.onBack();
+            }}
+          />
+        )}
+      </If>
 
       {/* Rename Sheet */}
       <BottomSheet open={renameOpen()} title={t("account.rename")} onClose={() => renameOpen.set(false)}>

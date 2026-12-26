@@ -6341,6 +6341,103 @@ impl FresnicaBridge {
         if !is_supported_network(&network) {
             return Err("unknown-network".to_owned());
         }
+        let storage = WalletStorage::new(&self.inner.home)?;
+        let existing = storage.list()?;
+        let upgrade_name = upgrade_wallet_name.trim();
+        let state = backup_state.trim();
+        // Peek and validate BEFORE removing staged_handle so recoverable validation errors
+        // (such as a wrong 3-word proof) preserve the draft for retry.
+        let backup_verified = {
+            let map = self
+                .inner
+                .staged_provisions
+                .lock()
+                .map_err(|_| "staged-provision-unavailable".to_owned())?;
+            let staged = map
+                .get(staged_handle.trim())
+                .ok_or_else(|| "staged-provision-not-found".to_owned())?;
+            if staged.network != network || staged.record.address != expected_address.trim() {
+                return Err("staged-provision-mismatch".to_owned());
+            }
+            let verified = match &staged.origin {
+                StagedProvisionOrigin::Generated { phrase } => match state {
+                    "confirmed" => {
+                        let parsed: Vec<(usize, String)> = serde_json::from_str(proof_json.as_str())
+                            .map_err(|_| "mnemonic-backup-mismatch".to_owned())?;
+                        let answers: Vec<_> = parsed
+                            .into_iter()
+                            .map(|(i, w)| (i, Zeroizing::new(w)))
+                            .collect();
+                        let words: Vec<_> = phrase.split_whitespace().collect();
+                        let positions: std::collections::HashSet<_> =
+                            answers.iter().map(|(i, _)| *i).collect();
+                        if answers.len() != 3
+                            || positions.len() != 3
+                            || !answers.iter().all(|(i, answer)| {
+                                words
+                                    .get(*i)
+                                    .is_some_and(|word| word.eq_ignore_ascii_case(answer.trim()))
+                            })
+                        {
+                            return Err("mnemonic-backup-mismatch".to_owned());
+                        }
+                        true
+                    }
+                    "deferred" | "pending" => false,
+                    _ => return Err("invalid-backup-state".to_owned()),
+                },
+                StagedProvisionOrigin::Imported | StagedProvisionOrigin::Derived => match state {
+                    "confirmed" | "not-required" => true,
+                    _ => return Err("invalid-backup-state".to_owned()),
+                },
+            };
+            if existing != staged.protection_inventory {
+                return Err("protection-context-changed".to_owned());
+            }
+            if let (Some(src_name), Some(src_addr), Some(src_slot)) = (
+                staged.source_name.as_deref(),
+                staged.source_address.as_deref(),
+                staged.source_slot_id.as_deref(),
+            ) {
+                let source = storage
+                    .load(src_name)
+                    .map_err(|_| "hd-source-not-eligible".to_owned())?;
+                if !wallet_available_on_network(&source, &network)
+                    || source.address != src_addr
+                    || source.watch_only()
+                    || source.wallet_type != "mnemonic"
+                    || is_hidden(&source)
+                    || needs_backup(&source)
+                    || existing.iter().filter(|w| w.address == source.address).count() != 1
+                {
+                    return Err("hd-source-not-eligible".to_owned());
+                }
+                let actual_slot = system_auth_slot(&source)
+                    .map(|s| s.storage_id())
+                    .map_err(|_| "hd-source-not-eligible".to_owned())?;
+                if actual_slot != src_slot {
+                    return Err("hd-source-not-eligible".to_owned());
+                }
+            }
+            if !upgrade_name.is_empty() {
+                if upgrade_expected_address.trim() != staged.record.address {
+                    return Err("watch-only-address-mismatch".to_owned());
+                }
+                let target = storage
+                    .load(upgrade_name)
+                    .map_err(|_| "watch-only-upgrade-unavailable".to_owned())?;
+                if !wallet_available_on_network(&target, &network)
+                    || target.address != staged.record.address
+                    || !target.watch_only()
+                    || is_hidden(&target)
+                {
+                    return Err("watch-only-upgrade-unavailable".to_owned());
+                }
+            } else if existing.iter().any(|w| w.address == staged.record.address) {
+                return Err("duplicate-account-identity".to_owned());
+            }
+            verified
+        };
         let mut staged = {
             let mut map = self
                 .inner
@@ -6350,101 +6447,18 @@ impl FresnicaBridge {
             map.remove(staged_handle.trim())
                 .ok_or_else(|| "staged-provision-not-found".to_owned())?
         };
-        if staged.network != network || staged.record.address != expected_address.trim() {
-            return Err("staged-provision-mismatch".to_owned());
-        }
-        let state = backup_state.trim();
-        let backup_verified = match &staged.origin {
-            StagedProvisionOrigin::Generated { phrase } => match state {
-                "confirmed" => {
-                    let parsed: Vec<(usize, String)> = serde_json::from_str(proof_json.as_str())
-                        .map_err(|_| "mnemonic-backup-mismatch".to_owned())?;
-                    let answers: Vec<_> = parsed
-                        .into_iter()
-                        .map(|(i, w)| (i, Zeroizing::new(w)))
-                        .collect();
-                    let words: Vec<_> = phrase.split_whitespace().collect();
-                    let positions: std::collections::HashSet<_> =
-                        answers.iter().map(|(i, _)| *i).collect();
-                    if answers.len() != 3
-                        || positions.len() != 3
-                        || !answers.iter().all(|(i, answer)| {
-                            words
-                                .get(*i)
-                                .is_some_and(|word| word.eq_ignore_ascii_case(answer.trim()))
-                        })
-                    {
-                        return Err("mnemonic-backup-mismatch".to_owned());
-                    }
-                    true
-                }
-                "deferred" | "pending" => false,
-                _ => return Err("invalid-backup-state".to_owned()),
-            },
-            StagedProvisionOrigin::Imported | StagedProvisionOrigin::Derived => match state {
-                "confirmed" | "not-required" => true,
-                _ => return Err("invalid-backup-state".to_owned()),
-            },
-        };
-        let storage = WalletStorage::new(&self.inner.home)?;
-        let existing = storage.list()?;
-        if existing != staged.protection_inventory {
-            return Err("protection-context-changed".to_owned());
-        }
-        if let (Some(src_name), Some(src_addr), Some(src_slot)) = (
-            staged.source_name.as_deref(),
-            staged.source_address.as_deref(),
-            staged.source_slot_id.as_deref(),
-        ) {
-            let source = storage
-                .load(src_name)
-                .map_err(|_| "hd-source-not-eligible".to_owned())?;
-            if !wallet_available_on_network(&source, &network)
-                || source.address != src_addr
-                || source.watch_only()
-                || source.wallet_type != "mnemonic"
-                || is_hidden(&source)
-                || needs_backup(&source)
-                || existing.iter().filter(|w| w.address == source.address).count() != 1
-            {
-                return Err("hd-source-not-eligible".to_owned());
-            }
-            let actual_slot = system_auth_slot(&source)
-                .map(|s| s.storage_id())
-                .map_err(|_| "hd-source-not-eligible".to_owned())?;
-            if actual_slot != src_slot {
-                return Err("hd-source-not-eligible".to_owned());
-            }
-        }
         if staged.record.wallet_type == "mnemonic" {
             store_backup_state(&mut staged.record, backup_verified);
         }
-        let upgrade_name = upgrade_wallet_name.trim();
         let mut reads = self
             .inner
             .ledger_reads
             .lock()
             .map_err(|_| "node-read-unavailable".to_owned())?;
         let saved = if !upgrade_name.is_empty() {
-            if upgrade_expected_address.trim() != staged.record.address {
-                return Err("watch-only-address-mismatch".to_owned());
-            }
-            let target = storage
-                .load(upgrade_name)
-                .map_err(|_| "watch-only-upgrade-unavailable".to_owned())?;
-            if !wallet_available_on_network(&target, &network)
-                || target.address != staged.record.address
-                || !target.watch_only()
-                || is_hidden(&target)
-            {
-                return Err("watch-only-upgrade-unavailable".to_owned());
-            }
             let (upgraded, _) = save_or_upgrade_visible_watch_only(&storage, staged.record)?;
             upgraded
         } else {
-            if existing.iter().any(|w| w.address == staged.record.address) {
-                return Err("duplicate-account-identity".to_owned());
-            }
             let trimmed_label = label.trim();
             let name = unique_wallet_name(&storage, trimmed_label)?;
             staged.record.name = name;
@@ -6490,6 +6504,25 @@ impl FresnicaBridge {
             .dapp_store
             .clear_contract_assets_for_account(&network, &account_address)?;
         Ok(count as u32)
+    }
+
+    /// Reads the durable pending account cleanup queue from `redb`.
+    pub fn get_pending_account_cleanups(&self) -> Result<String, String> {
+        Ok(self
+            .inner
+            .dapp_store
+            .get_cache("sys:pending-account-cleanups")?
+            .unwrap_or_else(|| "[]".to_owned()))
+    }
+
+    /// Persists the durable pending account cleanup queue (JSON string array) into `redb`.
+    pub fn set_pending_account_cleanups(&self, entries_json: String) -> Result<(), String> {
+        let parsed: Vec<String> = serde_json::from_str(&entries_json)
+            .map_err(|_| "invalid-pending-cleanups".to_owned())?;
+        let encoded = serde_json::to_string(&parsed).map_err(|e| e.to_string())?;
+        self.inner
+            .dapp_store
+            .set_cache("sys:pending-account-cleanups", &encoded)
     }
 }
 
@@ -8709,6 +8742,90 @@ mod tests {
         let mut unknown = import_watch_record("UnknownKind", "mainnet", CONTACT_ADDR).unwrap();
         unknown.wallet_type = "future-hardware".to_owned();
         assert!(needs_backup(&unknown));
+    }
+
+    #[test]
+    fn batch2_r5_wrong_proof_preserves_staged_handle_and_cleanups_persist() {
+        let b = FresnicaBridge::new().unwrap();
+        let pass = "batch2-r5-strong-passphrase".to_owned();
+        let generated: serde_json::Value = serde_json::from_str(
+            &b.prepare_generated_mnemonic(
+                "testnet".to_owned(),
+                "english".to_owned(),
+                128,
+                String::new(),
+                0,
+                pass,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let handle = generated["signer"]["envelopeJson"].as_str().unwrap().to_owned();
+        let addr = generated["signer"]["signerPublicKey"].as_str().unwrap().to_owned();
+        let words: Vec<&str> = generated["mnemonic"].as_str().unwrap().split_whitespace().collect();
+
+        // Wrong 3-word proof fails WITHOUT consuming staged_handle
+        let bad_proof = serde_json::json!([[0, "wrongword"], [4, words[4]], [11, words[11]]]).to_string();
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "testnet".to_owned(),
+                handle.clone(),
+                addr.clone(),
+                "RetryMe".to_owned(),
+                "confirmed".to_owned(),
+                String::new(),
+                String::new(),
+                bad_proof,
+            )
+            .unwrap_err(),
+            "mnemonic-backup-mismatch"
+        );
+
+        // Retry with right 3-word proof succeeds atomically using the SAME staged_handle
+        let good_proof = serde_json::json!([[0, words[0]], [4, words[4]], [11, words[11]]]).to_string();
+        let saved: serde_json::Value = serde_json::from_str(
+            &b.commit_staged_wallet_provision(
+                "testnet".to_owned(),
+                handle.clone(),
+                addr.clone(),
+                "RetryMe".to_owned(),
+                "confirmed".to_owned(),
+                String::new(),
+                String::new(),
+                good_proof,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["address"].as_str().unwrap(), addr);
+
+        // Second commit with same handle now fails because it WAS consumed on success
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "testnet".to_owned(),
+                handle,
+                addr,
+                "RetryMe2".to_owned(),
+                "deferred".to_owned(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+            .unwrap_err(),
+            "staged-provision-not-found"
+        );
+
+        // Durable pending account cleanups roundtrip in redb
+        assert_eq!(b.get_pending_account_cleanups().unwrap(), "[]");
+        b.set_pending_account_cleanups(r#"["delete:W1:contract-assets:mainnet"]"#.to_owned()).unwrap();
+        assert_eq!(
+            b.get_pending_account_cleanups().unwrap(),
+            r#"["delete:W1:contract-assets:mainnet"]"#
+        );
+        assert_eq!(
+            b.set_pending_account_cleanups("{not-an-array".to_owned()).unwrap_err(),
+            "invalid-pending-cleanups"
+        );
     }
 
     #[test]

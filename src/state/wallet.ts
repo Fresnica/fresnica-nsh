@@ -46,6 +46,7 @@ import {
   type ReviewedBiometricAttempt,
 } from "./security/credentialStore";
 import { createNshProvisioningAdapter } from "./accounts/nshProvisioningAdapter";
+import { createNshMutableAccountRepository } from "./accounts/nshAccountRepository";
 import type { GeneratedMnemonicDraft, GeneratedMnemonicDrafts } from "../core/ref/capabilities/account/provisionAccount";
 import {
   DEFAULT_NEW_MNEMONIC_OPTION as REF_DEFAULT_NEW_MNEMONIC_OPTION,
@@ -318,6 +319,11 @@ const accountOps = createAccountOperationsController({
   reconcilePendingBiometricRevocations: () => reconcilePendingBiometricRevocations(),
   clearDeferredBackupFor: (walletName) => clearDeferredBackupFor(walletName),
   hasEnrolledBiometricSlot: (walletName) => credentialStore.isWalletBiometricEnrolled(walletName),
+  hasPhysicalBiometricSlot: (walletName) => credentialStore.hasPhysicalBiometricSlot(walletName),
+  revokeSingleWalletSignerInsideExclusive: (walletName) => credentialStore.revokeSingleWalletSignerInsideExclusive(walletName),
+  persistPendingCleanups: (entries) => {
+    try { getBridge().setPendingAccountCleanups(JSON.stringify(entries)); } catch { /* handled by contract */ }
+  },
   onClearMemoryPartitions: (partitions) => {
     for (const p of partitions) {
       if (p.networkId === network() && selectedWallet()?.address === p.accountAddress) {
@@ -393,10 +399,16 @@ const provisioningAdapter = createNshProvisioningAdapter({
   getScopeEpoch: () => scopeEpoch,
   getAuthGeneration: () => credentialStore.getAuthGeneration(),
   onWalletCommitted: (saved, kind) => {
-    if (kind === "upgrade") {
-      reloadWalletScopedState();
-    } else {
-      activateSavedWallet(saved);
+    try {
+      if (kind === "upgrade") {
+        reloadWalletScopedState();
+      } else {
+        activateSavedWallet(saved);
+      }
+      pendingSelectionAccountId.set(null);
+    } catch (err) {
+      pendingSelectionAccountId.set(saved.name || saved.address);
+      throw err;
     }
   },
 });
@@ -694,8 +706,93 @@ export async function upgradeWatchOnlyAccountAsync(
   statusBanner.set(t(input.kind === "secret" ? "wallet.statusAttachedSecret" : "wallet.statusAttachedPhrase", { name: refreshed.name }));
   return refreshed;
 }
+export const pendingSelectionAccountId = signal<string | null>(null);
+
+let lastCommittedExistingWalletKey: string | null = null;
+export function getLastCommittedExistingWalletKey(): string | null {
+  return lastCommittedExistingWalletKey;
+}
+
+export function getExistingWalletProvisioningDependencies() {
+  lastCommittedExistingWalletKey = null;
+  const net = network();
+  const repo = createNshMutableAccountRepository({
+    getBridge,
+    getNetwork: () => network(),
+    getWallets: () => wallets(),
+    getWalletOrder: () => walletOrder(),
+    commitWalletOrder: (nextOrder) => {
+      const previous = walletOrder();
+      walletOrder.set(nextOrder);
+      try {
+        writePrefsStrict();
+      } catch (err) {
+        walletOrder.set(previous);
+        throw err;
+      }
+    },
+    getScopeEpoch: () => scopeEpoch,
+    getAuthGeneration: () => credentialStore.getAuthGeneration(),
+    onWalletCommitted: (saved, kind) => {
+      lastCommittedExistingWalletKey = saved.address || saved.name;
+      try {
+        if (kind === "upgrade") reloadWalletScopedState();
+        else activateSavedWallet(saved);
+        pendingSelectionAccountId.set(null);
+      } catch (err) {
+        pendingSelectionAccountId.set(saved.name || saved.address);
+        throw err;
+      }
+    },
+  });
+  let seq = 0;
+  return {
+    networkId: net,
+    repository: repo,
+    sdk: {
+      parseAccount: async (address: string) => ({
+        kind: address.startsWith("C") ? ("contract" as const) : ("classic" as const),
+        address,
+        publicKey: address,
+      }),
+      protectSecret: async (input: { secret: string; appPassphrase: string }) =>
+        JSON.parse(getBridge().prepareProtectedSecret(network(), input.secret, input.appPassphrase)),
+      protectMnemonic: async (input: { mnemonic: string; mnemonicPassphrase: string; index: number; language?: string; appPassphrase: string }) =>
+        JSON.parse(getBridge().prepareProtectedMnemonic(network(), input.mnemonic, input.mnemonicPassphrase, input.index, input.language ?? "", input.appPassphrase)),
+      generateMnemonic: async (input: { language: string; strength: number; mnemonicPassphrase: string; index: number; appPassphrase: string }) =>
+        JSON.parse(getBridge().prepareGeneratedMnemonic(network(), input.language, input.strength, input.mnemonicPassphrase, input.index, input.appPassphrase)),
+      deriveMnemonicSigner: async (input: { sourceEnvelopeJson: string; expectedSourceSignerPublicKey: string; index: number; appPassphrase: string }) =>
+        JSON.parse(getBridge().prepareDerivedMnemonicSigner(network(), input.sourceEnvelopeJson, input.expectedSourceSignerPublicKey, input.index, input.appPassphrase)),
+      verifyProtectedSignerPassphrase: async (input: { envelopeJson: string; expectedSignerPublicKey: string; appPassphrase: string }) =>
+        getBridge().verifyProtectedSignerPassphrase(network(), input.envelopeJson, input.expectedSignerPublicKey, input.appPassphrase),
+    } as unknown as import("../core/ref/capabilities/ports/FresnicaSdkPort").FresnicaSdkPort,
+    createId: (kind?: "account" | "signer") => `nsh-${kind ?? "item"}-${Date.now()}-${++seq}`,
+    now: () => new Date(),
+  };
+}
+
+export async function retrySelectCommittedWallet(accountIdOrName: string): Promise<boolean> {
+  const key = accountIdOrName.trim();
+  if (!key) return false;
+  try {
+    reloadWalletScopedState();
+    const net = network();
+    const found = wallets().find(
+      (w) => w.network === net && (w.name === key || w.address === key || `${w.network}:${w.address}` === key || nshAccountId(w) === key),
+    );
+    if (!found) return false;
+    activateSavedWallet(found);
+    pendingSelectionAccountId.set(null);
+    return true;
+  } catch (err) {
+    errorBanner.set(protectionErrorText(err));
+    return false;
+  }
+}
+
 export const {
   pendingAccountCleanups,
+  hydratePendingCleanups,
   isWalletReadOnly,
   findOrphanSigners,
   listHdSourceCandidates,
@@ -1415,6 +1512,7 @@ export async function bootstrapWallet(): Promise<void> {
   const b = getBridge();
   sdkVersion.set(JSON.parse(b.sdkVersion()) as SdkVersionInfo);
   storagePersistent.set(b.persistent);
+  accountOps.hydratePendingCleanups();
   try {
     let raw: string | null = null;
     try {

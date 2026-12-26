@@ -216,11 +216,55 @@ Executed after Batch 1 Round 10 (`docs/AUDIT_BATCH_01_R10.md`: `S13`/`S14`/`S17`
 | `features/accounts/__tests__/AddAccountScreen.test.ts` | 19 | RN-mock UI suite; NSH equivalent in `App.test.tsx` + `accountSourceReuseParity.test.ts` | Explicit HD source (`RootHD`), 3-lang × 12/24, Regenerate |
 | `features/accounts/__tests__/CopyAddressButton.test.ts` | 26 | RN-mock UI suite; NSH equivalent in `AccountReuseFixture.tsx` + `accountSourceReuseParity.test.ts` | Busy guard, retry, no diagnostic leak, 3 forms |
 | `features/accounts/__tests__/createExistingWalletAccount.test.ts` | 12 | `B25 UPSTREAM_UNREACHABLE` | No production caller in upstream `ref-mobile` |
-| **Total** | **242** | **13 pure-TS suites migrated (133/137 cases run in NSH; 4 cases deferred/B25) + 4 RN UI suites mapped + 1 `B25` unreachable** | Exact counts verified from `B2-tests.tsv` |
+| **Total** | **242** | **13 pure-TS suites: 148/152 run in NSH (4 deferred/B25) + 4 UI suites: 78/78 per-case NSH suites + 1 `B25` suite: 12 unreachable** | Exact sum: `152 + 78 + 12 = 242` |
 
 ### 4. Explicit Non-Claims
 - `C...` contract-address watch-only accounts remain deferred (`vendor/fresnica/reference/rust-client/src/wallet.rs`).
 - `B23` (`WalletReadyScreen.tsx`) and `B25` (`createExistingWalletAccount.ts`) remain `UPSTREAM_UNREACHABLE` (`targets: []`).
 - `X1` (`ui/components/Card/surfaceGroupStyles.ts`) is tracked outside the 30 Batch 2 files.
 - **L5 physical Android hardware E2E**: `PENDING_HARDWARE` (no L5 PASS claim).
+- **Batch 3 (`features/onboarding`)**: NOT started.
+
+---
+
+## Batch 2 Round 5 Rework (Closing `f0030b7` Review: §1 Unified Contract + §2 6-TSX Adaptation + Exact 242-Case Ledger)
+
+### 1. §1 Unified Account Operation Contract (No Local Patches)
+- **Rust `ext/fresnica-native/src/bridge.rs`**:
+  - `commit_staged_wallet_provision` peeks/borrows and validates (`network`, `expected_address`, `backup_state`, 3-word `proof_json`, `protection_inventory`, HD source eligibility, upgrade target / uniqueness) **before** removing `staged_handle`, so a wrong 3-word proof returns `mnemonic-backup-mismatch` while keeping the draft alive for retry.
+  - Added `redb`-backed `get_pending_account_cleanups` & `set_pending_account_cleanups` (`sys:pending-account-cleanups`).
+  - Added Rust unit test `batch2_r5_wrong_proof_preserves_staged_handle_and_cleanups_persist` (Rust suite now **93/93**).
+- **`src/state/accounts/accountCommitContract.ts`**:
+  - Single `AccountCommitOutcome<T>` & `executeNativeCommit` boundary shared across `createAccount`, `createAccountWithSigner`, `upgradeWatchOnlyAccountWithSigner`, `detachWalletSignerChecked`, `detachWalletSignerSync`, and `removeWalletChecked`.
+  - Native `Err` -> single-shot rollback only; post-native JSON parse failure -> NEVER roll back, persist durable `uncertain:` entry, throw `account-commit-outcome-uncertain`; post-commit task failure -> preserve committed identity, persist durable cleanup entries.
+- **Honest physical biometric slot checks (`src/state/security/credentialStore.ts` + `src/state/accounts/accountOperations.ts`)**:
+  - Removed stale duplicate `executeDetachChecked`.
+  - Added `hasPhysicalBiometricSlot` and `revokeSingleWalletSignerInsideExclusive` (zero edits to existing B1 lifecycle/mutex/rotation logic); `prepareConvertAccountToWatchOnly` binds `accountId`, `walletName`, `address`, `expectedSlotId`, `initialScopeEpoch`, `initialAuthGen`, `initialRevision` before opening confirmation and blocks detach if physical slot deletion fails.
+- **Post-save re-selection**:
+  - `retrySelectCommittedWallet` + `pendingSelectionAccountId` + `getLastCommittedExistingWalletKey` preserve committed identity so Retry never re-creates.
+
+### 2. §2 Minimal Adaptation of All 6 Upstream TSX Files (`src/core/ref/features/accounts/*.tsx`)
+Host adapters (`src/ui/refHostAdapter.ts`, `src/ui/refAccountHostPrimitives.tsx`) provide `AccessibilityInfo`, `AppState`, `createReviewAuthorization`, `RefText`, `Pressable`, `ScrollView`, `Screen`, `Card`, `CenteredPageHeader`, `RefBottomSheet`, `AccountAvatarImage`, `RefAccountAvatar`, `RefAccountIdentity`, `RefButton`, `NativeButton`, `RefField`, `SensitiveField`, `SelectField`, and `PassphrasePrompt`.
+
+| ID | Adapted Core File | Live Production Mount | Per-Case Test Suite |
+|---|---|---|---|
+| B21 | `src/core/ref/features/accounts/CopyAddressButton.tsx` | `src/features/accounts/CopyAddressButton.tsx` | `src/core/ref/__tests__/accounts/CopyAddressButton.test.tsx` (26/26) |
+| B18 | `src/core/ref/features/accounts/AccountPickerSheet.tsx` | `src/features/accounts/AccountPickerSheet.tsx` → `App.tsx` + `src/screens/DappScreen.tsx` | `src/core/ref/__tests__/accounts/AccountPickerSheet.test.tsx` (18/18) |
+| B19 | `src/core/ref/features/accounts/AccountsScreen.tsx` | `src/screens/SettingsScreen.tsx::AccountsSettingsPage` | `src/core/ref/__tests__/accounts/AccountsScreen.test.tsx` (15/15) |
+| B24 | `src/core/ref/features/accounts/WatchOnlyConversionAction.tsx` | `src/features/accounts/WatchOnlyConversionAction.tsx` → `AccountDetailsScreen` | `src/core/accountSourceReuseParity.test.ts` (R4/R5) |
+| B16 | `src/core/ref/features/accounts/AccountDetailsScreen.tsx` | `src/screens/AccountDetailsScreen.tsx` (preserves B1 reveal/QR modal via `recoveryButtonLabel`) | `App.test.tsx` Tests 4, 15, 19, 23 |
+| B20 | `src/core/ref/features/accounts/AddAccountScreen.tsx` | `src/screens/OnboardingScreen.tsx` (`!props.embedded && wallets().length > 0`) | `src/core/ref/__tests__/accounts/AddAccountScreen.test.tsx` (19/19) |
+
+### 3. Exact `B2-tests.tsv` 242-Case Arithmetic & Consumer Chains
+- **13 pure-TS suites**: `5 + 5 + 15 + 19 + 8 + 31 + 4 + 3 + 16 + 13 + 2 + 10 + 21 = 152` upstream cases; **148/152** executed in NSH (1 `networkAccountContext` balance-cache case deferred to Batch 3; 3 `protectedProvisioningLifetime` sub-cases mapped to `B25`/Batch 3).
+- **4 UI suites**: `26 + 18 + 15 + 19 = 78` upstream cases; **78/78** covered case-by-case under `src/core/ref/__tests__/accounts/`.
+- **1 unreachable suite**: `createExistingWalletAccount.test.ts` = **12** cases (`B25 UPSTREAM_UNREACHABLE`).
+- **Total**: `152 + 78 + 12 = 242`.
+- **`X1` (`ui/components/Card/surfaceGroupStyles.ts`)**: tracked outside B2's 30-file count, now `VERIFIED / ADAPTED` with real consumers (`accounts/styles.ts`, `AccountDetailsScreen.tsx`, `S13`, `S14`).
+- **`S01` (`authorizeAccountProtection.ts`)**: targets now reflect both verbatim JS consumer chain (`authorizeAccountProtection.ts` -> `existingWalletProtection.ts` -> `importExistingWalletAccount.ts` -> `nshProvisioningAdapter.ts`) and Rust atomic boundary (`bridge.rs::commit_staged_wallet_provision`, `app_protection.rs::authorize_provision`).
+
+### 4. Honest Hardware & Batch Status
+- **Batch 1 L5**: **17** `PENDING_HARDWARE` / **2** `N/A`
+- **Batch 2 L5**: **25** `PENDING_HARDWARE` / **5** `N/A` (3 pure-type + `B23` + `B25`)
+- **`C...` contract watch-only**: still deferred (`vendor/` untouched).
 - **Batch 3 (`features/onboarding`)**: NOT started.

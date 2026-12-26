@@ -1,3 +1,4 @@
+import { securityCodeError } from "../core/securityPolicy";
 import { QrScannerSheet } from "../ui/QrScannerSheet";
 import { nshAccountId } from "../state/security/nshSecurityPorts";
 import { Scroll, Text, View, cleanup, effect, lifecycle, signal, untracked } from "nsh";
@@ -46,6 +47,8 @@ import {
 
 import { AppPassphraseFields, createAppPassphraseFields } from "../ui/AppPassphraseFields";
 import { GeneratedWalletBackup } from "./GeneratedWalletBackup";
+import { AddAccountScreen as RefAddAccountScreen } from "../core/ref/features/accounts/AddAccountScreen";
+import { getExistingWalletProvisioningDependencies, getLastCommittedExistingWalletKey, retrySelectCommittedWallet } from "../state/wallet";
 
 type AddMethod = "create" | "derive" | "phrase" | "import" | "watch" | null;
 
@@ -81,6 +84,22 @@ export function OnboardingScreen(props: {
   onBack?: () => void;
   onDone?: () => void;
 }) {
+  if (!props.embedded && wallets().length > 0) {
+    const deps = getExistingWalletProvisioningDependencies();
+    return (
+      <RefAddAccountScreen
+        dependencies={deps}
+        onAccountPersisted={() => undefined}
+        onWatchOnlyComplete={() => props.onDone?.()}
+        onCreatedAccountReady={async (accountId) => {
+          const ok = (await retrySelectCommittedWallet(accountId)) || (getLastCommittedExistingWalletKey() !== null && (await retrySelectCommittedWallet(getLastCommittedExistingWalletKey()!)));
+          if (!ok) throw securityCodeError("account-selection-failed");
+          props.onDone?.();
+        }}
+        onCancel={() => props.onBack?.()}
+      />
+    );
+  }
   const method = signal<AddMethod>(null);
   const importScan = signal<"phrase" | "import" | null>(null);
   const invalidScan = signal<"phrase" | "import" | null>(null);

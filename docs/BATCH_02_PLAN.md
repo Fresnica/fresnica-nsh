@@ -35,12 +35,12 @@
   - `AccountSignerRepository.ts`, `types.ts`, `signer/types.ts` (3 pure-type)
   - `accountImportFormat.ts`, `accountOrder.ts`, `accountVisibility.ts`, `createNetworkAccountRepository.ts`, `isAccountReadOnly.ts`, `newMnemonicLength.ts`, `pendingMnemonicDraft.ts`, `renameAccount.ts`, `walletInvariants.ts` (9 core)
   - `deleteLocalAccount.ts`, `provisionAccount.ts`, `watchOnlyConversion.ts`, `deriveExistingWalletAccount.ts`, `existingWalletProtection.ts`, `importExistingWalletAccount.ts` (6 live-wired orchestration modules over Rust atomic boundaries)
-- **4 `ADAPTED`** (import-only / minimal host adaptation; bodies preserved):
+- **10 `ADAPTED`** (4 style/badge/helper + 6 minimal-adapted upstream TSX screens/components):
   - `src/features/accounts/AccountPickerSheet.styles.ts` (2 import edits)
   - `src/features/accounts/styles.ts` (3 import edits)
   - `src/features/accounts/PendingBackupBadge.tsx` (host/theme/i18n imports only)
   - `src/features/accounts/discreetAccountLabel.ts` (2 import edits; `Pick<AccountRecord, 'label' | 'address'>` restored)
-- **6 `PORTED`** (UI screens/components with NSH host bindings):
+- *(6 TSX files promoted from `PORTED` to `ADAPTED` in Round 5 via `src/core/ref/features/accounts/*.tsx`)*:
   - `src/features/accounts/AccountDetailsScreen.tsx`
   - `src/features/accounts/AccountPickerSheet.tsx`
   - `src/features/accounts/AccountsScreen.tsx`

@@ -584,3 +584,130 @@ test("Batch2 R4 (B10/B20): Rust native proof origin matrix and HD index bounds",
     }),
   ).toBe(false);
 });
+
+test("Batch2 R5 (§1): unified accountCommitContract — preserved staged handle, uncertain marker, redb cleanup persistence, and honest physical slot block", async () => {
+  const b = new FresnicaBridge();
+
+  // 1. Wrong 3-word proof preserves Rust staged_handle so retry with right 3 words succeeds!
+  const gen = JSON.parse(b.prepareGeneratedMnemonic("testnet", "english", 128, "", 0, PASS)) as {
+    signer: { signerPublicKey: string; envelopeJson: string };
+    mnemonic: string;
+  };
+  await yieldMacrotask();
+  const words = gen.mnemonic.trim().split(/\s+/u);
+  let mismatchMsg = "";
+  try {
+    b.commitStagedWalletProvision(
+      "testnet",
+      gen.signer.envelopeJson,
+      gen.signer.signerPublicKey,
+      "RetryProof",
+      "confirmed",
+      "",
+      "",
+      JSON.stringify([[0, "not-matching"], [4, words[4]], [11, words[11]]]),
+    );
+  } catch (e) {
+    mismatchMsg = String(e);
+  }
+  expect(mismatchMsg).toContain("mnemonic-backup-mismatch");
+  const savedAfterRetry = JSON.parse(
+    b.commitStagedWalletProvision(
+      "testnet",
+      gen.signer.envelopeJson,
+      gen.signer.signerPublicKey,
+      "RetryProof",
+      "confirmed",
+      "",
+      "",
+      JSON.stringify([[0, words[0]], [4, words[4]], [11, words[11]]]),
+    ),
+  ) as { address: string };
+  expect(savedAfterRetry.address).toBe(gen.signer.signerPublicKey);
+
+  // 2. Durable redb pending cleanup queue roundtrip & hydrate
+  const mkWallet = (overrides: Partial<WalletSummary>): WalletSummary => ({
+    name: "W1",
+    label: "Main",
+    address: WATCH_ONLY_ADDR,
+    network: "mainnet",
+    protected: true,
+    walletType: "mnemonic",
+    backupPending: false,
+    ...overrides,
+  });
+  let walletsState: WalletSummary[] = [mkWallet({ name: "UncertainTarget" })];
+  const rollbacks: string[] = [];
+  let slotPresent = true;
+  let revokeSucceeds = false;
+  const mockBridge = {
+    getPendingAccountCleanups: () => b.getPendingAccountCleanups(),
+    setPendingAccountCleanups: (j: string) => b.setPendingAccountCleanups(j),
+    systemAuthSlotId: () => "slot-1",
+    verifyProtectedSignerPassphrase: () => true,
+    listPendingTransactions: () => "[]",
+    removeWalletChecked: () => "{unparseable-native-receipt",
+    detachWalletSignerChecked: () => JSON.stringify({ wallet: { ...walletsState[0]!, protected: false, walletType: "watch-only" }, detached: true }),
+    clearContractAssetsPartition: () => 0,
+    listDappGrants: () => "[]",
+    revokeDappOrigin: () => undefined,
+  };
+  const ctrl = createAccountOperationsController({
+    getBridge: () => mockBridge as unknown as ReturnType<typeof getBridge>,
+    getNetwork: () => "mainnet",
+    getWallets: () => walletsState,
+    getWalletOrder: () => walletsState.map((x) => x.name),
+    commitWalletOrder: () => undefined,
+    getScopeEpoch: () => 1,
+    getAuthGeneration: () => 1,
+    isProtectionExclusiveBlocked: () => false,
+    runProtectionExclusive: async (work) => work(),
+    clearDeferredBackupFor: () => undefined,
+    hasPhysicalBiometricSlot: async () => slotPresent,
+    revokeSingleWalletSignerInsideExclusive: async () => {
+      if (revokeSucceeds) { slotPresent = false; return true; }
+      return false;
+    },
+    stageAccountMutationRevocation: (name) => ({ token: `stg-${name}` }) as never,
+    rollbackAccountMutationRevocation: (st) => { rollbacks.push((st as unknown as { token: string }).token); },
+    reconcilePendingBiometricRevocations: async () => [],
+    onAccountRenamed: () => undefined,
+    onAccountVisibilityChanged: () => undefined,
+    onAccountDeletedCommitted: () => undefined,
+    onAccountDetached: () => undefined,
+    onReloadState: () => undefined,
+    onHdDerived: () => undefined,
+  });
+
+  // Uncertain commit outcome -> NEVER roll back AND persists durable marker to redb
+  let uncertainErr = "";
+  try {
+    ctrl.deleteAccountChecked({ name: "UncertainTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  } catch (e) {
+    uncertainErr = String(e);
+  }
+  expect(uncertainErr).toContain("account-commit-outcome-uncertain");
+  expect(rollbacks.length).toBe(0);
+  const persisted = JSON.parse(b.getPendingAccountCleanups()) as string[];
+  expect(persisted.some((x) => x.includes("uncertain:"))).toBe(true);
+
+  // Hydrate loads persisted entries on fresh controller
+  const hydrated = ctrl.hydratePendingCleanups();
+  expect(hydrated.some((x) => x.includes("uncertain:"))).toBe(true);
+
+  // 3. Honest physical hasPhysicalBiometricSlot blocks detach when physical slot deletion fails!
+  const prep = ctrl.prepareConvertAccountToWatchOnly({ name: "UncertainTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  let cleanupBlockedErr = "";
+  try {
+    await prep.execute({ passcode: PASS, backupAcknowledged: true, signal: new AbortController().signal });
+  } catch (e) {
+    cleanupBlockedErr = String(e);
+  }
+  expect(cleanupBlockedErr).toContain("watch-only-conversion-native-cleanup");
+
+  // Once physical slot deletion succeeds, detach commits cleanly
+  revokeSucceeds = true;
+  const prepOk = ctrl.prepareConvertAccountToWatchOnly({ name: "UncertainTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  const convRes = await prepOk.execute({ passcode: PASS, backupAcknowledged: true, signal: new AbortController().signal });
+  expect(convRes.committed).toBe(true);
+});

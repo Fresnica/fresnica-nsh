@@ -1,4 +1,4 @@
-import { platform, type ImageStyle, type TextStyle, type ViewStyle } from "nsh";
+import { effect, lifecycle, platform, signal, type ImageStyle, type TextStyle, type ViewStyle } from "nsh";
 import { appTheme } from "../state/wallet";
 import { locale, t, tPlural } from "../i18n";
 import type { FresnicaAppTheme } from "./theme";
@@ -35,6 +35,120 @@ export const StyleSheet = {
     return styles;
   },
 };
+
+// --- AccessibilityInfo adapter (with deterministic test listener hook) ---
+type AnnounceListener = (message: string) => void;
+let announceListener: AnnounceListener | null = null;
+const recentAnnouncements: string[] = [];
+
+export function setAccessibilityAnnouncementListener(listener: AnnounceListener | null): void {
+  announceListener = listener;
+}
+
+export function getRecentAccessibilityAnnouncements(): readonly string[] {
+  return [...recentAnnouncements];
+}
+
+export function clearRecentAccessibilityAnnouncements(): void {
+  recentAnnouncements.length = 0;
+}
+
+export const AccessibilityInfo = {
+  announceForAccessibility(message: string): void {
+    recentAnnouncements.push(message);
+    if (recentAnnouncements.length > 64) recentAnnouncements.shift();
+    announceListener?.(message);
+  },
+};
+
+// --- FeedbackContext adapter ---
+let feedbackHandler: (() => void) | null = null;
+export function setFeedbackHandler(fn: (() => void) | null): void {
+  feedbackHandler = fn;
+}
+export function triggerFeedback(): void {
+  try {
+    feedbackHandler?.();
+  } catch {
+    // non-fatal when haptics unavailable
+  }
+}
+
+// --- AppState adapter backed by NSH lifecycle() ---
+export type AppStateStatus = "active" | "background" | "inactive";
+let testAppStateOverride: AppStateStatus | null = null;
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+
+export function setAppStateForTest(state: AppStateStatus | null): void {
+  testAppStateOverride = state;
+  if (state !== null) {
+    for (const cb of [...appStateListeners]) cb(state);
+  }
+}
+
+export const AppState = {
+  get currentState(): AppStateStatus {
+    if (testAppStateOverride !== null) return testAppStateOverride;
+    const raw = lifecycle();
+    if (raw === "background") return "background";
+    if (raw === "inactive") return "inactive";
+    return "active";
+  },
+  addEventListener(event: "change", cb: (state: AppStateStatus) => void): { remove(): void } {
+    if (event !== "change") return { remove() {} };
+    appStateListeners.add(cb);
+    let last = AppState.currentState;
+    let disposed = false;
+    try {
+      effect(() => {
+        const cur = testAppStateOverride !== null ? testAppStateOverride : (lifecycle() as AppStateStatus);
+        if (!disposed && cur !== last) {
+          last = cur;
+          cb(cur);
+        }
+      });
+    } catch {
+      // Called outside reactive owner; still responds to setAppStateForTest
+    }
+    return {
+      remove() {
+        disposed = true;
+        appStateListeners.delete(cb);
+      },
+    };
+  },
+};
+
+// --- PassphraseInputHandle & useReviewAuthorization (upstream-matching symbol tickets) ---
+export interface PassphraseInputHandle {
+  read(): string;
+  consume(): string;
+  clear(notify?: boolean): void;
+}
+
+export interface RefHolder<T> {
+  current: T | null;
+}
+
+export function createReviewAuthorization(
+  inputRef: RefHolder<PassphraseInputHandle>,
+  onPresenceChange: (present: boolean) => void,
+) {
+  const ticket = signal<symbol | undefined>(undefined);
+  const open = () => {
+    const next = Symbol("review-auth");
+    ticket.set(next);
+    return next;
+  };
+  const clear = () => {
+    ticket.set(undefined);
+    inputRef.current?.clear(false);
+    onPresenceChange(false);
+  };
+  const owns = (candidate: symbol | undefined): boolean =>
+    candidate !== undefined && ticket() === candidate;
+  return { ticket, open, clear, owns };
+}
 
 export function useAppTheme(): FresnicaAppTheme {
   return appTheme();

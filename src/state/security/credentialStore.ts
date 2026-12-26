@@ -740,6 +740,33 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     }
   }
 
+  async function hasPhysicalBiometricSlot(walletName: string): Promise<boolean> {
+    if (!walletName) return false;
+    const store = getSecureStore();
+    const keys = [
+      sysAuthKeyName(walletName),
+      sysAuthReceiptName(walletName),
+      legacySysAuthKeyName("mainnet", walletName),
+      legacySysAuthKeyName("testnet", walletName),
+    ];
+    for (const key of keys) {
+      try {
+        if (await store.containsKey({ key })) return true;
+      } catch {
+        // Fail closed when secure store cannot confirm absence.
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function revokeSingleWalletSignerInsideExclusive(walletName: string): Promise<boolean> {
+    if (!walletName) return true;
+    await revokeTargetsDurableUnlocked([walletName]);
+    await refreshBiometricEnrollments();
+    return !(await hasPhysicalBiometricSlot(walletName));
+  }
+
   return {
     biometricTxSigningEnabled,
     biometricsAvailable,
@@ -765,5 +792,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     renewEnrolledAfterRotation,
     stageAccountMutationRevocation,
     rollbackAccountMutationRevocation,
+    hasPhysicalBiometricSlot,
+    revokeSingleWalletSignerInsideExclusive,
   };
 }

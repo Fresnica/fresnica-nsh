@@ -1,6 +1,9 @@
+import { securityCodeError } from "../core/securityPolicy";
 import { createStyles as createSecurityStyles } from "../core/ref/features/security/SecuritySettingsScreen.styles";
 import { createStyles as createRecoveryStyles } from "../core/ref/features/security/RecoveryManagement/styles";
-import { createStyles as createAccountStyles } from "../core/ref/features/accounts/styles";
+import { AccountsScreen as RefAccountsScreen } from "../core/ref/features/accounts/AccountsScreen";
+import { nshAccountId } from "../state/security/nshSecurityPorts";
+import type { AccountRecord } from "../core/ref/capabilities/account/types";
 import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
 import { useThemedStyles } from "../ui/refHostAdapter";
 import { computeAccountDisplayDisambiguation } from "../features/accounts/AccountPickerSheet";
@@ -259,114 +262,66 @@ export function SettingsHomeScreen() {
 }
 
 export function AccountsSettingsPage() {
-  const acctStyles = useThemedStyles(createAccountStyles);
-  const showHidden = signal(false);
-  const sorting = signal(false);
-  const sortError = signal(false);
-  const shownList = () => (sorting() ? wallets() : visibleWallets());
-  const movingId = signal<string | null>(null);
-  const addressCollisions = () => computeAccountDisplayDisambiguation(shownList());
-  const isFullAddress = (w: import("../types").WalletSummary) => addressCollisions().has(w.address);
-  const move = (w: import("../types").WalletSummary, direction: -1 | 1) => {
-    if (movingId() !== null) return;
-    movingId.set(walletIdentity(w));
-    sortError.set(false);
-    try { moveWallet(w.name, w.address, direction); } catch { sortError.set(true); } finally { movingId.set(null); }
+  const mapRecord = (w: import("../types").WalletSummary, idx: number): AccountRecord => ({
+    id: nshAccountId(w),
+    address: w.address,
+    identityKind: w.address.startsWith("C") ? "contract" : "classic",
+    networkId: w.network === "testnet" ? "stellar-testnet" : "stellar-mainnet",
+    label: walletDisplayName(w),
+    sortOrder: idx,
+    hidden: Boolean(w.hidden),
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  });
+  const byId = () => {
+    const map = new Map<string, import("../types").WalletSummary>();
+    for (const w of wallets()) map.set(nshAccountId(w), w);
+    return map;
   };
   const inspect = (w: import("../types").WalletSummary) => {
     inspectedWalletName.set({ name: w.name, address: w.address, network: w.network });
     settingsStack.push("account-details");
   };
   return (
-    <SettingsPageShell
-      title={t("settings.accounts")}
-      trailing={
-        <View style={{ flexDirection: "row", gap: 8 }}>
-        <IconButton icon="arrowDownUp" accessibilityLabel={t(sorting() ? "accounts.sort.done" : "accounts.sort.open")} onPress={() => { sorting.set(!sorting()); sortError.set(false); }} />
-        <IconButton
-          icon="plus"
-          accessibilityLabel={t("home.addWallet")}
-          onPress={() => settingsStack.push("add-account")}
-        />
-        </View>
+    <If
+      when={wallets().length > 0}
+      else={
+        <SettingsPageShell
+          title={t("settings.accounts")}
+          trailing={
+            <IconButton
+              icon="plus"
+              accessibilityLabel={t("home.addWallet")}
+              onPress={() => settingsStack.push("add-account")}
+            />
+          }
+        >
+          <StateView icon="wallet" title={t("settings.noAccountsTitle")} message={t("settings.noAccountsMsg")} />
+        </SettingsPageShell>
       }
     >
-      <If
-        when={wallets().length > 0}
-        else={<StateView icon="wallet" title={t("settings.noAccountsTitle")} message={t("settings.noAccountsMsg")} />}
-      >
-        <View style={{ gap: 14 }}>
-          <If when={sorting() ? wallets().length > 0 : visibleWallets().length > 0}>
-            <View style={{ gap: 10 }}>
-              <Each of={sorting() ? wallets() : visibleWallets()} key={(w) => JSON.stringify([w.name,w.address])}>
-                {(w) => (
-                  <View style={[acctStyles.accountCard, w().hidden ? acctStyles.accountCardHidden : undefined]}>
-                    <Button
-                      accessibilityLabel={walletDisplayName(w())}
-                      onPress={() => {
-                        if (!sorting()) inspect(w());
-                      }}
-                      style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12 }}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <AccountIdentity address={w().address} name={walletDisplayName(w())} fullAddress={isFullAddress(w())} avatarSize={38}
-                          nameAccessory={<View style={acctStyles.badges}>
-                            <If when={w().hidden}><View style={acctStyles.hiddenBadge}><Text style={acctStyles.hiddenBadgeText}>{t("account.hidden")}</Text></View></If>
-                            <If when={isWalletReadOnly(w())}><View style={acctStyles.accessBadge}><Text style={acctStyles.accessBadgeText}>{t("common.readOnly")}</Text></View></If>
-                            <If when={isWalletBackupDeferred(w())}><PendingBackupBadge /></If>
-                          </View>}
-                        />
-                      </View>
-                      <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
-                    </Button>
-                    <If when={!isWalletBackupDeferred(w())}>
-                      <CopyAddressButton iconOnly address={w().address} />
-                    </If>
-                    <If when={sorting()}>
-                      <View style={acctStyles.sortControls}>
-                        <IconButton icon="chevronUp" accessibilityLabel={t("accounts.sort.moveUp")}
-                          disabled={movingId() !== null || !wallets()[0] || walletIdentity(wallets()[0]) === walletIdentity(w())} onPress={() => move(w(), -1)} />
-                        <IconButton icon="chevronDown" accessibilityLabel={t("accounts.sort.moveDown")}
-                          disabled={movingId() !== null || !wallets()[wallets().length-1] || walletIdentity(wallets()[wallets().length-1]) === walletIdentity(w())} onPress={() => move(w(), 1)} />
-                      </View>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-
-          <If when={sortError()}><Text style={acctStyles.sortError}>{t("accounts.sort.error")}</Text></If>
-          <If when={!sorting() && hiddenWallets().length > 0}>
-            <View style={{ gap: 8 }}>
-              <FresnicaButton
-                label={`${t("account.hiddenSection")} (${hiddenWallets().length})`}
-                variant="secondary"
-                icon={showHidden() ? "eyeOff" : "eye"}
-                onPress={() => showHidden.set(!showHidden())}
-              />
-              <If when={showHidden()}>
-                <GroupedCard>
-                  <Each of={hiddenWallets()} key={(w) => `hidden:${walletIdentity(w)}`}>
-                    {(w) => (
-                      <ListRow
-                        leading={<AccountAvatar address={w().address} size={38} />}
-                        title={walletDisplayName(w())}
-                        subtitle={`${shortAddress(w().address)} · ${t("account.hidden")}`}
-                        navigation={true}
-                        onPress={() => {
-                          inspect(w());
-                        }}
-                      />
-                    )}
-                  </Each>
-                </GroupedCard>
-              </If>
-            </View>
-          </If>
-        </View>
-      </If>
-    </SettingsPageShell>
+      <RefAccountsScreen
+        accounts={wallets().map(mapRecord)}
+        active={true}
+        deferredBackupAccountIds={wallets().filter((w) => isWalletBackupDeferred(w)).map((w) => nshAccountId(w))}
+        isWatchOnlyAccount={(accountId) => {
+          const w = byId().get(accountId);
+          return !w || !w.protected;
+        }}
+        onAddAccount={() => settingsStack.push("add-account")}
+        onOpenAccount={(accountId) => {
+          const w = byId().get(accountId);
+          if (w) inspect(w);
+        }}
+        onMoveAccount={(accountId, direction) => {
+          const w = byId().get(accountId);
+          if (!w) throw securityCodeError("account-not-found");
+          moveWallet(w.name, w.address, direction === "up" ? -1 : 1);
+        }}
+        copyPublicText={async (text) => { await Clipboard.writeText(text); }}
+        onBack={() => settingsStack.pop()}
+      />
+    </If>
   );
 }
 

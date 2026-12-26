@@ -186,10 +186,10 @@ test("4. Account Details Sheet menus reveal backup, reprotect passcode, and deta
   await app.press("Settings");
   await app.press("Accounts");
   await app.press("Lifecycle Wallet");
-  await app.press("Convert to watch-only");
-  await app.press("I have a backup I can use to restore this account.");
-  await app.type("Passcode", "pass-2222");
-  await app.press("Convert to watch-only >> nth=1");
+  await app.press("Convert to read-only");
+  await app.press("☐ I have a backup I can use to restore this account.");
+  await app.type("Current App Passphrase", "pass-2222");
+  await app.press("Convert to read-only >> nth=1");
   expect(app.texts().join("\n")).toContain("Read-only");
 });
 
@@ -354,8 +354,7 @@ test("10. Activity filters Sheet and Account Picker Sheet operate cleanly", asyn
   await app.press("Add watch-only account");
 
   await app.press("Switch");
-  expect(app.texts().join("\n")).toContain("Select Wallet");
-  expect(app.texts().join("\n")).toContain("Select Wallet");
+  expect(app.texts().join("\n")).toContain("Select account");
   await app.press("Dismiss");
 
   await app.press("Activity");
@@ -416,12 +415,13 @@ test("12. HD sub-account derivation via Account Details Sheet derives index=1 wa
   await app.press("Settings");
   await app.press("Accounts");
   await app.press("Add account");
-  await app.press("Derive from existing wallet");
+  await app.press("Derive from recovery phrase");
   await app.press("RootHD");
-  await app.type("Wallet name", "SubHD1");
+  await app.type("Account label", "SubHD1");
+  await app.press("Derive account");
   await app.type("Current App Passphrase", "hdpass-9");
-  await app.press("Derive from existing wallet");
-  expect(app.texts().join("\n")).toContain("Derived HD wallet SubHD1");
+  await app.press("Confirm");
+  await app.press("Accounts");
   expect(app.texts().join("\n")).toContain("SubHD1");
 });
 
@@ -646,7 +646,7 @@ test("19. Defer backup shows reminder and masked FieldInput exposes Show/Hide to
 
   await app.press("Open Account Details");
   expect(app.texts().join("\n")).toContain("Complete backup");
-  expect(app.accessibility("label:Remove from device")?.disabled).toBe(true);
+  expect(app.accessibility("label:Delete from this device")?.disabled).toBe(true);
   expect(app.texts().join("\n")).toContain("Verify this account’s backup before removing it.");
   await app.press("Complete backup");
   await app.type("Passcode", "incorrect-fixture");
@@ -815,9 +815,10 @@ test("23. Account Details supports renaming display label and hiding/unhiding ac
   await app.press("Settings");
   await app.press("Accounts");
   await app.press("OrigName");
-  await app.press("Rename");
-  await app.type("Wallet name", "Everyday Wallet");
-  await app.press("Save");
+  await app.press("Edit label");
+  await app.clear("Account label");
+  await app.type("Account label", "Everyday Wallet");
+  await app.press("Save label");
   expect(app.texts().join("\n")).toContain("Everyday Wallet");
 
   expect(app.texts().join("\n")).toContain("The last visible account cannot be hidden.");
@@ -825,17 +826,16 @@ test("23. Account Details supports renaming display label and hiding/unhiding ac
   expect(app.texts().join("\n")).toContain("The last visible account cannot be hidden.");
   await app.press("Back");
   await app.press("Add account");
-  await app.press("Watch an address");
+  await app.press("Watch-only account");
   await app.type("Account label", "Second visible");
-  await app.type("Public address (G...)", CONTACT_ADDRESS);
+  await app.type("Stellar address", CONTACT_ADDRESS);
   await app.press("Add watch-only account");
   await app.press("Accounts");
   await app.press("Everyday Wallet");
   await app.press("Hide account");
   expect(app.texts().join("\n")).toContain("Hidden");
   await app.press("Back");
-  expect(app.texts().join("\n")).toContain("Hidden accounts (1)");
-  await app.press("Hidden accounts (1)");
+  expect(app.texts().join("\n")).toContain("Hidden");
   expect(app.texts().join("\n")).toContain("Everyday Wallet");
 });
 
