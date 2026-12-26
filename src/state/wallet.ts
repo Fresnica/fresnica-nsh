@@ -20,10 +20,10 @@ import { nodeReadError } from "../core/ledgerRead/nativeAccountEffects";
 import type { SubmissionAccount, SubmissionJournalTransport } from "../core/submission/bindSubmissionRecovery";
 import { decodeJournal, blockingSubmission, journalRow, type SubmissionJournalRow } from "../core/submission/journal";
 import type { LedgerObservation } from "../core/submission/startPostSubmitReadConvergence";
-import { authorizeAccountProtection } from "../core/ref/capabilities/application-security/authorizeAccountProtection";
 import { assertNewProtectionPassphrase } from "../core/ref/capabilities/application-security/newPassphrasePolicy";
 import {
-  recoverySigners,
+  recoverySigners as refRecoverySigners,
+  revealRecoveryMaterial as refRevealRecoveryMaterial,
   signerInventory,
 } from "../core/ref/capabilities/application-security/recoveryManagement";
 import {
@@ -174,6 +174,7 @@ const screenCapture = createScreenCaptureController({
   setErrorBanner: (msg) => errorBanner.set(msg),
 });
 
+let readAuthGeneration = () => 0;
 const sessionSecurity = createSessionSecurityController({
   getBridge,
   getOpenBridge: () => _bridge,
@@ -182,6 +183,8 @@ const sessionSecurity = createSessionSecurityController({
   getNetwork: () => network(),
   getSelectedWallet: () => selectedWallet(),
   getLifecycle: () => lifecycle(),
+  getScopeEpoch: () => scopeEpoch,
+  getAuthGeneration: () => readAuthGeneration(),
   savePrefsStrict: () => savePrefsStrict(),
   writePrefsStrict: () => writePrefsStrict(),
   setErrorBanner: (msg) => errorBanner.set(msg),
@@ -222,6 +225,7 @@ const credentialStore = createCredentialStoreController({
   setStatusBanner: (msg) => statusBanner.set(msg),
   logEvent,
 });
+readAuthGeneration = () => credentialStore.getAuthGeneration();
 
 export type { ScreenCaptureWindowState };
 export { protectionErrorText };
@@ -258,6 +262,9 @@ export const {
 const nshSecurityRepo = createNshAccountSignerRepository({
   getWallets: () => wallets(),
   getNetwork: () => network(),
+  getBridge,
+  getScopeEpoch: () => scopeEpoch,
+  getAuthGeneration: () => credentialStore.getAuthGeneration(),
 });
 const nshSecuritySdk = createNshSecuritySdkPort({
   getBridge,
@@ -268,31 +275,12 @@ const nshSecuritySdk = createNshSecuritySdkPort({
   isWalletEnrolled: (walletName) => isWalletBiometricEnrolled(walletName),
 });
 
-export function authorizeAccountProtectionAsync(
-  appPassphrase: string,
-  confirmAppPassphrase?: string,
-  shortPassphraseRiskAccepted = false,
-): Promise<void> {
-  return authorizeAccountProtection(
-    { sdk: nshSecuritySdk, repository: nshSecurityRepo },
-    appPassphrase,
-    confirmAppPassphrase,
-    shortPassphraseRiskAccepted,
-  );
-}
-
-export function eligibleRecoverySigners(target?: WalletTarget) {
-  const w = managedWallet(target);
-  return recoverySigners(nshSecurityRepo, nshAccountId(w));
-}
-
 export const {
   biometricTxSigningEnabled,
   biometricsAvailable,
   biometricEnrolledNames,
   pendingBiometricRevocations,
   setSecureStoreForTest,
-  getSystemAuthStatus,
   refreshBiometricsCapability,
   refreshBiometricEnrollments,
   isWalletBiometricEnrolled,
@@ -1813,6 +1801,48 @@ export function revealWalletBackup(passcode: string, target?: WalletTarget): Rev
   ) as RevealedBackup;
 }
 
+export function canRevealRecoveryMaterial(target?: WalletTarget | null): boolean {
+  const w = target ? exactWallet(wallets(), target, network()) : selectedWallet();
+  if (!w) return false;
+  return refRecoverySigners(nshSecurityRepo, nshAccountId(w)).length > 0;
+}
+
+export async function revealWalletBackupVerified(
+  passcode: string,
+  target: WalletTarget,
+  signal: AbortSignal,
+  assertCurrent: () => void,
+): Promise<RevealedBackup> {
+  const w = managedWallet(target);
+  if (!w) throw new Error(t("wallet.errNoWallet"));
+  const accountId = nshAccountId(w);
+  const material = await refRevealRecoveryMaterial(
+    {
+      sdk: nshSecuritySdk,
+      repository: {
+        ...nshSecurityRepo,
+        replaceProtection: () => {
+          throw securityCodeError("nsh-native-repository-readonly");
+        },
+      },
+      hasUnresolvedSubmission: () => false,
+      assertCurrent,
+      now: () => new Date(),
+    },
+    { accountId, signerId: accountId, passphrase: passcode, signal },
+  );
+  if (material.kind === "secret") {
+    return { kind: "secret", secret: material.secret };
+  }
+  return {
+    kind: "mnemonic",
+    mnemonic: material.mnemonic,
+    ...(material.mnemonicPassphrase ? { mnemonicPassphrase: material.mnemonicPassphrase } : {}),
+    ...(material.index !== undefined ? { index: material.index } : {}),
+    ...(material.language ? { language: material.language } : {}),
+  };
+}
+
 export interface PassphraseRotationResult {
   readonly passphraseCommitted: boolean;
   readonly biometricRenewalStatus: "complete" | "partial-recovery-required" | "not-applicable";
@@ -1835,7 +1865,12 @@ async function changeProtection(
     throw new Error(t("recovery.changeError"));
   }
   const inventory = wallets().filter(w => w.protected);
-  const expectedInventory = signerInventory(nshSecurityRepo.listSigners());
+  // Compare signer identity & slot fingerprint (envelopeJson), NOT biometric authGeneration
+  // (a concurrent global biometric disable bumps authGeneration; renewalLease safely skips renewal
+  // while passphrase rotation itself must still proceed).
+  const rotationSignerInventory = () =>
+    signerInventory(nshSecurityRepo.listSigners().map(({ envelopeRevision: _rev, ...signer }) => signer));
+  const expectedInventory = rotationSignerInventory();
   const renewalLease = credentialStore.captureRotationRenewalLease(inventory);
   const net = network();
   const initialEpoch = scopeEpoch;
@@ -1848,7 +1883,7 @@ async function changeProtection(
     await credentialStore.prepareLegacyReceiptsBeforeRotation(renewalLease, inventory, net);
     // The async storage step must not authorize a different session.
     if (network() !== net || scopeEpoch !== initialEpoch || lifecycle() !== "active" || appLocked() ||
-        signerInventory(nshSecurityRepo.listSigners()) !== expectedInventory) {
+        rotationSignerInventory() !== expectedInventory) {
       throw new Error(t("recovery.changeError"));
     }
     const ok = typeof current === "string"

@@ -4,7 +4,6 @@ import type { LocalAuth } from "nsh-biometrics";
 import {
   createSecuritySettings,
   DEFAULT_SECURITY_PREFERENCES,
-  validateSecurityPreferences,
 } from "../../core/ref/capabilities/application-security/securitySettings";
 import {
   protectedSignerVerificationIdentity as refProtectedSignerVerificationIdentity,
@@ -77,6 +76,8 @@ export interface SessionSecurityControllerDeps {
   readonly getNetwork: () => NetworkId;
   readonly getSelectedWallet: () => WalletSummary | null;
   readonly getLifecycle: () => string;
+  readonly getScopeEpoch?: () => number;
+  readonly getAuthGeneration?: () => number;
   readonly savePrefsStrict: () => Promise<void>;
   readonly writePrefsStrict?: () => void;
   readonly setErrorBanner: (msg: string | null) => void;
@@ -100,6 +101,9 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   const nshRepo = createNshAccountSignerRepository({
     getWallets: deps.getWallets,
     getNetwork: deps.getNetwork,
+    getBridge: deps.getBridge,
+    getScopeEpoch: deps.getScopeEpoch,
+    getAuthGeneration: deps.getAuthGeneration,
   });
   const nshSdk = createNshSecuritySdkPort({
     getBridge: deps.getBridge,
@@ -109,7 +113,6 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   });
   const deviceAuthPort = createNshSessionAuthenticationPort(deps.getLocalAuth);
 
-  let settingsBusy = false;
   const makeSecuritySettings = () =>
     createSecuritySettings({
       sdk: nshSdk,
@@ -244,29 +247,19 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   }
 
   async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
-    validateSecurityPreferences({
-      ...DEFAULT_SECURITY_PREFERENCES,
-      biometricUnlock: biometricAppUnlockEnabled(),
-      backgroundTimeoutMs: seconds * 1000,
-    });
-    const prev = autoLockTimeoutSec();
-    autoLockTimeoutSec.set(seconds);
+    const controller = new AbortController();
     try {
-      await deps.savePrefsStrict();
-    } catch (err) {
-      autoLockTimeoutSec.set(prev);
-      throw err;
+      await securitySettings.updatePreference(
+        { backgroundTimeoutMs: (seconds * 1000) as 0 | 30000 | 60000 | 300000 },
+        controller.signal,
+      );
+    } finally {
+      controller.abort();
     }
   }
 
   async function setBiometricAppUnlockEnabled(next: boolean): Promise<void> {
-    // Keep snapshot coherent with direct signal mutations when idle, while preserving
-    // verbatim securitySettings.ts busy/retired/auth/save semantics.
-    if (!settingsBusy && securitySettings.getSnapshot().biometricUnlock !== biometricAppUnlockEnabled()) {
-      securitySettings = makeSecuritySettings();
-    }
     const controller = new AbortController();
-    settingsBusy = true;
     try {
       await securitySettings.updatePreference(
         { biometricUnlock: next },
@@ -274,7 +267,6 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
         { reason: t("security.settings.biometric"), cancelLabel: t("common.cancel") },
       );
     } finally {
-      settingsBusy = false;
       controller.abort();
     }
   }

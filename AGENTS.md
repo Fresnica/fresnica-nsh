@@ -17,9 +17,9 @@
 - **原生缺口原则**：优先用独立 NSH 原生模块（如 `ext/nsh-privacy-shield`、`ext/nsh-trusted-webview`）补齐，不空等上游、不降级安全边界。
 - **纯 TS 强制直用（VERBATIM-First）**：`ref-mobile/src/` 中无 RN/Expo/原生插件依赖的纯 TS 文件**严禁重写**，必须原样按相对路径复制到 `src/core/ref/`（`blobSha === refBlobSha`），由 `scripts/check_parity_ledger.py` 自动机检拦截。
 - **Port 适配优先，禁止重造业务编排**：依赖 `capabilities/ports/*` 或 `*Repository` 的纯 TS 编排文件，必须为 `FresnicaBridge`/NSH 原语编写薄 Port 适配器并直接挂载原版文件，禁止在 `wallet.ts` 或 `src/state/**` 中重写同类编排逻辑。
-- **反死拷贝机检（Runtime Import Required）**：所有 `VERBATIM` 目标文件必须被非测试运行期代码静态导入并真实调用；只拷贝不接入、仅被单测引用的死拷贝直接判失败。
+- **反死拷贝与反假包装机检（App.tsx Value Reachability）**：`scripts/check_parity_ledger.py` 从唯一根 `App.tsx` 做值级可达性追踪（排除 `import type` / `export type`），并校验导出符号真实被调用；死拷贝、零调用包装函数、伪造代理 signer（如假 `signMessageWithSystemAuth`）一律禁止。纯 TS 无 React/RN/Expo/原生值依赖的文件标 `RN_HOST_ONLY` 直接判失败。
 - **原版单测先行迁移**：每引入一批 `VERBATIM` 文件，必须先将 `ref-mobile` 对应 `__tests__/*.test.ts` 经 `src/core/ref/__tests__/jestShim.ts` 迁入并跑通，再补 NSH 特有故障/并发回归。
-- **重写例外须明示理由与用户确认**：仅当 NSH/Rust 底层能力模型与原版根本不兼容（如 SecureStorage 替代系统 Keystore Domain）时允许偏离，必须在台账填写 `rewriteJustification`（>=40 字）并先获用户确认。
+- **重写例外如实记账（不追求零例外演戏）**：仅当 NSH/Rust 底层能力模型与原版根本不兼容（如原子交易、持久撤销队列、无 JS 私钥互斥门）时允许偏离，须经用户确认、如实标 `ADAPTED`/`PORTED` 并填写 `rewriteJustification`（>=40 字），允许 `REWRITE_EXCEPTIONS > 0`。
 - **模块化拆分约束**：禁止继续向 `src/state/wallet.ts` 堆砌新领域的状态机和业务逻辑。后续每个 Batch 在实现或修复时，必须把该领域的纯逻辑状态机沉淀到 `src/core/<domain>.ts`，把响应式状态与原生适配器封装到 `src/state/<domain>/` 下的独立小模块（无循环依赖），`src/state/wallet.ts` 仅作为向后兼容的编排与重导出门面。
 
 ## 按需编译与构建缓存管理

@@ -1,7 +1,7 @@
 import { exactWallet, type WalletTarget } from "../core/accountManagement";
 import { Image, Scroll, Text, View, computed, cleanup, effect, lifecycle, platform, signal } from "nsh";
 import { t } from "../i18n";
-import { recoveryExportText } from "../core/securityPolicy";
+import { recoveryExportText, securityCodeError } from "../core/securityPolicy";
 import { FresnicaQr } from "fresnica/native";
 import { MnemonicWordGrid } from "./GeneratedWalletBackup";
 import { activeTab, activatePrimaryTab, homeStack, inspectedWalletName, settingsStack } from "../state/navigation";
@@ -20,9 +20,10 @@ import {
   errorBanner,
   isWalletBackupDeferred,
   network,
+  canRevealRecoveryMaterial,
   removeSelectedWallet,
   renameWallet,
-  revealWalletBackup,
+  revealWalletBackupVerified,
   selectWallet,
   selectedWallet,
   setWalletHidden,
@@ -78,6 +79,8 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
 
   const revealOpen = signal(false);
   const revealPasscode = signal("");
+  const revealing = signal(false);
+  let revealAbort: AbortController | null = null;
   let materialInView: RevealedBackup | null = null;
   const revealed = signal(false);
   const recoveryQr = signal(false);
@@ -88,10 +91,12 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   let revealEpoch = -1;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let secretCopied = false;
-  const recoveryContextCurrent = () =>
-    lifecycle() === "active" && !appLocked() && !!targetWallet()?.protected &&
-    activeTab() === reviewTab && (reviewTab === "home" ? homeStack.routes() : settingsStack.routes()).at(-1) === "account-details" &&
-    revealEpoch === backupScreenEpoch();
+  const recoveryContextCurrent = () => {
+    const w = targetWallet();
+    return lifecycle() === "active" && !appLocked() && !!w && canRevealRecoveryMaterial(w) &&
+      activeTab() === reviewTab && (reviewTab === "home" ? homeStack.routes() : settingsStack.routes()).at(-1) === "account-details" &&
+      revealEpoch === backupScreenEpoch();
+  };
   const disclosureCurrent = () => {
     if (!revealOpen() || !recoveryContextCurrent()) return null;
     if (Date.now() >= revealDeadline() || performance.now() >= revealMonotonicDeadline()) return null;
@@ -99,6 +104,11 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   };
 
   const clearRecovery = () => {
+    if (revealAbort) {
+      revealAbort.abort();
+      revealAbort = null;
+    }
+    revealing.set(false);
     if (expiryTimer !== undefined) clearTimeout(expiryTimer);
     expiryTimer = undefined;
     revealDeadline.set(0);
@@ -161,15 +171,29 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
     }
   };
 
-  const handleReveal = () => {
+  const handleReveal = async () => {
     const w = targetWallet();
-    if (!w || !revealOpen() || !recoveryContextCurrent() || !revealPasscode()) return;
+    const passcode = revealPasscode();
+    if (!w || !revealOpen() || !recoveryContextCurrent() || !passcode || revealing()) return;
     sheetMsg.set(null);
+    if (revealAbort) revealAbort.abort();
+    const controller = new AbortController();
+    revealAbort = controller;
+    revealing.set(true);
     try {
-      const material = revealWalletBackup(revealPasscode(), w);
-      if (!recoveryContextCurrent() || !revealOpen() ||
+      const material = await revealWalletBackupVerified(
+        passcode,
+        w,
+        controller.signal,
+        () => {
+          if (!recoveryContextCurrent() || !revealOpen()) {
+            throw securityCodeError("recovery-context-changed");
+          }
+        },
+      );
+      if (revealAbort !== controller || controller.signal.aborted || !recoveryContextCurrent() || !revealOpen() ||
           !(material.kind === "mnemonic" ? material.mnemonic?.trim() : material.kind === "secret" && material.secret?.trim())) {
-        clearRecovery();
+        if (revealAbort === controller) clearRecovery();
         sheetMsg.set(t("recovery.error"));
         return;
       }
@@ -180,6 +204,11 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
       revealed.set(true);
       expiryTimer = setTimeout(() => clearRecovery(), 60_000);
     } catch (err) {
+      if (revealAbort === controller) {
+        revealAbort = null;
+        revealing.set(false);
+      }
+      if (controller.signal.aborted) return;
       revealPasscode.set("");
       const msg = String(err).toLowerCase();
       const wrongPass = msg.includes("passcode") || msg.includes("passphrase") || msg.includes("decrypt") || msg.includes("incorrect");
@@ -373,16 +402,18 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     }
                   >
                     <View style={{ gap: 8 }}>
-                      <FresnicaButton
-                        label={t("account.revealSecretKey")}
-                        variant="secondary"
-                        onPress={() => {
-                          sheetMsg.set(null);
-                          clearRecovery();
-                          revealEpoch = backupScreenEpoch();
-                          revealOpen.set(true);
-                        }}
-                      />
+                      <If when={canRevealRecoveryMaterial(w())}>
+                        <FresnicaButton
+                          label={t("account.revealSecretKey")}
+                          variant="secondary"
+                          onPress={() => {
+                            sheetMsg.set(null);
+                            clearRecovery();
+                            revealEpoch = backupScreenEpoch();
+                            revealOpen.set(true);
+                          }}
+                        />
+                      </If>
                       <FresnicaButton
                         label={t("account.convertWatchOnly")}
                         variant="secondary"
@@ -457,7 +488,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
               <View style={{ gap: 12 }}>
                 <FieldInput label={t("common.passcode")} placeholder="••••••" value={revealPasscode()} masked={true}
                   onChange={v => revealPasscode.set(v)} />
-                <FresnicaButton label={t("common.confirm")} disabled={!revealPasscode()} onPress={handleReveal} />
+                <FresnicaButton label={t("common.confirm")} disabled={!revealPasscode() || revealing()} onPress={() => { void handleReveal(); }} />
               </View>
             }>
               {() => (

@@ -161,7 +161,7 @@ test("Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microt
   let slot = "r6-slot-v1";
   const key = `fresnica:sysauth:v2:${name}`;
   const receipt = `fresnica:sysauth-receipt:v1:${name}`;
-  const w = { name, address: "r6-synthetic-address", network: "mainnet", protected: true } as WalletSummary;
+  const w = { name, address: "r6-synthetic-address", network: "mainnet", protected: true, walletType: "mnemonic" } as WalletSummary;
   const inventory = [w];
   const auth = {
     isDeviceSupported: async () => true,
@@ -290,7 +290,7 @@ test("Batch1 R6 (P2): reactive computed authorization and unavailable signals up
   const slot = "r6-reactive-slot";
   const key = `fresnica:sysauth:v2:${name}`;
   const receipt = `fresnica:sysauth-receipt:v1:${name}`;
-  const w = { name, address: "r6-reactive-addr", network: "mainnet", protected: true } as WalletSummary;
+  const w = { name, address: "r6-reactive-addr", network: "mainnet", protected: true, walletType: "mnemonic" } as WalletSummary;
   const inventory = [w];
   const auth = {
     isDeviceSupported: async () => true,

@@ -1185,7 +1185,10 @@ export function SecuritySettingsPage() {
                   </If>
                 }
                 onPress={() => {
-                  void setAutoLockTimeoutSec(sec());
+                  secErr.set(null);
+                  void setAutoLockTimeoutSec(sec()).catch((err) => {
+                    secErr.set(protectionErrorText(err));
+                  });
                   timeoutSheetOpen.set(false);
                 }}
               />

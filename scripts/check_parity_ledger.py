@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hard-gated v2 PARITY_LEDGER generator and anti-laziness validator.
 
-Enforces docs/REPLICATION_STANDARD.md:
+Enforces docs/REPLICATION_STANDARD.md (Round 8):
 1. All non-test ref-mobile/src/**/*.{ts,tsx} files must be registered.
 2. Unaudited files default to auditStatus="UNAUDITED" (never auto-passed).
 3. Real git blob SHA verification on both ref-mobile source and NSH target files
@@ -9,7 +9,15 @@ Enforces docs/REPLICATION_STANDARD.md:
 4. Real symbol and line-range existence checks inside target NSH files.
 5. Real test-file and test-name existence checks inside l2_tests.refs.
 6. Anti-template-copy check: forbids repeating identical l1_source.note across >3 VERIFIED entries.
-7. --strict fails if UNAUDITED, DIFF_FOUND, BLOCKED, or STALE > 0 (supports --module filter for per-batch external audit).
+7. Single-root value-only reachability strictly from App.tsx (excluding `import type`,
+   `export type`, and type-only specifier clauses) — dead ref copies and dead zero-caller
+   wrappers in non-root files fail validation.
+8. Reverse RN_HOST_ONLY check: pure-TS ref-mobile files (no direct or transitive
+   React/RN/Expo/native value dependency) marked RN_HOST_ONLY fail validation.
+9. Honest exception accounting: pure-TS ref-mobile files marked ADAPTED/PORTED require
+   rewriteJustification (>=40 chars) and live App.tsx-reachable TS targets; reported as
+   REWRITE_EXCEPTIONS without penalizing approved native boundaries.
+10. --strict fails if UNAUDITED, DIFF_FOUND, BLOCKED, or STALE > 0.
 """
 import argparse
 import hashlib
@@ -33,6 +41,28 @@ EXPORT_PATTERNS = [
 ]
 REEXPORT_BLOCK = re.compile(r"^\s*export\s+(?:type\s+)?\{([^}]+)\}", re.M)
 LINE_RANGE_RE = re.compile(r"^L(\d+)-L(\d+)$")
+
+RN_PREFIXES = (
+    "react", "react-native", "expo", "@react-navigation", "@expo", "@shopify",
+    "fresnica-ui-native", "lucide-react-native", "@gorhom", "react-i18next",
+)
+NATIVE_HINTS = (
+    "expo-", "react-native-", "keystore", "biometric", "secure-store", "camera",
+    "webview", "clipboard", "haptics", "mmkv", "sqlite", "realm", "fresnica-core",
+)
+
+# Value-only import/export statement matcher (supports multiline `{ ... }`).
+# Explicitly skips `import type` / `export type` headers.
+IMPORT_STMT_RE = re.compile(
+    r"""(?ms)^\s*(import|export)\s+(?!type\b)(?:([^;'"]+?)\s+from\s+)?['"]([^'"\n]+)['"]"""
+)
+COMMENT_BLOCK_RE = re.compile(r"/\*.*?\*/", re.S)
+COMMENT_LINE_RE = re.compile(r"(^|\s)//[^\n]*", re.M)
+
+
+def strip_ts_comments(text: str) -> str:
+    text = COMMENT_BLOCK_RE.sub("", text)
+    return COMMENT_LINE_RE.sub(r"\1", text)
 
 
 def git_blob_sha(path: Path) -> str:
@@ -65,6 +95,234 @@ def extract_ts_exports(text: str) -> list[str]:
     if re.search(r"^\s*export\s+default\b", text, re.M) and "default" not in seen:
         found.append("default")
     return found
+
+
+def _parse_value_imports(text: str) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """Return (kind, spec, [(orig_name, local_name), ...]) for value-level imports/re-exports.
+
+    Type-only headers (`import type ...`, `export type ...`) and type-only specifiers
+    (`{ type Foo }`) are excluded.
+    """
+    clean = strip_ts_comments(text)
+    out: list[tuple[str, str, list[tuple[str, str]]]] = []
+    for m in IMPORT_STMT_RE.finditer(clean):
+        kind = m.group(1)
+        clause = (m.group(2) or "").strip()
+        spec = m.group(3).strip()
+        if not clause:
+            if kind == "import":
+                out.append((kind, spec, [("*", "*")]))
+            continue
+        if clause.startswith("*"):
+            local = clause.split(" as ", 1)[1].strip() if " as " in clause else "*"
+            out.append((kind, spec, [("*", local)]))
+            continue
+        names: list[tuple[str, str]] = []
+        brace_idx = clause.find("{")
+        if brace_idx == -1:
+            def_name = clause.strip().rstrip(",").strip()
+            if def_name and re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", def_name):
+                names.append(("default", def_name))
+        else:
+            prefix = clause[:brace_idx].strip().rstrip(",").strip()
+            if prefix and re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", prefix):
+                names.append(("default", prefix))
+            close_idx = clause.rfind("}")
+            inner = clause[brace_idx + 1 : close_idx if close_idx != -1 else len(clause)]
+            for raw in inner.split(","):
+                tok = raw.strip()
+                if not tok:
+                    continue
+                if re.match(r"^type\s+", tok):
+                    continue
+                if " as " in tok:
+                    orig, local = tok.split(" as ", 1)
+                    orig, local = orig.strip(), local.strip()
+                else:
+                    orig = local = tok
+                if re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", orig):
+                    names.append((orig, local))
+        if names:
+            out.append((kind, spec, names))
+    return out
+
+
+def _resolve_relative_ts(root: Path, importer: Path, spec: str) -> Path | None:
+    if not spec.startswith("."):
+        return None
+    base = (importer.parent / spec).resolve()
+    candidates = [
+        base,
+        Path(str(base) + ".ts"),
+        Path(str(base) + ".tsx"),
+        base / "index.ts",
+        base / "index.tsx",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                cand.relative_to(root)
+                return cand
+            except ValueError:
+                return None
+    return None
+
+
+def _is_rn_or_native_spec(spec: str) -> bool:
+    if any(spec == p or spec.startswith(p + "/") or spec.startswith(p + "-") for p in RN_PREFIXES):
+        return True
+    if any(k in spec for k in NATIVE_HINTS):
+        return True
+    return False
+
+
+def _resolve_ref_alias(ref_root: Path, importer: Path, spec: str) -> Path | None:
+    if spec.startswith("."):
+        return _resolve_relative_ts(ref_root, importer, spec)
+    if spec.startswith("@ui/"):
+        return _resolve_relative_ts(ref_root, ref_root / "src/ui/_anchor.ts", "./" + spec[4:])
+    if spec.startswith("@/"):
+        return _resolve_relative_ts(ref_root, ref_root / "src/_anchor.ts", "./" + spec[2:])
+    return None
+
+
+def is_pure_ts_ref_file(ref_path: Path, ref_root: Path | None = None) -> bool:
+    """Return True if ref_path has NO direct or transitive React/RN/Expo/native value dependency."""
+    if not ref_path.is_file():
+        return False
+    root = ref_root.resolve() if ref_root is not None else ref_path.resolve().parent
+    seen: set[Path] = set()
+    stack: list[Path] = [ref_path.resolve()]
+    while stack:
+        cur = stack.pop()
+        if cur in seen or not cur.is_file():
+            continue
+        seen.add(cur)
+        text = cur.read_text(encoding="utf-8", errors="replace")
+        for _kind, spec, _names in _parse_value_imports(text):
+            if spec.startswith(".") or spec.startswith("@ui/") or spec.startswith("@/"):
+                nxt = _resolve_ref_alias(root, cur, spec)
+                if nxt is not None and nxt not in seen:
+                    stack.append(nxt)
+            elif _is_rn_or_native_spec(spec):
+                return False
+    return True
+
+
+def collect_app_value_graph() -> tuple[set[str], dict[str, list[tuple[str, str, str]]], dict[str, str], dict[str, set[str]]]:
+    """Build value-only import graph rooted strictly at App.tsx."""
+    def is_non_test(p: Path) -> bool:
+        parts = set(p.parts)
+        if "__tests__" in parts or "__fixtures__" in parts or "node_modules" in parts or ".nsh" in parts:
+            return False
+        if p.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
+            return False
+        return True
+
+    app_entry = (APP / "App.tsx").resolve()
+    if not app_entry.is_file():
+        return set(), {}, {}, {}
+
+    value_consumers: dict[str, list[tuple[str, str, str]]] = {}
+    body_without_imports: dict[str, str] = {}
+    imported_locals: dict[str, set[str]] = {}
+    visited: set[Path] = set()
+    stack: list[Path] = [app_entry]
+
+    while stack:
+        cur = stack.pop()
+        if cur in visited or not is_non_test(cur):
+            continue
+        visited.add(cur)
+        rel = str(cur.relative_to(APP))
+        text = cur.read_text(encoding="utf-8", errors="replace")
+        clean = strip_ts_comments(text)
+        body_without_imports[rel] = IMPORT_STMT_RE.sub("", clean)
+        for kind, spec, names in _parse_value_imports(text):
+            if kind == "import":
+                for _orig, local in names:
+                    if local != "*":
+                        imported_locals.setdefault(rel, set()).add(local)
+            if not spec.startswith("."):
+                continue
+            resolved = _resolve_relative_ts(APP, cur, spec)
+            if resolved is None or not is_non_test(resolved):
+                continue
+            target_rel = str(resolved.relative_to(APP))
+            if target_rel == rel:
+                continue
+            if kind == "import":
+                for orig, local in names:
+                    value_consumers.setdefault(target_rel, []).append((rel, orig, local))
+            elif kind == "export":
+                value_consumers.setdefault(target_rel, []).append((rel, "__reexport__", names[0][0]))
+            if resolved not in visited:
+                stack.append(resolved)
+
+    reachable = {str(p.relative_to(APP)) for p in visited}
+    return reachable, value_consumers, body_without_imports, imported_locals
+
+
+def _symbol_used_in_body(sym: str, body: str) -> bool:
+    if not sym or not re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", sym):
+        return False
+    return re.search(rf"\b{re.escape(sym)}\b", body) is not None
+
+
+def _is_verbatim_live_from_app(
+    verbatim_rel: str,
+    expected_symbols: list[str],
+    reachable: set[str],
+    value_consumers: dict[str, list[tuple[str, str, str]]],
+    body_without_imports: dict[str, str],
+) -> tuple[bool, str]:
+    """Verify a VERBATIM file is value-reachable from App.tsx AND at least one cited value
+    symbol is imported and referenced by a live App.tsx-reachable non-reexport caller."""
+    if verbatim_rel not in reachable:
+        return False, f"{verbatim_rel} is not value-reachable from App.tsx"
+    consumers = value_consumers.get(verbatim_rel, [])
+    sym_set = set(expected_symbols) if expected_symbols else None
+    for importer_rel, orig, local in consumers:
+        if importer_rel not in reachable:
+            continue
+        if orig == "__reexport__":
+            continue
+        if orig == "*":
+            return True, importer_rel
+        if sym_set is not None and orig not in sym_set:
+            continue
+        if _symbol_used_in_body(local, body_without_imports.get(importer_rel, "")):
+            return True, f"{importer_rel}:{orig}"
+    return False, f"{verbatim_rel} has no App.tsx-reachable caller invoking any of {expected_symbols}"
+
+
+def _is_target_symbol_live_from_app(
+    target_rel: str,
+    sym: str,
+    reachable: set[str],
+    value_consumers: dict[str, list[tuple[str, str, str]]],
+    body_without_imports: dict[str, str],
+    imported_locals: dict[str, set[str]],
+) -> bool:
+    """Check that a non-ref TS target symbol is genuinely live from App.tsx:
+    - If imported into target_rel: must be referenced >=1 time in target_rel body.
+    - If declared in target_rel: must be imported & used by another reachable module,
+      OR referenced >=2 times in target_rel body (declaration + internal call/reference).
+    """
+    if target_rel not in reachable:
+        return False
+    for importer_rel, orig, local in value_consumers.get(target_rel, []):
+        if importer_rel not in reachable or orig == "__reexport__":
+            continue
+        if orig == sym and _symbol_used_in_body(local, body_without_imports.get(importer_rel, "")):
+            return True
+        if orig == "*" and _symbol_used_in_body(sym, body_without_imports.get(importer_rel, "")):
+            return True
+    body = body_without_imports.get(target_rel, "")
+    if sym in imported_locals.get(target_rel, set()):
+        return _symbol_used_in_body(sym, body)
+    matches = re.findall(rf"\b{re.escape(sym)}\b", body)
+    return len(matches) >= 2
 
 
 def module_of(rel: str) -> str:
@@ -125,110 +383,6 @@ def reset_ledger(ref_root: Path) -> int:
     return 0
 
 
-RN_PREFIXES = (
-    "react", "react-native", "expo", "@react-navigation", "@expo", "@shopify",
-    "fresnica-ui-native", "lucide-react-native", "@gorhom", "react-i18next",
-)
-NATIVE_HINTS = (
-    "expo-", "react-native-", "keystore", "biometric", "secure-store", "camera",
-    "webview", "clipboard", "haptics", "mmkv", "sqlite", "realm", "fresnica-core",
-)
-IMPORT_SPEC_RE = re.compile(r"""(?:from|import)\s+["']([^"']+)["']""")
-
-
-def is_pure_ts_ref_file(ref_path: Path) -> bool:
-    if not ref_path.is_file():
-        return False
-    text = ref_path.read_text(encoding="utf-8", errors="replace")
-    for spec in IMPORT_SPEC_RE.findall(text):
-        if spec.startswith("."):
-            continue
-        if any(spec == p or spec.startswith(p + "/") or spec.startswith(p + "-") for p in RN_PREFIXES):
-            return False
-        if any(k in spec for k in NATIVE_HINTS):
-            return False
-    return True
-
-
-def _resolve_ts_import(importer: Path, spec: str) -> str | None:
-    if not spec.startswith("."):
-        return None
-    base = (importer.parent / spec).resolve()
-    candidates = [
-        base,
-        base.with_suffix(".ts"),
-        base.with_suffix(".tsx"),
-        base / "index.ts",
-        base / "index.tsx",
-    ]
-    for cand in candidates:
-        if cand.is_file():
-            try:
-                return str(cand.relative_to(APP))
-            except ValueError:
-                return None
-    return None
-
-
-def collect_runtime_imported_files() -> set[str]:
-    """Static import graph of all non-test runtime files under App.tsx and src/."""
-    def is_non_test(p: Path) -> bool:
-        parts = set(p.parts)
-        if "__tests__" in parts or "__fixtures__" in parts or "node_modules" in parts or ".nsh" in parts:
-            return False
-        if p.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
-            return False
-        return True
-
-    roots: list[Path] = []
-    app_entry = APP / "App.tsx"
-    if app_entry.is_file():
-        roots.append(app_entry)
-    for p in (APP / "src").rglob("*"):
-        if p.is_file() and p.suffix in (".ts", ".tsx") and is_non_test(p):
-            roots.append(p)
-
-    # Map every non-test runtime file to files it imports directly
-    imported_by: dict[str, set[str]] = {}
-    for p in roots:
-        rel = str(p.relative_to(APP))
-        text = p.read_text(encoding="utf-8", errors="replace")
-        for spec in IMPORT_SPEC_RE.findall(text):
-            resolved = _resolve_ts_import(p, spec)
-            if resolved and resolved != rel:
-                imported_by.setdefault(resolved, set()).add(rel)
-
-    # Compute reachability from non-ref runtime files (or App.tsx) so dead files inside
-    # src/core/ref/ that only reference each other do not count as runtime-used.
-    live_roots = [
-        str(p.relative_to(APP))
-        for p in roots
-        if not str(p.relative_to(APP)).startswith("src/core/ref/")
-    ]
-    edges: dict[str, set[str]] = {}
-    for p in roots:
-        rel = str(p.relative_to(APP))
-        text = p.read_text(encoding="utf-8", errors="replace")
-        outs = set()
-        for spec in IMPORT_SPEC_RE.findall(text):
-            resolved = _resolve_ts_import(p, spec)
-            if resolved and resolved != rel:
-                outs.add(resolved)
-        edges[rel] = outs
-
-    reachable: set[str] = set()
-    stack = list(live_roots)
-    while stack:
-        cur = stack.pop()
-        if cur in reachable:
-            continue
-        reachable.add(cur)
-        for nxt in edges.get(cur, ()):
-            if nxt not in reachable:
-                stack.append(nxt)
-    return reachable
-
-
 def validate_target_item(ref: str, t: dict, errors: list[str], stale: list[str]) -> None:
     if not isinstance(t, dict):
         errors.append(f"{ref}: target entry must be object")
@@ -277,7 +431,7 @@ def validate(args: argparse.Namespace) -> int:
         return 1
     data = json.loads(LEDGER_PATH.read_text(encoding="utf-8"))
     if data.get("schemaVersion") != 2:
-        print(f"FAIL: expected schemaVersion 2, got {data.get("schemaVersion")}", file=sys.stderr)
+        print(f"FAIL: expected schemaVersion 2, got {data.get('schemaVersion')}", file=sys.stderr)
         return 1
 
     entries = data.get("entries", [])
@@ -294,7 +448,7 @@ def validate(args: argparse.Namespace) -> int:
     counts: Counter[str] = Counter()
     verified_notes: Counter[str] = Counter()
     rn_notes: Counter[str] = Counter()
-    runtime_reachable = collect_runtime_imported_files()
+    reachable, value_consumers, body_without_imports, imported_locals = collect_app_value_graph()
     rewrite_exceptions = 0
 
     for e in entries:
@@ -324,6 +478,7 @@ def validate(args: argparse.Namespace) -> int:
 
     for e in scoped:
         ref = e["ref"]
+        ref_file = ref_root / ref
         ast = e.get("auditStatus", "")
         pk = e.get("portKind", "")
         if ast not in AUDIT_STATUSES:
@@ -335,12 +490,10 @@ def validate(args: argparse.Namespace) -> int:
         counts[ast] += 1
 
         # Verify refBlobSha against real ref-mobile file whenever mounted
-        if ref_mounted:
-            ref_file = ref_root / ref
-            if ref_file.is_file():
-                actual_ref_sha = git_blob_sha(ref_file)
-                if e.get("refBlobSha") != actual_ref_sha:
-                    stale.append(f"{ref}: refBlobSha changed (recorded={str(e.get("refBlobSha"))[:10]} actual={actual_ref_sha[:10]})")
+        if ref_mounted and ref_file.is_file():
+            actual_ref_sha = git_blob_sha(ref_file)
+            if e.get("refBlobSha") != actual_ref_sha:
+                stale.append(f"{ref}: refBlobSha changed (recorded={str(e.get('refBlobSha'))[:10]} actual={actual_ref_sha[:10]})")
 
         layers = e.get("layers", {})
         for lname in ("l1_source", "l2_tests", "l3_integration", "l4_ux_i18n", "l5_device"):
@@ -391,6 +544,55 @@ def validate(args: argparse.Namespace) -> int:
                 if not re.match(r"^[a-f0-9]{64}$", sha):
                     errors.append(f"{ref}: l5_device PASS requires 64-hex apkSha256 (got {sha!r})")
 
+            # Pure-TS reuse / App.tsx value reachability / honest-exception checks
+            if ref_mounted and is_pure_ts_ref_file(ref_file, ref_root):
+                if pk == "VERBATIM":
+                    verbatim_targets = [t for t in targets if t.get("blobSha") == e.get("refBlobSha")]
+                    if not verbatim_targets:
+                        errors.append(
+                            f"{ref}: pure-TS VERBATIM requires at least one target with blobSha == refBlobSha ({e.get('refBlobSha')})"
+                        )
+                    else:
+                        live_ok = False
+                        reasons: list[str] = []
+                        for vt in verbatim_targets:
+                            ok, reason = _is_verbatim_live_from_app(
+                                vt.get("file", ""),
+                                vt.get("symbols", []),
+                                reachable,
+                                value_consumers,
+                                body_without_imports,
+                            )
+                            if ok:
+                                live_ok = True
+                                break
+                            reasons.append(reason)
+                        if not live_ok:
+                            errors.append(f"DEAD COPY: {ref}: {'; '.join(reasons)}")
+                else:
+                    just = str(e.get("rewriteJustification", "")).strip()
+                    if len(just) < 40:
+                        errors.append(
+                            f"{ref}: pure-TS ref-mobile file marked {pk} (not VERBATIM) requires "
+                            f"rewriteJustification (>=40 chars explaining NSH/Rust boundary + approval)"
+                        )
+                    else:
+                        rewrite_exceptions += 1
+
+            # Verify every cited TS target file under src/ or App.tsx is App.tsx value-reachable
+            # and every cited non-ref symbol is live (anti-dead-wrapper).
+            for t in targets:
+                tf = t.get("file", "")
+                if tf.endswith((".ts", ".tsx")) and (tf == "App.tsx" or tf.startswith("src/")):
+                    if tf not in reachable:
+                        errors.append(f"UNREACHABLE TARGET: {ref}: {tf} is not value-reachable from App.tsx")
+                    elif not tf.startswith("src/core/ref/"):
+                        for sym in t.get("symbols", []):
+                            if not _is_target_symbol_live_from_app(
+                                tf, sym, reachable, value_consumers, body_without_imports, imported_locals
+                            ):
+                                errors.append(f"DEAD WRAPPER: {ref}: symbol {sym!r} in {tf} has no live App.tsx-reachable caller")
+
         elif ast == "RN_HOST_ONLY":
             if pk != "RN_HOST_ONLY":
                 errors.append(f"{ref}: RN_HOST_ONLY auditStatus requires portKind RN_HOST_ONLY")
@@ -404,27 +606,10 @@ def validate(args: argparse.Namespace) -> int:
                 errors.append(f"{ref}: RN_HOST_ONLY requires concrete targets or replacement field")
             for t in targets:
                 validate_target_item(ref, t, errors, stale)
-            if ast == "VERIFIED" and is_pure_ts_ref_file(ref_file):
-                if pk == "VERBATIM":
-                    verbatim_targets = [t for t in targets if t.get("blobSha") == e.get("refBlobSha")]
-                    if not verbatim_targets:
-                        errors.append(
-                            f"{ref}: pure-TS VERBATIM requires at least one target with blobSha == refBlobSha ({e.get('refBlobSha')})"
-                        )
-                    elif not any(t.get("file", "") in runtime_reachable for t in verbatim_targets):
-                        errors.append(
-                            f"DEAD COPY: {ref} VERBATIM target(s) {[t.get('file') for t in verbatim_targets]} "
-                            f"are never statically imported by non-test runtime code"
-                        )
-                else:
-                    just = str(e.get("rewriteJustification", "")).strip()
-                    if len(just) < 40:
-                        errors.append(
-                            f"{ref}: pure-TS ref-mobile file marked {pk} (not VERBATIM) requires "
-                            f"rewriteJustification (>=40 chars explaining NSH/Rust blocker + user approval)"
-                        )
-                    else:
-                        rewrite_exceptions += 1
+            if ref_mounted and is_pure_ts_ref_file(ref_file, ref_root):
+                errors.append(
+                    f"MISCLASSIFIED RN_HOST_ONLY: {ref} is pure TS with no React/RN/Expo/native value dependency"
+                )
 
         elif ast in {"DIFF_FOUND", "BLOCKED"}:
             if len(layers["l1_source"].get("note", "").strip()) < 15:

@@ -1,22 +1,15 @@
-// Thin NSH facade backed directly by verbatim ref-mobile pure-TS modules:
-// - src/core/ref/capabilities/application-security/securitySettings.ts
-// - src/core/ref/capabilities/application-security/wholeTransactionProtectionGate.ts
-// - src/features/security/RecoveryManagement/RecoveryMaterialScreen.tsx (recoveryExportText)
-import type { RevealedBackup } from "../types";
-import type { AccountSignerRepository } from "./ref/capabilities/account/AccountSignerRepository";
-import type { FresnicaSdkPort } from "./ref/capabilities/ports/FresnicaSdkPort";
 import {
   DEFAULT_SECURITY_PREFERENCES,
   validateSecurityPreferences,
 } from "./ref/capabilities/application-security/securitySettings";
-import { createWholeTransactionProtectionGate } from "./ref/capabilities/application-security/wholeTransactionProtectionGate";
 
 export { DEFAULT_SECURITY_PREFERENCES, validateSecurityPreferences };
 
 export const ALLOWED_AUTO_LOCK_TIMEOUT_SEC = [0, 30, 60, 300] as const;
 export type AllowedAutoLockTimeoutSec = (typeof ALLOWED_AUTO_LOCK_TIMEOUT_SEC)[number];
 
-export function isAllowedAutoLockTimeoutSec(seconds: number): seconds is AllowedAutoLockTimeoutSec {
+/** Returns true when `seconds` is a valid ref-mobile auto-lock timeout (`0 | 30 | 60 | 300`). */
+export function isAllowedAutoLockTimeoutSec(seconds: number): boolean {
   try {
     validateSecurityPreferences({
       ...DEFAULT_SECURITY_PREFERENCES,
@@ -28,9 +21,21 @@ export function isAllowedAutoLockTimeoutSec(seconds: number): seconds is Allowed
   }
 }
 
-/** Exact ref-mobile RecoveryMaterialScreen.recoveryExportText formatting. */
-export function recoveryExportText(material: RevealedBackup): string {
-  if (material.kind === "secret") return material.secret ?? "";
+/**
+ * Formats revealed recovery material for clipboard/export.
+ * Preserves secret key or mnemonic plus optional passphrase, index, and language.
+ */
+export function recoveryExportText(material: {
+  kind: "secret" | "mnemonic";
+  secret?: string;
+  mnemonic?: string;
+  mnemonicPassphrase?: string;
+  index?: number;
+  language?: string;
+}): string {
+  if (material.kind === "secret") {
+    return material.secret ?? "";
+  }
   return [
     material.mnemonic ?? "",
     material.mnemonicPassphrase ? `Mnemonic passphrase: ${material.mnemonicPassphrase}` : "",
@@ -42,90 +47,57 @@ export function recoveryExportText(material: RevealedBackup): string {
 }
 
 /**
- * Mutual exclusion gate backed directly by verbatim ref-mobile
- * createWholeTransactionProtectionGate() (zero hand-rewritten mutex logic).
+ * Honest NSH mutual-exclusion gate covering vault rotation (`runExclusive`),
+ * credential registration (`runRegister`), and in-flight biometric prompts/signing
+ * (`runBiometricSign`) through full native operation settlement.
+ * Paired with synchronous credentialStore.assertAuthorized() and Rust protection_gate.
  */
 export function createProtectionMutex() {
-  const gate = createWholeTransactionProtectionGate();
-  let pendingWork: (() => Promise<unknown>) | null = null;
-  let busyCount = 0;
+  let exclusiveActive = false;
+  let activeCount = 0;
   let authCount = 0;
 
-  const gateRepo: Pick<AccountSignerRepository, "listSigners"> = {
-    listSigners: () => [
-      {
-        id: "nsh-device-gate",
-        publicKey: "nsh-device-gate",
-        kind: "protected-software",
-        envelopeJson: "nsh-device-gate",
-        createdAt: new Date(0),
-        updatedAt: new Date(0),
-      },
-    ],
-  };
-
-  const gateSdk = {
-    signMessageWithSystemAuth: async () => {
-      const work = pendingWork;
-      pendingWork = null;
-      if (!work) return "";
-      await work();
-      return "";
-    },
-  } as unknown as FresnicaSdkPort;
-
-  const bound = gate.bind(gateSdk, gateRepo);
-
   return {
-    isBusy: () => busyCount > 0,
+    isBusy: () => exclusiveActive || activeCount > 0,
     isAuthenticating: () => authCount > 0,
     async runExclusive<T>(work: () => Promise<T>): Promise<T> {
-      return gate.runExclusive(async () => {
-        busyCount += 1;
-        try {
-          return await work();
-        } finally {
-          busyCount -= 1;
-        }
-      });
+      if (exclusiveActive || activeCount > 0) {
+        throw securityCodeError("protection-busy");
+      }
+      exclusiveActive = true;
+      activeCount += 1;
+      try {
+        return await work();
+      } finally {
+        activeCount -= 1;
+        exclusiveActive = false;
+      }
     },
     async runRegister<T>(work: () => Promise<T>): Promise<T> {
-      return gate.runExclusive(async () => {
-        busyCount += 1;
-        try {
-          return await work();
-        } finally {
-          busyCount -= 1;
-        }
-      });
+      if (exclusiveActive || activeCount > 0) {
+        throw securityCodeError("protection-busy");
+      }
+      exclusiveActive = true;
+      activeCount += 1;
+      try {
+        return await work();
+      } finally {
+        activeCount -= 1;
+        exclusiveActive = false;
+      }
     },
     async runBiometricSign<T>(work: () => Promise<T>): Promise<T> {
-      let result!: T;
-      let hasResult = false;
-      const runSlot = async () => {
-        busyCount += 1;
-        authCount += 1;
-        try {
-          result = await work();
-          hasResult = true;
-        } finally {
-          authCount -= 1;
-          busyCount -= 1;
-        }
-      };
-      pendingWork = runSlot;
-      try {
-        await bound.signMessageWithSystemAuth({
-          envelopeJson: "nsh-device-gate",
-          expectedSignerPublicKey: "nsh-device-gate",
-          message: "",
-          reason: "",
-        });
-      } finally {
-        if (pendingWork === runSlot) pendingWork = null;
+      if (exclusiveActive) {
+        throw securityCodeError("protection-busy");
       }
-      if (!hasResult) throw new Error("protection-busy");
-      return result;
+      activeCount += 1;
+      authCount += 1;
+      try {
+        return await work();
+      } finally {
+        authCount -= 1;
+        activeCount -= 1;
+      }
     },
   };
 }

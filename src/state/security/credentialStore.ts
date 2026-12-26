@@ -18,7 +18,6 @@ import {
 import { authorizeSensitiveSetting } from "../../core/ref/capabilities/application-security/authorizeSensitiveSetting";
 import { signerInventory } from "../../core/ref/capabilities/application-security/recoveryManagement";
 import {
-  getSystemAuthStatus as refGetSystemAuthStatus,
   reviewedSignerEnrollments,
 } from "../../core/ref/capabilities/application-security/systemAuth";
 import { t } from "../../i18n";
@@ -98,6 +97,9 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
   const nshRepo = createNshAccountSignerRepository({
     getWallets: deps.getWallets,
     getNetwork: deps.getNetwork,
+    getBridge: deps.getBridge,
+    getScopeEpoch: deps.getScopeEpoch,
+    getAuthGeneration: () => lifecycle.getAuthGeneration(),
   });
   const nshSdk = createNshSecuritySdkPort({
     getBridge: deps.getBridge,
@@ -745,7 +747,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     pendingBiometricRevocations,
     setSecureStoreForTest,
     loadPersistedPendingRevocations,
-    getSystemAuthStatus: () => refGetSystemAuthStatus({ sdk: nshSdk, repository: nshRepo }),
+    getAuthGeneration: () => lifecycle.getAuthGeneration(),
     refreshBiometricsCapability,
     refreshBiometricEnrollments,
     isWalletBiometricEnrolled,

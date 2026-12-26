@@ -21,8 +21,40 @@ export function nshAccountId(w: Pick<WalletSummary, "network" | "name" | "addres
   return `${w.network}:${w.name}:${w.address}`;
 }
 
-export function nshEnvelopeKey(w: Pick<WalletSummary, "name" | "address" | "network">): string {
-  return `${w.name}:${w.address}:${w.network}`;
+export function resolveNshRecoveryKind(
+  walletType: WalletSummary["walletType"] | string | undefined,
+): "mnemonic" | "secret" | null {
+  if (walletType === "mnemonic") return "mnemonic";
+  if (walletType === "secret") return "secret";
+  return null;
+}
+
+function readSlotFingerprint(
+  getBridge: () => FresnicaBridge,
+  w: Pick<WalletSummary, "network" | "name">,
+): string | null {
+  try {
+    const slot = getBridge().systemAuthSlotId(w.network, w.name);
+    return typeof slot === "string" && slot.length > 0 ? slot : null;
+  } catch {
+    return null;
+  }
+}
+
+export function nshEnvelopeIdentity(
+  w: Pick<WalletSummary, "name" | "address" | "network">,
+  slotId: string,
+): string {
+  return `${w.name}:${w.address}:${w.network}:${slotId}`;
+}
+
+export function nshEnvelopeRevision(
+  w: Pick<WalletSummary, "name" | "address" | "network">,
+  slotId: string,
+  scopeEpoch: number,
+  authGeneration: number,
+): string {
+  return `${w.name}:${w.address}:${w.network}:${slotId}:ep${scopeEpoch}:gen${authGeneration}`;
 }
 
 function toAccountRecord(w: WalletSummary, index: number): AccountRecord {
@@ -40,16 +72,25 @@ function toAccountRecord(w: WalletSummary, index: number): AccountRecord {
   };
 }
 
-function toSignerRecord(w: WalletSummary): SignerRecord | null {
+function toSignerRecord(
+  w: WalletSummary,
+  getBridge: () => FresnicaBridge,
+  scopeEpoch: number,
+  authGeneration: number,
+): SignerRecord | null {
   if (!w.protected) return null;
+  const recoveryKind = resolveNshRecoveryKind(w.walletType);
+  if (recoveryKind === null) return null;
+  const slotId = readSlotFingerprint(getBridge, w);
+  if (!slotId) return null;
   const now = epochDate();
   return {
     id: nshAccountId(w),
     publicKey: w.address,
     kind: "protected-software",
-    envelopeJson: nshEnvelopeKey(w),
-    envelopeRevision: nshEnvelopeKey(w),
-    recoveryKind: "mnemonic",
+    envelopeJson: nshEnvelopeIdentity(w, slotId),
+    envelopeRevision: nshEnvelopeRevision(w, slotId, scopeEpoch, authGeneration),
+    recoveryKind,
     // Persisted wallets in WalletSummary[] are saved (not unsaved in-memory mnemonic drafts).
     backupState: w.backupPending ? "deferred" : "confirmed",
     createdAt: now,
@@ -60,10 +101,15 @@ function toSignerRecord(w: WalletSummary): SignerRecord | null {
 /**
  * Thin read-only AccountSignerRepository adapter over NSH reactive WalletSummary[].
  * Native Rust WalletStorage remains the sole writer for account/signer persistence.
+ * Binds non-secret Rust slot content fingerprint together with monotonic scopeEpoch,
+ * authGeneration, and exact wallet identity; rejects unknown walletType values.
  */
 export function createNshAccountSignerRepository(deps: {
   readonly getWallets: () => readonly WalletSummary[];
   readonly getNetwork: () => NetworkId;
+  readonly getBridge: () => FresnicaBridge;
+  readonly getScopeEpoch?: () => number;
+  readonly getAuthGeneration?: () => number;
 }): AccountSignerRepository {
   const readonlyErr = (): never => {
     throw securityCodeError("nsh-native-repository-readonly");
@@ -75,12 +121,15 @@ export function createNshAccountSignerRepository(deps: {
       .filter((w) => w.network === deps.getNetwork())
       .map(toAccountRecord);
 
-  const listSigners = (): SignerRecord[] =>
-    deps
+  const listSigners = (): SignerRecord[] => {
+    const scopeEpoch = deps.getScopeEpoch ? deps.getScopeEpoch() : 0;
+    const authGeneration = deps.getAuthGeneration ? deps.getAuthGeneration() : 0;
+    return deps
       .getWallets()
       .filter((w) => w.network === deps.getNetwork())
-      .map(toSignerRecord)
+      .map((w) => toSignerRecord(w, deps.getBridge, scopeEpoch, authGeneration))
       .filter((s): s is SignerRecord => s !== null);
+  };
 
   const listSignersForAccount = (accountId: string): SignerRecord[] =>
     listSigners().filter((s) => s.id === accountId);
@@ -125,15 +174,22 @@ export function createNshSecuritySdkPort(deps: {
     throw securityCodeError("nsh-port-method-unsupported");
   };
 
-  const findByEnvelopeOrKey = (envelopeJson: string, publicKey: string): WalletSummary | undefined =>
-    deps
-      .getWallets()
-      .find(
-        (w) =>
-          w.network === deps.getNetwork() &&
-          w.protected &&
-          (nshEnvelopeKey(w) === envelopeJson || w.address === publicKey),
-      );
+  const findByEnvelopeAndKey = (
+    envelopeJson: string,
+    publicKey: string,
+  ): { wallet: WalletSummary; recoveryKind: "mnemonic" | "secret" } | undefined => {
+    for (const w of deps.getWallets()) {
+      if (w.network !== deps.getNetwork() || !w.protected) continue;
+      const recoveryKind = resolveNshRecoveryKind(w.walletType);
+      if (!recoveryKind) continue;
+      if (w.address !== publicKey) continue;
+      const slotId = readSlotFingerprint(deps.getBridge, w);
+      if (!slotId) continue;
+      if (nshEnvelopeIdentity(w, slotId) !== envelopeJson) continue;
+      return { wallet: w, recoveryKind };
+    }
+    return undefined;
+  };
 
   return {
     parseAccount: unsupported,
@@ -168,16 +224,23 @@ export function createNshSecuritySdkPort(deps: {
     },
 
     async hasSignerSystemAuth(envelopeJson, expectedSignerPublicKey) {
-      const w = findByEnvelopeOrKey(envelopeJson, expectedSignerPublicKey);
-      if (!w || !deps.isWalletEnrolled) return false;
-      return deps.isWalletEnrolled(w.name) === true;
+      const match = findByEnvelopeAndKey(envelopeJson, expectedSignerPublicKey);
+      if (!match || !deps.isWalletEnrolled) return false;
+      return deps.isWalletEnrolled(match.wallet.name) === true;
     },
 
     async reveal(input) {
-      const w = findByEnvelopeOrKey(input.envelopeJson, input.expectedSignerPublicKey);
-      if (!w) throw securityCodeError("recovery-unavailable");
-      const raw = deps.getBridge().revealWalletBackup(w.network, w.name, input.freshAppPassphrase);
+      const match = findByEnvelopeAndKey(input.envelopeJson, input.expectedSignerPublicKey);
+      if (!match) throw securityCodeError("recovery-unavailable");
+      const raw = deps.getBridge().revealWalletBackup(
+        match.wallet.network,
+        match.wallet.name,
+        input.freshAppPassphrase,
+      );
       const parsed = JSON.parse(raw) as RevealedBackup;
+      if (parsed.kind !== match.recoveryKind) {
+        throw securityCodeError("unknown-wallet-type");
+      }
       if (parsed.kind === "secret") {
         return { kind: "secret", secret: parsed.secret ?? "" };
       }
