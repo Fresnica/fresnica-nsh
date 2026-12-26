@@ -2907,8 +2907,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2151-L2158",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2198-L2205",
           "symbols": [
             "requiresExistingAppPassphrase",
             "assertProvisionPolicy"
@@ -2981,8 +2981,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1475-L1500",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1525-L1550",
           "symbols": [
             "setBiometricTxSigningEnabled",
             "protectedSignerVerificationIdentity"
@@ -3122,8 +3122,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2364-L2452",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2402-L2505",
           "symbols": [
             "revealWalletBackup",
             "changeProtection",
@@ -3229,8 +3229,17 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L753-L780",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L689-L698",
+          "symbols": [
+            "resumeAppFromBackground",
+            "syncScreenCaptureWindowState"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L830-L858",
           "symbols": [
             "writePrefsStrict",
             "savePrefsStrict",
@@ -3239,8 +3248,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1437-L1560",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1487-L1606",
           "symbols": [
             "setBiometricAppUnlockEnabled",
             "setBiometricTxSigningEnabled"
@@ -3248,8 +3257,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1883-L1912",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1930-L1960",
           "symbols": [
             "setDeveloperMode",
             "syncScreenCaptureWindowState"
@@ -3257,24 +3266,24 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1959-L1974",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2006-L2020",
           "symbols": [
             "setAutoLockTimeoutSec"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2028-L2042",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2075-L2089",
           "symbols": [
             "setAppLockEnabled"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L3611-L3645",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L3660-L3695",
           "symbols": [
             "setScreenCaptureProtection",
             "syncScreenCaptureWindowState"
@@ -3284,7 +3293,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Unified 3-state window confirmation (protected/unprotected/unknown) backed by synchronized generation-cancelled Android FLAG_SECURE readback (late timed-out clear cannot mutate Window; unconfirmed disable or double-fault rollback transitions to unknown); non-swallowing writePrefsStrict/savePrefsStrict across capture, timeout, app-lock, dev-mode, and biometric settings; localized error codes."
+          "note": "Unified 3-state window confirmation (protected/unprotected/unknown) backed by synchronized generation-cancelled Android FLAG_SECURE readback plus root resumeAppFromBackground re-sync; non-swallowing writePrefsStrict/savePrefsStrict across capture, timeout, app-lock, dev-mode, and biometric settings; localized error codes."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3308,6 +3317,10 @@
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: P2 regression — setAppLockEnabled rolls back on prefs failure and protectionErrorText localizes all machine codes"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: root resumeAppFromBackground re-confirms OS screen capture window state across any screen"
             },
             {
               "file": "App.test.tsx",
@@ -3353,8 +3366,25 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1167-L1398",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L350-L420",
+          "symbols": [
+            "stagePendingRevocations",
+            "commitClearedRevocations"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L744-L751",
+          "symbols": [
+            "canUseBiometricTxSigning"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1245-L1448",
           "symbols": [
             "refreshBiometricEnrollments",
             "enrollTargetsDurable",
@@ -3368,29 +3398,21 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1475-L1560",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1525-L1694",
           "symbols": [
             "setBiometricTxSigningEnabled",
-            "enrollTargetsDurable",
-            "reconcilePendingBiometricRevocations"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1634-L1647",
-          "symbols": [
+            "releaseBiometricUnlockKeyUnlocked",
             "withBiometricUnlockKey"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2331-L2363",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2378-L2401",
           "symbols": [
             "detachWalletSigner",
-            "writePrefsStrict"
+            "stagePendingRevocations"
           ]
         },
         {
@@ -3405,7 +3427,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Unified write-ahead durable credential lifecycle across enrollment, single-wallet/detach/delete revocation, global disable, and startup reconciliation: persists pendingBiometricRevocations BEFORE touching SecureStorage, runs compensating deletion on enrollment commit failure, never swallows delete or final commit failures, and never returns [] if disk clear failed."
+          "note": "Unified opId-keyed durable credential lifecycle and single authorization truth: canUseBiometricTxSigning and unconditional releaseBiometricUnlockKeyUnlocked (with or without reviewAttempt) reject any pending-revocation credential; stagePendingRevocations and commitClearedRevocations clear ONLY caller-owned opIds so concurrent remove/detach/enroll never clobber another wallet's durable pending revocation."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3429,6 +3451,14 @@
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: P1-2 regression — single-wallet revoke double-fault, reconcile commit failure, and enrollment commit-failure compensation"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: P1-A regression — pending-revocation credential is never authorizable across canUseBiometricTxSigning or signing paths (with or without reviewAttempt)"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: P1-B regression — concurrent removeSelectedWallet and enrollment never lose another wallet's durable pending revocation"
             },
             {
               "file": "src/ui/TransactionAuthorization.test.ts",
@@ -3484,16 +3514,16 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1403-L1410",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1453-L1460",
           "symbols": [
             "protectedSignerVerificationIdentity"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2052-L2071",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2099-L2118",
           "symbols": [
             "unlockAppWithPasscode",
             "unlockAppWithLegacyPasscodes"
@@ -3501,8 +3531,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2151-L2154",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2198-L2201",
           "symbols": [
             "requiresExistingAppPassphrase"
           ]
@@ -3572,8 +3602,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1332-L1385",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1388-L1435",
           "symbols": [
             "protectionMutex",
             "enrollWalletBiometrics",
@@ -3583,16 +3613,17 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1634-L1647",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1608-L1694",
           "symbols": [
+            "releaseBiometricUnlockKeyUnlocked",
             "withBiometricUnlockKey"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2372-L2438",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2410-L2488",
           "symbols": [
             "changeProtection",
             "runExclusive"
@@ -3619,6 +3650,14 @@
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: createProtectionMutex enforces mutual exclusion between rotation, registration, and biometric signing"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: P1-A regression — pending-revocation credential is never authorizable across canUseBiometricTxSigning or signing paths (with or without reviewAttempt)"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: P1-B regression — concurrent removeSelectedWallet and enrollment never lose another wallet's durable pending revocation"
             },
             {
               "file": "ext/fresnica-native/src/bridge.rs",
@@ -13454,8 +13493,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2159-L2180",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2206-L2227",
           "symbols": [
             "protectionErrorText"
           ]
@@ -13484,6 +13523,14 @@
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: P1-2 regression — single-wallet revoke double-fault, reconcile commit failure, and enrollment commit-failure compensation"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: P1-A regression — pending-revocation credential is never authorizable across canUseBiometricTxSigning or signing paths (with or without reviewAttempt)"
+            },
+            {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: P1-B regression — concurrent removeSelectedWallet and enrollment never lose another wallet's durable pending revocation"
             },
             {
               "file": "src/core/securityParity.test.ts",
@@ -13653,16 +13700,16 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L1399-L1402",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L1449-L1452",
           "symbols": [
             "canLockSession"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "4f806486a876313c8fb030b122aaf8de5656259e",
-          "lines": "L2028-L2051",
+          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
+          "lines": "L2075-L2098",
           "symbols": [
             "setAppLockEnabled",
             "lockAppNow"

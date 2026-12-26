@@ -28,11 +28,17 @@ import {
   biometricTxSigningEnabled,
   bootstrapWallet,
   canLockSession,
+  canUseBiometricTxSigning,
   createProtectedWallet,
   finishVerifiedBackup,
   getBridge,
   network,
+  detachWalletSigner,
+  removeSelectedWallet,
   reprotectWalletPasscode,
+  resumeAppFromBackground,
+  signExternalXdrWithBiometrics,
+  signSep53WithBiometrics,
   developerMode,
   isBiometricTxSigningUnavailable,
   isWalletBiometricEnrolled,
@@ -507,5 +513,178 @@ test("Batch1: P2 regression — setAppLockEnabled rolls back on prefs failure an
     const rendered = protectionErrorText(securityCodeError(code));
     expect(rendered).not.toBe(code);
     expect(rendered.length).toBeGreaterThan(5);
+  }
+});
+
+test("Batch1: P1-A regression — pending-revocation credential is never authorizable across canUseBiometricTxSigning or signing paths (with or without reviewAttempt)", async () => {
+  await setAppLockEnabled(false);
+  await bootstrapWallet();
+  const backing = SecureStorage.memory();
+  let failDeleteFor: string | null = null;
+  let authPromptCalls = 0;
+  const store = {
+    read: (args: { key: string }) => backing.read(args),
+    write: (args: { key: string; value: string | null }) => backing.write(args),
+    containsKey: (args: { key: string }) => backing.containsKey(args),
+    delete: async (args: { key: string }) => {
+      if (failDeleteFor && args.key.includes(failDeleteFor)) throw new Error("keystore-delete-denied");
+      return backing.delete(args);
+    },
+  };
+  setSecureStoreForTest(store);
+  setLocalAuthForTest({
+    isDeviceSupported: async () => true,
+    canCheckBiometrics: async () => true,
+    authenticate: async () => { authPromptCalls += 1; return true; },
+    stopAuthentication: async () => true,
+  });
+
+  try {
+    const pass = "silver-forest-ocean-star";
+    await setBiometricTxSigningEnabled(true, pass);
+    expect(canUseBiometricTxSigning("SecWalletA")).toBe(true);
+    expect(canUseBiometricTxSigning("SecWalletB")).toBe(true);
+
+    // Fail single-wallet revocation on SecWalletA while global setting stays ON
+    failDeleteFor = "SecWalletA";
+    await expect(revokeWalletBiometrics("SecWalletA")).rejects.toThrow("system-auth-revoke-failed");
+    expect(biometricTxSigningEnabled()).toBe(true);
+    expect(pendingBiometricRevocations()).toContain("SecWalletA");
+    expect(JSON.parse(getBridge().getAppPrefs() || "{}").pendingBiometricRevocations).toContain("SecWalletA");
+    expect(isWalletBiometricEnrolled("SecWalletA")).toBe(true);
+    expect(isBiometricTxSigningUnavailable()).toBe(true);
+
+    // Critical P1-A invariant: SecWalletA MUST NOT be authorizable while SecWalletB remains usable
+    expect(canUseBiometricTxSigning("SecWalletA")).toBe(false);
+    expect(canUseBiometricTxSigning("SecWalletB")).toBe(true);
+
+    // Both reviewed (with reviewAttempt) and non-reviewed signing paths MUST reject BEFORE prompting biometrics
+    selectWallet("SecWalletA");
+    authPromptCalls = 0;
+    const ac = new AbortController();
+    await expect(
+      signSep53WithBiometrics("hello", { signal: ac.signal, isCurrent: () => true }),
+    ).rejects.toThrow();
+    await expect(
+      signExternalXdrWithBiometrics("AAAA", "test"),
+    ).rejects.toThrow();
+    expect(authPromptCalls).toBe(0);
+
+    // Wrong-passcode detachWalletSigner MUST NOT erase the pre-existing pending revocation for SecWalletA
+    expect(() => detachWalletSigner("wrong-pass", wallets().find((w) => w.name === "SecWalletA"))).toThrow();
+    expect(pendingBiometricRevocations()).toContain("SecWalletA");
+    expect(JSON.parse(getBridge().getAppPrefs() || "{}").pendingBiometricRevocations).toContain("SecWalletA");
+
+    // Clean up pending revocation
+    failDeleteFor = null;
+    expect(await reconcilePendingBiometricRevocations()).toEqual([]);
+    expect(canUseBiometricTxSigning("SecWalletA")).toBe(false);
+  } finally {
+    setSecureStoreForTest(null);
+    setLocalAuthForTest(null);
+  }
+});
+
+test("Batch1: P1-B regression — concurrent removeSelectedWallet and enrollment never lose another wallet's durable pending revocation", async () => {
+  await setAppLockEnabled(false);
+  await bootstrapWallet();
+  const backing = SecureStorage.memory();
+  let releaseDeleteA!: () => void;
+  let blockDeleteA = false;
+  let deleteAEntered!: () => void;
+  const deleteAStarted = new Promise<void>((resolve) => { deleteAEntered = resolve; });
+
+  const store = {
+    read: (args: { key: string }) => backing.read(args),
+    write: (args: { key: string; value: string | null }) => backing.write(args),
+    containsKey: (args: { key: string }) => backing.containsKey(args),
+    delete: async (args: { key: string }) => {
+      if (blockDeleteA && args.key.includes("AuditConcA")) {
+        blockDeleteA = false;
+        deleteAEntered();
+        await new Promise<void>((resolve) => { releaseDeleteA = resolve; });
+      }
+      return backing.delete(args);
+    },
+  };
+  setSecureStoreForTest(store);
+  setLocalAuthForTest(makeLocalAuthStub({ canCheck: true, approve: true }));
+
+  try {
+    const pass = "silver-forest-ocean-star";
+    const dA = createProtectedWallet("AuditConcA", pass, "12", pass, false);
+    expect(dA).toBeTruthy();
+    expect(saveGeneratedWallet(dA!, null)).toBe(true);
+    const dB = createProtectedWallet("AuditConcB", pass, "12", pass, false);
+    expect(dB).toBeTruthy();
+    expect(saveGeneratedWallet(dB!, null)).toBe(true);
+    for (const w of wallets().filter((x) => x.name === "AuditConcA" || x.name === "AuditConcB")) {
+      finishVerifiedBackup(w.name, w.address);
+    }
+
+    await setBiometricTxSigningEnabled(true, pass);
+    expect(canUseBiometricTxSigning("AuditConcA")).toBe(true);
+    expect(canUseBiometricTxSigning("AuditConcB")).toBe(true);
+
+    // 1. Start revoking AuditConcA and pause inside SecureStorage.delete
+    blockDeleteA = true;
+    const revokeAPromise = revokeWalletBiometrics("AuditConcA");
+    await deleteAStarted;
+    expect(JSON.parse(getBridge().getAppPrefs() || "{}").pendingBiometricRevocations).toContain("AuditConcA");
+
+    // 2. Concurrently remove AuditConcB while revokeA still holds protectionMutex
+    const walletB = wallets().find((w) => w.name === "AuditConcB")!;
+    expect(removeSelectedWallet(walletB)).toBe(true);
+    expect(wallets().some((w) => w.name === "AuditConcB")).toBe(false);
+    expect(JSON.parse(getBridge().getAppPrefs() || "{}").pendingBiometricRevocations).toContain("AuditConcB");
+    expect(await backing.containsKey({ key: "fresnica:sysauth:v2:AuditConcB" })).toBe(true);
+
+    // 3. Release revokeA and await completion: AuditConcA cleared, AuditConcB MUST STILL BE DURABLY PENDING!
+    releaseDeleteA();
+    await revokeAPromise;
+    expect(await backing.containsKey({ key: "fresnica:sysauth:v2:AuditConcA" })).toBe(false);
+    expect(pendingBiometricRevocations()).not.toContain("AuditConcA");
+    expect(pendingBiometricRevocations()).toContain("AuditConcB");
+    const persistedAfterA = JSON.parse(getBridge().getAppPrefs() || "{}") as { pendingBiometricRevocations?: string[] };
+    expect(persistedAfterA.pendingBiometricRevocations).toContain("AuditConcB");
+
+    // 4. Re-enrolling remaining wallets while AuditConcB is pending MUST NOT erase AuditConcB's pending revocation
+    await setBiometricTxSigningEnabled(true, pass);
+    expect(pendingBiometricRevocations()).toContain("AuditConcB");
+    expect(JSON.parse(getBridge().getAppPrefs() || "{}").pendingBiometricRevocations).toContain("AuditConcB");
+
+    // 5. Reconcile cleans AuditConcB durably
+    expect(await reconcilePendingBiometricRevocations()).toEqual([]);
+    expect(await backing.containsKey({ key: "fresnica:sysauth:v2:AuditConcB" })).toBe(false);
+    expect(JSON.parse(getBridge().getAppPrefs() || "{}").pendingBiometricRevocations).toEqual([]);
+  } finally {
+    setSecureStoreForTest(null);
+    setLocalAuthForTest(null);
+  }
+});
+
+test("Batch1: root resumeAppFromBackground re-confirms OS screen capture window state across any screen", async () => {
+  await setAppLockEnabled(false);
+  await setDeveloperMode(false);
+  await bootstrapWallet();
+  let calls = 0;
+  let confirmResult = false;
+  setScreenCaptureNativeAdapterForTest(() => {
+    calls += 1;
+    return confirmResult;
+  }, ANDROID_CAPTURE_CAPS);
+  try {
+    resumeAppFromBackground();
+    expect(calls).toBe(1);
+    expect(screenCaptureWindowState()).toBe("unknown");
+    expect(screenCaptureProtectionApplied()).toBe(false);
+
+    confirmResult = true;
+    resumeAppFromBackground();
+    expect(calls).toBe(2);
+    expect(screenCaptureWindowState()).toBe("protected");
+    expect(screenCaptureProtectionApplied()).toBe(true);
+  } finally {
+    setScreenCaptureNativeAdapterForTest(null, null);
   }
 });

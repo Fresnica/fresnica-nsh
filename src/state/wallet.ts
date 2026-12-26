@@ -343,7 +343,80 @@ export type ScreenCaptureWindowState = "protected" | "unprotected" | "unknown";
 export const screenCaptureProtectionEnabled = signal<boolean>(true);
 export const screenCaptureWindowState = signal<ScreenCaptureWindowState>("unknown");
 export const screenCaptureProtectionApplied = computed<boolean>(() => screenCaptureWindowState() === "protected");
+let pendingRevocationOpSeq = 0;
+let pendingRevocationOps = new Map<string, number>();
 export const pendingBiometricRevocations = signal<string[]>([]);
+function syncPendingRevocationsSignal(): void {
+  pendingBiometricRevocations.set(Array.from(pendingRevocationOps.keys()));
+}
+function loadPersistedPendingRevocations(names: readonly string[]): void {
+  pendingRevocationOps = new Map();
+  for (const name of names) {
+    if (typeof name === "string" && name.length > 0 && !pendingRevocationOps.has(name)) {
+      pendingRevocationOps.set(name, ++pendingRevocationOpSeq);
+    }
+  }
+  syncPendingRevocationsSignal();
+}
+function stagePendingRevocations(
+  targets: readonly string[],
+  extraStateCommit?: () => void,
+  extraStateRollback?: () => void,
+): Map<string, number> {
+  const clean = Array.from(new Set(targets.filter((n) => n.length > 0)));
+  const prevEntries = new Map<string, number | undefined>();
+  const staged = new Map<string, number>();
+  for (const name of clean) {
+    prevEntries.set(name, pendingRevocationOps.get(name));
+    const opId = ++pendingRevocationOpSeq;
+    pendingRevocationOps.set(name, opId);
+    staged.set(name, opId);
+  }
+  extraStateCommit?.();
+  syncPendingRevocationsSignal();
+  try {
+    writePrefsStrict();
+  } catch (err) {
+    extraStateRollback?.();
+    for (const [name, opId] of staged) {
+      if (pendingRevocationOps.get(name) === opId) {
+        const prev = prevEntries.get(name);
+        if (prev === undefined) pendingRevocationOps.delete(name);
+        else pendingRevocationOps.set(name, prev);
+      }
+    }
+    syncPendingRevocationsSignal();
+    throw err;
+  }
+  return staged;
+}
+function commitClearedRevocations(
+  ownedTokens: ReadonlyMap<string, number>,
+  extraStateCommit?: () => void,
+  extraStateRollback?: () => void,
+): void {
+  const removed: Array<[string, number]> = [];
+  for (const [name, opId] of ownedTokens) {
+    if (pendingRevocationOps.get(name) === opId) {
+      pendingRevocationOps.delete(name);
+      removed.push([name, opId]);
+    }
+  }
+  extraStateCommit?.();
+  syncPendingRevocationsSignal();
+  try {
+    writePrefsStrict();
+  } catch (err) {
+    extraStateRollback?.();
+    for (const [name, opId] of removed) {
+      if (!pendingRevocationOps.has(name)) {
+        pendingRevocationOps.set(name, opId);
+      }
+    }
+    syncPendingRevocationsSignal();
+    throw err;
+  }
+}
 export const privacyShieldCaps = signal(getPrivacyShieldCapabilities());
 export const showFexTab = computed(() => Boolean(selectedWallet()) && prefersActivityFexShortcut(locale(), activityFexShortcut()));
 
@@ -614,6 +687,7 @@ export function recordAppBackground(atMs: number = Date.now()): void {
 }
 
 export function resumeAppFromBackground(atMs: number = Date.now()): void {
+  syncScreenCaptureWindowState();
   if (lockState.status === "locked" || lockState.backgroundedAt === undefined) return;
   const prevStatus = lockState.status;
   const next = resumeSession(lockState, currentLockPolicy(), atMs);
@@ -668,7 +742,11 @@ function discardBackupScreen(): void {
 }
 
 export function canUseBiometricTxSigning(walletName?: string): boolean {
-  return biometricTxSigningEnabled() && isWalletBiometricEnrolled(walletName);
+  const target = walletName ?? selectedWallet()?.name;
+  if (!target) return false;
+  if (!biometricTxSigningEnabled()) return false;
+  if (pendingBiometricRevocations().includes(target)) return false;
+  return isWalletBiometricEnrolled(target);
 }
 
 export function isWalletBackupDeferred(walletName?: string): boolean {
@@ -1133,9 +1211,9 @@ export async function bootstrapWallet(): Promise<void> {
         );
       }
       if (Array.isArray(parsed.pendingBiometricRevocations)) {
-        pendingBiometricRevocations.set(
-          Array.from(new Set(parsed.pendingBiometricRevocations.filter((x): x is string => typeof x === "string" && x.length > 0))),
-        );
+        loadPersistedPendingRevocations(parsed.pendingBiometricRevocations);
+      } else {
+        loadPersistedPendingRevocations([]);
       }
     }
   } catch {
@@ -1222,23 +1300,28 @@ async function enrollTargetsDurable(
 ): Promise<void> {
   const names = targets.map((w) => w.name);
   const prevEnabled = biometricTxSigningEnabled();
-  const prevPending = pendingBiometricRevocations();
-  const tentativePending = Array.from(new Set([...prevPending, ...names]));
-
-  // Write-ahead durable intent BEFORE writing any SecureStorage key so a crash or
-  // final commit failure never leaves unreferenced credentials without a retry target.
-  pendingBiometricRevocations.set(tentativePending);
-  try {
-    await savePrefsStrict();
-  } catch (err) {
-    pendingBiometricRevocations.set(prevPending);
-    throw err;
-  }
+  // Write-ahead durable tentative intent BEFORE writing any SecureStorage key.
+  // Each target receives a monotonic opId; commit/rollback ONLY touches its own opIds.
+  const staged = stagePendingRevocations(names);
 
   const store = getSecureStore();
   const net = network();
   const bridge = getBridge();
   const written: string[] = [];
+  const compensate = async () => {
+    const clearedTokens = new Map<string, number>();
+    for (const name of written) {
+      const opId = staged.get(name);
+      if (opId !== undefined && (await deleteAndVerifyTargetKeys(name))) {
+        clearedTokens.set(name, opId);
+      }
+    }
+    if (clearedTokens.size > 0) {
+      try { commitClearedRevocations(clearedTokens); } catch { /* durable pending stays on disk */ }
+    }
+    await refreshBiometricEnrollments();
+  };
+
   try {
     for (const w of targets) {
       const raw = bridge.prepareSystemAuthKey(net, w.name, passcode);
@@ -1247,44 +1330,27 @@ async function enrollTargetsDurable(
       await store.write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
     }
   } catch (err) {
-    // Compensating cleanup for any partially written credentials; any failure stays
-    // durably recorded in pendingBiometricRevocations from the write-ahead step.
-    const cleared: string[] = [];
-    for (const name of written) {
-      if (await deleteAndVerifyTargetKeys(name)) cleared.push(name);
-    }
-    const afterCleanup = tentativePending.filter((n) => !cleared.includes(n) || prevPending.includes(n));
-    pendingBiometricRevocations.set(afterCleanup);
-    try { await savePrefsStrict(); } catch { pendingBiometricRevocations.set(tentativePending); }
-    await refreshBiometricEnrollments();
+    await compensate();
     throw err;
   }
 
-  const enrolledSet = new Set(names);
-  const committedPending = tentativePending.filter((n) => !enrolledSet.has(n));
-  biometricTxSigningEnabled.set(true);
-  pendingBiometricRevocations.set(committedPending);
+  // If any target's opId was superseded concurrently (e.g., detached/removed/revoked mid-enroll),
+  // abort commit and compensate written credentials without clobbering the newer intent.
+  for (const [name, opId] of staged) {
+    if (pendingRevocationOps.get(name) !== opId) {
+      await compensate();
+      throw securityCodeError("authorization-context-changed");
+    }
+  }
+
   try {
-    await savePrefsStrict();
+    commitClearedRevocations(
+      staged,
+      () => biometricTxSigningEnabled.set(true),
+      () => biometricTxSigningEnabled.set(prevEnabled),
+    );
   } catch (err) {
-    // Final commit failed: disk still holds prevEnabled + tentativePending.
-    // Revert signals to disk truth, then attempt immediate compensating deletion.
-    biometricTxSigningEnabled.set(prevEnabled);
-    pendingBiometricRevocations.set(tentativePending);
-    const cleared: string[] = [];
-    for (const name of written) {
-      if (await deleteAndVerifyTargetKeys(name)) cleared.push(name);
-    }
-    if (cleared.length > 0) {
-      const nextPending = tentativePending.filter((n) => !cleared.includes(n) || prevPending.includes(n));
-      pendingBiometricRevocations.set(nextPending);
-      try {
-        await savePrefsStrict();
-      } catch {
-        pendingBiometricRevocations.set(tentativePending);
-      }
-    }
-    await refreshBiometricEnrollments();
+    await compensate();
     throw err;
   }
   await refreshBiometricEnrollments();
@@ -1293,35 +1359,25 @@ async function enrollTargetsDurable(
 async function revokeTargetsDurableUnlocked(targets: readonly string[]): Promise<void> {
   const cleanTargets = Array.from(new Set(targets.filter((n) => n.length > 0)));
   if (!cleanTargets.length) return;
-  const prevPending = pendingBiometricRevocations();
-  const mergedPending = Array.from(new Set([...prevPending, ...cleanTargets]));
-  // Write-ahead durable revocation intent BEFORE touching SecureStorage.
-  pendingBiometricRevocations.set(mergedPending);
-  try {
-    await savePrefsStrict();
-  } catch (err) {
-    pendingBiometricRevocations.set(prevPending);
-    throw err;
-  }
+  // Write-ahead durable revocation intent with per-target opIds BEFORE touching SecureStorage.
+  const staged = stagePendingRevocations(cleanTargets);
 
-  const confirmed: string[] = [];
+  const confirmedTokens = new Map<string, number>();
   const failed: string[] = [];
-  for (const name of cleanTargets) {
+  for (const [name, opId] of staged) {
     if (await deleteAndVerifyTargetKeys(name)) {
-      confirmed.push(name);
+      confirmedTokens.set(name, opId);
       logEvent("security", `Revoked system_auth key for ${name}`);
     } else {
       failed.push(name);
     }
   }
 
-  const nextPending = mergedPending.filter((n) => !confirmed.includes(n));
-  pendingBiometricRevocations.set(nextPending);
   try {
-    await savePrefsStrict();
+    // Commit ONLY our confirmed opIds; concurrent intents for other wallets (or newer opIds
+    // for the same wallet) remain untouched in pendingRevocationOps and disk prefs.
+    commitClearedRevocations(confirmedTokens);
   } catch (err) {
-    // Disk still holds mergedPending; restore in-memory signal to match disk truth and throw.
-    pendingBiometricRevocations.set(mergedPending);
     await refreshBiometricEnrollments();
     throw err;
   }
@@ -1354,32 +1410,26 @@ export async function revokeWalletBiometrics(walletName?: string): Promise<void>
 }
 
 export async function reconcilePendingBiometricRevocations(): Promise<string[]> {
-  const pending = pendingBiometricRevocations();
-  if (!pending.length) return [];
+  if (pendingRevocationOps.size === 0) return [];
   return protectionMutex.runRegister(async () => {
-    const diskPending = pendingBiometricRevocations();
-    if (!diskPending.length) return [];
-    const confirmed: string[] = [];
-    const remaining: string[] = [];
-    for (const name of diskPending) {
+    const snapshot = new Map(pendingRevocationOps);
+    if (snapshot.size === 0) return [];
+    const confirmedTokens = new Map<string, number>();
+    for (const [name, opId] of snapshot) {
       if (await deleteAndVerifyTargetKeys(name)) {
-        confirmed.push(name);
+        confirmedTokens.set(name, opId);
         logEvent("security", `Reconciled system_auth revocation for ${name}`);
-      } else {
-        remaining.push(name);
       }
     }
-    pendingBiometricRevocations.set(remaining);
     try {
-      await savePrefsStrict();
+      // Only remove opIds that we confirmed AND that were not superseded during deletion.
+      commitClearedRevocations(confirmedTokens);
     } catch (err) {
-      // Never return [] if durable persistence of the cleared pending list failed.
-      pendingBiometricRevocations.set(diskPending);
       await refreshBiometricEnrollments();
       throw err;
     }
     await refreshBiometricEnrollments();
-    return remaining;
+    return pendingBiometricRevocations();
   });
 }
 
@@ -1536,16 +1586,11 @@ export async function setBiometricTxSigningEnabled(next: boolean, passcode?: str
     ]),
   );
   const prevEnabled = biometricTxSigningEnabled();
-  const prevPending = pendingBiometricRevocations();
-  biometricTxSigningEnabled.set(false);
-  pendingBiometricRevocations.set(targets);
-  try {
-    await savePrefsStrict();
-  } catch (err) {
-    biometricTxSigningEnabled.set(prevEnabled);
-    pendingBiometricRevocations.set(prevPending);
-    throw err;
-  }
+  stagePendingRevocations(
+    targets,
+    () => biometricTxSigningEnabled.set(false),
+    () => biometricTxSigningEnabled.set(prevEnabled),
+  );
 
   const remaining = await reconcilePendingBiometricRevocations();
   if (remaining.length > 0) {
@@ -1570,17 +1615,19 @@ async function releaseBiometricUnlockKeyUnlocked(
   const net = network();
   const epoch = scopeEpoch;
   const ensureReviewCurrent = () => {
-    if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent() ||
-        epoch !== scopeEpoch || lifecycle()==="background" || appLocked() || !canUseBiometricTxSigning(w.name) || network() !== net ||
-        selectedWallet()?.name !== w.name || selectedWallet()?.address !== w.address)) {
+    if (!canUseBiometricTxSigning(w.name)) {
+      throw new Error(t("wallet.errBioDisabled"));
+    }
+    if (epoch !== scopeEpoch || lifecycle() === "background" || appLocked() || network() !== net ||
+        selectedWallet()?.name !== w.name || selectedWallet()?.address !== w.address) {
+      throw new Error(t("wallet.errBioCancelled"));
+    }
+    if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
       throw new Error(t("wallet.errBioCancelled"));
     }
   };
-  if (!biometricTxSigningEnabled()) {
-    throw new Error(t("wallet.errBioDisabled"));
-  }
   ensureReviewCurrent();
-  const auth = reviewAttempt ? reviewedLocalAuth : localAuth;
+  const auth = _localAuthOverride ?? (reviewAttempt ? reviewedLocalAuth : localAuth);
   const request = auth.authenticate({
     localizedReason: reason,
     options: reviewAttempt && strongBiometricsOnly
@@ -2331,26 +2378,17 @@ export function attachWalletMnemonic(phrase: string, passcode: string, confirmat
 export function detachWalletSigner(passcode: string, target?: WalletTarget): WalletSummary {
   const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
-  const prevPending = pendingBiometricRevocations();
-  const staged = w.protected && !prevPending.includes(w.name);
-  if (staged) {
-    pendingBiometricRevocations.set([...prevPending, w.name]);
-    try {
-      writePrefsStrict();
-    } catch (err) {
-      pendingBiometricRevocations.set(prevPending);
-      throw err;
-    }
-  }
+  const alreadyPending = pendingRevocationOps.has(w.name);
+  const stagedTokens = w.protected ? stagePendingRevocations([w.name]) : null;
+  const rollbackTokens = stagedTokens && !alreadyPending ? stagedTokens : null;
   let updated: WalletSummary;
   try {
     updated = JSON.parse(
       getBridge().detachWalletSigner(network(), w.name, passcode),
     ) as WalletSummary;
   } catch (err) {
-    if (staged) {
-      pendingBiometricRevocations.set(prevPending);
-      try { writePrefs(); } catch { /* leave durable pending intent if rollback fails */ }
+    if (rollbackTokens) {
+      try { commitClearedRevocations(rollbackTokens); } catch { /* leave durable pending intent if rollback fails */ }
     }
     throw err;
   }
@@ -2417,16 +2455,29 @@ async function changeProtection(
     // leave old unlock keys advertised as usable if the renewal failed.
     for (const w of enrolled) {
       if (!unchanged(w)) continue;
+      let stagedRenew: Map<string, number> | null = null;
       try {
+        stagedRenew = stagePendingRevocations([w.name]);
         const raw = bridge.prepareSystemAuthKey(net, w.name, next);
         const store = getSecureStore();
         await store.write({ key: sysAuthKeyName(w.name), value: raw });
         await store.write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
         if (unchanged(w)) {
-          for (const old of ["testnet","mainnet"] as const) await store.delete({ key: legacySysAuthKeyName(old, w.name) }).catch(() => {});
+          for (const old of ["testnet","mainnet"] as const) {
+            if (await store.containsKey({ key: legacySysAuthKeyName(old, w.name) })) {
+              await store.delete({ key: legacySysAuthKeyName(old, w.name) });
+            }
+          }
+          commitClearedRevocations(stagedRenew);
         }
       } catch {
-        if (unchanged(w)) await revokeWalletBiometricsUnlocked(w.name).catch(() => undefined);
+        if (stagedRenew) {
+          if (await deleteAndVerifyTargetKeys(w.name)) {
+            try { commitClearedRevocations(stagedRenew); } catch { /* durable pending stays on disk */ }
+          }
+        } else if (unchanged(w)) {
+          await revokeTargetsDurableUnlocked([w.name]).catch(() => undefined);
+        }
       }
     }
     reloadWalletScopedState();
@@ -2451,19 +2502,18 @@ export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "add
   const w = wallets().find((item) => item.name === expected.name && item.address === expected.address && item.network === network() && (!expected.network || expected.network === network()));
   if (!w) { errorBanner.set(t("accounts.delete.error")); return false; }
   errorBanner.set(null);
-  const prevPending = pendingBiometricRevocations();
-  const staged = w.protected && !prevPending.includes(w.name);
+  const alreadyPending = pendingRevocationOps.has(w.name);
+  let rollbackTokens: Map<string, number> | null = null;
   try {
     const before=ledgerScopeKey(currentLedgerScope());
-    if (staged) {
-      pendingBiometricRevocations.set([...prevPending, w.name]);
-      writePrefsStrict();
+    if (w.protected) {
+      const staged = stagePendingRevocations([w.name]);
+      if (!alreadyPending) rollbackTokens = staged;
     }
     // Do not revoke authorization or discard reminders if native deletion is refused.
     if (!getBridge().removeWallet(network(), w.name, expected.address)) {
-      if (staged) {
-        pendingBiometricRevocations.set(prevPending);
-        try { writePrefs(); } catch { /* leave durable pending intent */ }
+      if (rollbackTokens) {
+        try { commitClearedRevocations(rollbackTokens); } catch { /* leave durable pending intent */ }
       }
       throw new Error(t("accounts.delete.error"));
     }
@@ -2486,9 +2536,8 @@ export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "add
     logEvent("wallet", `Removed wallet ${w.name}`);
     return true;
   } catch (err) {
-    if (staged && wallets().some((x) => x.name === w.name && x.address === w.address)) {
-      pendingBiometricRevocations.set(prevPending);
-      try { writePrefs(); } catch { /* preserve durable intent if rollback fails */ }
+    if (rollbackTokens && wallets().some((x) => x.name === w.name && x.address === w.address)) {
+      try { commitClearedRevocations(rollbackTokens); } catch { /* preserve durable intent if rollback fails */ }
     }
     const code = String(err);
     errorBanner.set(t(code.includes("account-delete-requires-verified-backup") ? "accounts.backup.beforeDelete"
