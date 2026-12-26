@@ -164,7 +164,7 @@ function Fixture(){
     <FresnicaButton label="Hold journal" onPress={()=>{holdJournal=true;}}/>
     <FresnicaButton label="Release journal" onPress={()=>{holdJournal=false;journalResolves.shift()?.();}}/>
     <FresnicaButton label="Restart owner" onPress={()=>{stopLedgerReadLifecycle();installHeadlessLedgerTransport(mock);}}/>
-    <FresnicaButton label="Derive child" onPress={()=>deriveHdWallet("Ledger Child",1,"long fixture pass")}/>
+    <FresnicaButton label="Derive child" onPress={()=>deriveHdWallet("Ledger Child",1,"long fixture pass",selectedWallet()??undefined)}/>
     {lostResult()?<TransactionResult title="Submitted" hash={lostResult()?.hash} status={lostResult()?.status} network={lostResult()?.network}
       uncertainDescription="Do not send the payment again until its status is resolved." onDone={()=>lostResult.set(null)}/>:null}
   </View>;

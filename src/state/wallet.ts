@@ -784,12 +784,19 @@ function discardBackupScreen(): void {
 }
 
 
-export function isWalletBackupDeferred(walletName?: string): boolean {
-  const target = walletName ?? selectedWallet()?.name;
-  if (!target) return false;
-  const wallet = wallets().find((candidate) => candidate.name === target);
-  return !!wallet && (accountOps.isBackupPendingForAccount(wallet) ||
-    (wallet.backupPending === undefined && deferredBackupWalletNames().includes(target)));
+export function isWalletBackupDeferred(target?: string | WalletTarget | null): boolean {
+  const net = network();
+  const wallet =
+    target && typeof target === "object"
+      ? exactWallet(wallets(), target, net)
+      : typeof target === "string"
+        ? wallets().find((candidate) => candidate.network === net && candidate.name === target)
+        : selectedWallet();
+  if (!wallet) return false;
+  if (wallet.backupPending !== undefined) {
+    return accountOps.isBackupPendingForAccount(wallet);
+  }
+  return accountOps.isBackupPendingForAccount(wallet) || deferredBackupWalletNames().includes(wallet.name);
 }
 
 function clearDeferredBackupFor(walletName: string): void {
@@ -1608,6 +1615,9 @@ export function setWalletHidden(name: string, hidden: boolean, target?: WalletTa
     if (code.includes("last-visible-account-cannot-be-hidden") || code.includes("account-hide-requires-visible-account")) {
       throw new Error(t("accounts.visibility.lastVisible"));
     }
+    if (code.includes("account-hide-requires-verified-backup")) {
+      throw new Error(t("accounts.backup.beforeDelete"));
+    }
     if (code.includes("account-removal-blocked-by-pending-backup")) {
       throw new Error(t("accounts.backup.beforeRemovingSigner"));
     }
@@ -1673,10 +1683,14 @@ function activateSavedWallet(saved: WalletSummary): void {
   if (storagePersistent()) void refreshHorizon();
 }
 function defaultWalletName(prefix: string): string {
-  return `${prefix}-${wallets().length + 1}`;
+  const taken = new Set(wallets().map((w) => w.name));
+  let n = wallets().length + 1;
+  while (taken.has(`${prefix}-${n}`)) n += 1;
+  return `${prefix}-${n}`;
 }
 
 export function addWatchOnlyWallet(addressInput: string, nameInput: string): boolean {
+  if (appLocked()) return false;
   errorBanner.set(null);
   statusBanner.set(null);
   try {
@@ -1770,11 +1784,14 @@ export function deriveHdWallet(
   passcode: string,
   explicitSource?: WalletTarget,
 ): WalletSummary {
-  const src = explicitSource ?? (selectedWallet() ? { network: network(), name: selectedWallet()!.name, address: selectedWallet()!.address } : undefined);
-  if (!src) throw new Error(t("wallet.errNoSourceWallet"));
+  if (!explicitSource) {
+    const err = securityCodeError("hd-source-not-eligible");
+    errorBanner.set(protectionErrorText(err));
+    throw err;
+  }
   try {
     return accountOps.deriveHdAccount({
-      source: src,
+      source: explicitSource,
       newName,
       accountIndex,
       passcode,
@@ -1799,6 +1816,7 @@ export function importMnemonicWallet(
   confirmation = "", shortRiskAccepted = false,
   options?: MnemonicImportOptions,
 ): boolean {
+  if (appLocked()) return false;
   errorBanner.set(null);
   statusBanner.set(null);
   try {
@@ -1837,6 +1855,7 @@ export function importSecretWallet(
   passcode: string,
   confirmation = "", shortRiskAccepted = false,
 ): boolean {
+  if (appLocked()) return false;
   errorBanner.set(null);
   statusBanner.set(null);
   try {
@@ -1856,11 +1875,13 @@ export function importSecretWallet(
 }
 
 export function attachWalletSecret(secret: string, passcode: string, confirmation = "", shortRiskAccepted = false, target?: WalletTarget): WalletSummary {
-  const w = managedWallet(target);
-  if (!w) throw new Error(t("wallet.errNoWallet"));
+  if (appLocked()) throw securityCodeError("app-locked");
+  if (!target) throw securityCodeError("watch-only-upgrade-unavailable");
+  const w = exactWallet(wallets(), target, network());
+  if (!w || w.protected || w.hidden) throw securityCodeError("watch-only-upgrade-unavailable");
   assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
   const updated = JSON.parse(
-    getBridge().attachWalletSecret(network(), w.name, secret.trim(), passcode, confirmation, shortRiskAccepted),
+    getBridge().attachWalletSecretChecked(network(), w.name, w.address, secret.trim(), passcode, confirmation, shortRiskAccepted),
   ) as WalletSummary;
   reloadWalletScopedState();
   statusBanner.set(t("wallet.statusAttachedSecret", { name: updated.name }));
@@ -1875,17 +1896,25 @@ export function attachWalletMnemonic(
   target?: WalletTarget,
   options?: MnemonicImportOptions,
 ): WalletSummary {
-  const w = managedWallet(target);
-  if (!w) throw new Error(t("wallet.errNoWallet"));
+  if (appLocked()) throw securityCodeError("app-locked");
+  if (!target) throw securityCodeError("watch-only-upgrade-unavailable");
+  const w = exactWallet(wallets(), target, network());
+  if (!w || w.protected || w.hidden) throw securityCodeError("watch-only-upgrade-unavailable");
   assertProvisionPolicy(passcode, confirmation, shortRiskAccepted);
   const index = options?.accountIndex ?? 0;
-  if (parseAccountImportIndex(String(index)) === undefined) {
+  if (
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    index > 0x7fff_ffff ||
+    parseAccountImportIndex(String(index)) === undefined
+  ) {
     throw securityCodeError("invalid-derivation-index");
   }
   const updated = JSON.parse(
-    getBridge().attachWalletMnemonicWithOptions(
+    getBridge().attachWalletMnemonicChecked(
       network(),
       w.name,
+      w.address,
       phrase.trim(),
       options?.mnemonicPassphrase ?? "",
       index,

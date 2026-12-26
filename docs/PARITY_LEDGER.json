@@ -2626,16 +2626,16 @@
       "targets": [
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "4facfd2625419b3338db676d7317012782d0c0e9",
-          "lines": "L327-L332",
+          "blobSha": "0895915ac8f0ef8a1fc350a2385c00375a75bae2",
+          "lines": "L325-L330",
           "symbols": [
             "deleteAccountChecked"
           ]
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
-          "lines": "L2396-L2401",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
+          "lines": "L2621-L2626",
           "symbols": [
             "remove_wallet_checked"
           ]
@@ -2891,8 +2891,8 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
-          "lines": "L1705-L1838",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
+          "lines": "L1719-L1856",
           "symbols": [
             "createProtectedWallet",
             "importMnemonicWallet",
@@ -2901,8 +2901,8 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
-          "lines": "L891-L2048",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
+          "lines": "L920-L2262",
           "symbols": [
             "import_mnemonic_wallet_with_options",
             "save_or_upgrade_visible_watch_only",
@@ -3130,8 +3130,8 @@
         },
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "4facfd2625419b3338db676d7317012782d0c0e9",
-          "lines": "L269-L315",
+          "blobSha": "0895915ac8f0ef8a1fc350a2385c00375a75bae2",
+          "lines": "L265-L312",
           "symbols": [
             "convertAccountToWatchOnly",
             "detachWalletSignerSync"
@@ -3139,8 +3139,8 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
-          "lines": "L859-L2220",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
+          "lines": "L888-L2449",
           "symbols": [
             "detach_wallet_signer_checked",
             "preserve_account_identity_metadata"
@@ -3200,7 +3200,7 @@
       "targets": [
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
           "lines": "L1644-L6199",
           "symbols": [
             "begin_mnemonic_wallet_draft",
@@ -3221,8 +3221,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
-          "lines": "L1705-L1874",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
+          "lines": "L1719-L1895",
           "symbols": [
             "createProtectedWallet",
             "importSecretWallet",
@@ -3299,7 +3299,7 @@
         },
         {
           "file": "src/state/security/nshSecurityPorts.ts",
-          "blobSha": "30497efa2440b5a31342934bb86d74c7f36f5a7b",
+          "blobSha": "1d468a8023417587724bd68e35cb3dd1ad423719",
           "lines": "L112-L175",
           "symbols": [
             "createNshAccountSignerRepository",
@@ -3317,7 +3317,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
           "lines": "L4790-L6902",
           "symbols": [
             "verify_app_passphrase"
@@ -3491,7 +3491,7 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
           "lines": "L1914-L2042",
           "symbols": [
             "canRevealRecoveryMaterial",
@@ -3501,7 +3501,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L174-L491",
           "symbols": [
             "handleReveal"
@@ -3509,7 +3509,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -3955,7 +3955,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -8797,7 +8797,7 @@
       "targets": [
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L10-L86",
           "symbols": [
             "AccountDetailsScreen",
@@ -8851,7 +8851,7 @@
       "targets": [
         {
           "file": "App.tsx",
-          "blobSha": "25b2ff38a6ff8f90c50628aefebb706c5fb6eb57",
+          "blobSha": "190c63cd1a097ed0158949080ff5afe2e195079d",
           "lines": "L57-L106",
           "symbols": [
             "accountPickerOpen",
@@ -8896,7 +8896,7 @@
       "targets": [
         {
           "file": "App.tsx",
-          "blobSha": "25b2ff38a6ff8f90c50628aefebb706c5fb6eb57",
+          "blobSha": "190c63cd1a097ed0158949080ff5afe2e195079d",
           "lines": "L57-L106",
           "symbols": [
             "accountPickerOpen",
@@ -8947,7 +8947,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L27-L258",
           "symbols": [
             "AccountsSettingsPage",
@@ -8999,7 +8999,7 @@
       "targets": [
         {
           "file": "src/screens/OnboardingScreen.tsx",
-          "blobSha": "5be670c89cd88ec0ea8ab3bc33da95dea8c995d2",
+          "blobSha": "59d5aac5273f8d1e4431d449e0c9c3f2029cd722",
           "lines": "L9-L294",
           "symbols": [
             "listHdSourceCandidates",
@@ -9111,7 +9111,7 @@
       "targets": [
         {
           "file": "src/screens/HomeScreen.tsx",
-          "blobSha": "394363a96bae5cbbcb9fccb69444bd6d7b18fa55",
+          "blobSha": "4185ca0707f4c5529a459114e3f33d784980ba10",
           "lines": "L48-L413",
           "symbols": [
             "isWalletBackupDeferred"
@@ -9119,7 +9119,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L26-L317",
           "symbols": [
             "isWalletBackupDeferred"
@@ -9178,8 +9178,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
-          "lines": "L1733-L1738",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
+          "lines": "L1747-L1752",
           "symbols": [
             "saveGeneratedWallet"
           ]
@@ -9232,7 +9232,7 @@
       "targets": [
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L25-L330",
           "symbols": [
             "canConvertToWatchOnly",
@@ -9290,8 +9290,8 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
-          "lines": "L1705-L1738",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
+          "lines": "L1719-L1752",
           "symbols": [
             "createProtectedWallet",
             "saveGeneratedWallet"
@@ -9299,8 +9299,8 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
-          "lines": "L1918-L1977",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
+          "lines": "L2120-L2179",
           "symbols": [
             "begin_mnemonic_wallet_draft",
             "save_mnemonic_wallet_draft"
@@ -9365,8 +9365,8 @@
         },
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "4facfd2625419b3338db676d7317012782d0c0e9",
-          "lines": "L205-L387",
+          "blobSha": "0895915ac8f0ef8a1fc350a2385c00375a75bae2",
+          "lines": "L200-L385",
           "symbols": [
             "listHdSourceCandidates",
             "deriveHdAccount"
@@ -9374,8 +9374,8 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
-          "lines": "L4131-L4136",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
+          "lines": "L4351-L4356",
           "symbols": [
             "derive_hd_wallet_checked"
           ]
@@ -9438,7 +9438,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L10-L15",
           "symbols": [
             "discreetAccountLabel"
@@ -9498,8 +9498,8 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
-          "lines": "L1705-L1838",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
+          "lines": "L1719-L1856",
           "symbols": [
             "createProtectedWallet",
             "importMnemonicWallet",
@@ -9555,8 +9555,8 @@
       "targets": [
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "cacc306e4f13349edc4ecc19a125fd58ab966ef0",
-          "lines": "L1794-L1874",
+          "blobSha": "0adf23e2b0a4213a4c2aa5911430d0b670eac563",
+          "lines": "L1811-L1895",
           "symbols": [
             "importMnemonicWallet",
             "importSecretWallet",
@@ -9565,8 +9565,8 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c3a010dd8659cfa16246397b1b92d6e0d0ded8d2",
-          "lines": "L2011-L2138",
+          "blobSha": "e83cebea9cb88b7151895a7df2b1caae0422564c",
+          "lines": "L1192-L2367",
           "symbols": [
             "import_mnemonic_wallet_with_options",
             "attach_wallet_mnemonic_with_options",
@@ -9619,7 +9619,7 @@
       "targets": [
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L81-L86",
           "symbols": [
             "AccountDetailsScreen"
@@ -13901,7 +13901,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -13912,7 +13912,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -14017,7 +14017,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L174-L506",
           "symbols": [
             "handleReveal",
@@ -14027,7 +14027,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L6-L524",
           "symbols": [
             "MnemonicWordGrid",
@@ -14087,7 +14087,7 @@
       "targets": [
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "85e0390ad624285af8c601f208d5c1d0d10eaff9",
+          "blobSha": "976ce1c75bd3f944fb9184a3cf3d37a6bac2f508",
           "lines": "L6-L524",
           "symbols": [
             "MnemonicWordGrid",
@@ -14132,7 +14132,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L823-L828",
           "symbols": [
             "SecuritySettingsPage"
@@ -14176,7 +14176,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L39-L1200",
           "symbols": [
             "SecuritySettingsPage",
@@ -14493,7 +14493,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "a423b74c1a83c6007d639ad6d7c16af64205e6dd",
+          "blobSha": "21cee2679d6108cfc8f5748683698ae594f42622",
           "lines": "L3-L1096",
           "symbols": [
             "disableFlow",

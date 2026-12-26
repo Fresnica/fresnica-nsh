@@ -76,7 +76,7 @@ function Fixture() {
       <FresnicaButton label="Open funded Send" onPress={()=>{
         installHeadlessLedgerTransport(transport);
         if(!importMnemonicWallet("Funded synthetic",phrase,"long fixture pass","long fixture pass"))throw new Error("fixture import failed");
-        deriveHdWallet("Alternate synthetic",1,"long fixture pass");selectWallet("Funded synthetic");
+        deriveHdWallet("Alternate synthetic",1,"long fixture pass",selectedWallet()??undefined);selectWallet("Funded synthetic");
         if(!addContact("Invoice Contact",address,"42","id") || !addContact("Plain Contact",other,"","none"))throw new Error("fixture contact failed");
         navigateToSend();showing.set(true);stop=initDeepLinkListener();
       }}/>

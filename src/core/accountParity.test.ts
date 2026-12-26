@@ -17,6 +17,8 @@ import { createNshAccountSignerRepository, nshAccountId } from "../state/securit
 import {
   addWatchOnlyWallet,
   attachWalletMnemonic,
+  attachWalletSecret,
+  deferredBackupWalletNames,
   bootstrapWallet,
   canConvertToWatchOnly,
   convertAccountToWatchOnly,
@@ -232,7 +234,7 @@ test("Batch2 (C3): HD derive binds explicit user-selected source, enforces verif
   expect(listHdSourceCandidates().some((c) => c.signerPublicKey === unverified.address)).toBe(true);
 
   // Select a DIFFERENT wallet as selectedWallet() and prove HD derive uses EXPLICIT source (NOT selectedWallet())
-  expect(addWatchOnlyWallet("GBBM6BKZPEHWYO3E3YKREDPQXMS4VK35YLNU7NFBRI26RAN7GI5POFBB", "DifferentSelected")).toBe(true);
+  expect(addWatchOnlyWallet("GAXUGZINCMWFE5WPBMF4H75RYIH522TEGLZHGI7QXRDNGLEUFZJ4RWNY", "DifferentSelected")).toBe(true);
   selectWallet("DifferentSelected");
   expect(selectedWallet()?.name).toBe("DifferentSelected");
 
@@ -392,4 +394,171 @@ test("Batch2 (C3/Polish A): unknown backupPending on mnemonic stays deferred; se
 
   expect(ops.listHdSourceCandidates()).toEqual([]);
   expect(ops.canConvertToWatchOnly({ network: "mainnet", name: mnemUnknown.name, address: mnemUnknown.address })).toBe(false);
+});
+
+test("Batch2 R2 (Cat 1): identity binding enforced on rename, hide, attach, detach, and delete", async () => {
+  await bootstrapWallet();
+  await setAppLockEnabled(false);
+
+  const addrA = "GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ";
+  const addrB = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+  expect(addWatchOnlyWallet(addrA, "BindA")).toBe(true);
+  expect(addWatchOnlyWallet(addrB, "BindB")).toBe(true);
+
+  const wA = wallets().find((w) => w.name === "BindA")!;
+  const sec = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
+
+  // Missing target rejected on rename, hide, attachSecret, attachMnemonic
+  expect(() => renameWallet("BindA", "NoTarget")).toThrow("account-not-found");
+  expect(() => setWalletHidden("BindA", true)).toThrow("account-not-found");
+  expect(() => attachWalletSecret(sec, PASS, PASS, false)).toThrow("watch-only-upgrade-unavailable");
+  expect(() => attachWalletMnemonic(PHRASE, PASS, PASS, false)).toThrow("watch-only-upgrade-unavailable");
+
+  // Wrong address or wrong network rejected
+  expect(() => renameWallet("BindA", "WrongAddr", { network: "mainnet", name: "BindA", address: addrB })).toThrow("account-not-found");
+  expect(() => renameWallet("BindA", "WrongNet", { network: "testnet", name: "BindA", address: addrA })).toThrow("account-not-found");
+  expect(() => setWalletHidden("BindA", true, { network: "mainnet", name: "BindA", address: addrB })).toThrow("account-not-found");
+  expect(() => attachWalletSecret(sec, PASS, PASS, false, { network: "mainnet", name: "BindA", address: addrB })).toThrow("watch-only-upgrade-unavailable");
+
+  // Hidden watch-only rejected on attach
+  setWalletHidden("BindA", true, wA);
+  const wAHidden = wallets().find((w) => w.name === "BindA")!;
+  expect(() => attachWalletSecret(sec, PASS, PASS, false, wAHidden)).toThrow("watch-only-upgrade-unavailable");
+  expect(() => attachWalletMnemonic(PHRASE, PASS, PASS, false, wAHidden)).toThrow("watch-only-upgrade-unavailable");
+  setWalletHidden("BindA", false, wAHidden);
+
+  // removeWalletChecked rejects non-empty slot on watch-only
+  expect(() => getBridge().removeWalletChecked("mainnet", "BindA", addrA, "stale-slot")).toThrow("account-removal-target-changed");
+
+  // Protected wallet: removeWalletChecked & detachWalletSignerChecked reject EMPTY slot
+  const wSec = wallets().find((w) => w.name === "Mnem0")!;
+  expect(() => getBridge().removeWalletChecked("mainnet", wSec.name, wSec.address, "")).toThrow("account-removal-target-changed");
+  expect(() => getBridge().detachWalletSignerChecked("mainnet", wSec.name, wSec.address, "", PASS)).toThrow("watch-only-conversion-retired");
+});
+
+test("Batch2 R2 (Cat 2): address uniqueness enforced and watch-only upgrade preserves original name/label", async () => {
+  await bootstrapWallet();
+  await setAppLockEnabled(false);
+
+  const addrWatch = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  expect(addWatchOnlyWallet(addrWatch, "UniqueWatch")).toBe(true);
+  // Duplicate against visible watch-only rejected
+  expect(addWatchOnlyWallet(addrWatch, "DupVisible")).toBe(false);
+
+  const secDraft = createProtectedWallet("OrigNoLabel", PASS, "12", PASS, false);
+  expect(secDraft).toBeTruthy();
+  expect(saveGeneratedWallet(secDraft!, null)).toBe(true);
+  const wTmp = wallets().find((w) => w.name === "OrigNoLabel")!;
+  finishVerifiedBackup(wTmp.name, wTmp.address);
+  // Duplicate against protected wallet rejected
+  expect(addWatchOnlyWallet(wTmp.address, "DupProtected")).toBe(false);
+
+  // Use existing Mnem0 (no custom label) for detach -> hide -> dup rejected -> upgrade in place preserves no label
+  const wMnem0 = wallets().find((w) => w.name === "Mnem0")!;
+  expect(wMnem0.label).toBeFalsy();
+  detachWalletSigner(PASS, wMnem0);
+  await new Promise((r) => setTimeout(r, 20));
+  setWalletHidden("Mnem0", true, wallets().find((w) => w.name === "Mnem0")!);
+  expect(addWatchOnlyWallet(wMnem0.address, "DupHidden")).toBe(false);
+
+  // Restore -> upgrade in place under a DIFFERENT incoming name -> MUST NOT overwrite original name or invent label
+  setWalletHidden("Mnem0", false, wallets().find((w) => w.name === "Mnem0")!);
+  expect(importMnemonicWallet("ShouldNotBecomeLabel", PHRASE, PASS, "", false, { accountIndex: 0, language: "english" })).toBe(true);
+  expect(wallets().some((w) => w.name === "ShouldNotBecomeLabel")).toBe(false);
+  const upgraded = wallets().find((w) => w.name === "Mnem0")!;
+  expect(upgraded.protected).toBe(true);
+  expect(upgraded.label).toBeFalsy();
+});
+
+test("Batch2 R2 (Cat 3): HD derive rejects omitted source, hidden/secret/unverified sources before passphrase, and non-integer indices", async () => {
+  await bootstrapWallet();
+  await setAppLockEnabled(false);
+
+  const wSec = wallets().find((w) => w.name === "SecTemp")!;
+  const wMnem = wallets().find((w) => w.name === "Mnem0")!;
+
+  // Omitted explicitSource throws hd-source-not-eligible (never falls back to selectedWallet)
+  selectWallet("Mnem0");
+  expect(() => deriveHdWallet("NoSource", 1, PASS)).toThrow("hd-source-not-eligible");
+
+  // Secret wallet rejected as HD source even with wrong passphrase
+  expect(() => deriveHdWallet("FromSec", 1, "wrong-pass", wSec)).toThrow("hd-source-not-eligible");
+
+  // Hidden confirmed mnemonic wallet rejected as HD source (TS + Rust) even with wrong passphrase
+  setWalletHidden("Mnem0", true, wMnem);
+  const wMnemHidden = wallets().find((w) => w.name === "Mnem0")!;
+  expect(listHdSourceCandidates().some((c) => c.signerPublicKey === wMnem.address)).toBe(false);
+  expect(() => deriveHdWallet("FromHidden", 1, "wrong-pass", wMnemHidden)).toThrow("hd-source-not-eligible");
+  const mnemSlot = getBridge().systemAuthSlotId("mainnet", "Mnem0");
+  expect(() =>
+    getBridge().deriveHdWalletChecked("mainnet", "Mnem0", wMnem.address, mnemSlot, "FromHiddenRust", 1, "wrong-pass"),
+  ).toThrow("hd-source-not-eligible");
+  setWalletHidden("Mnem0", false, wMnemHidden);
+
+  // Non-integer, negative, NaN, and > 0x7fffffff indices rejected
+  const wMnemVis = wallets().find((w) => w.name === "Mnem0")!;
+  for (const bad of [-1, 1.5, Number.NaN, 0x8000_0000]) {
+    expect(() => deriveHdWallet("BadIdx", bad, PASS, wMnemVis)).toThrow("invalid-derivation-index");
+  }
+});
+
+test("Batch2 R2 (Cat 4): pending backup blocks hide, delete, detach, HD derive; unknown walletType fails closed; prefs cannot override Rust truth", async () => {
+  await bootstrapWallet();
+  await setAppLockEnabled(false);
+
+  const draft = createProtectedWallet("GuardMnem", PASS, "12", PASS, false);
+  expect(draft).toBeTruthy();
+  expect(saveGeneratedWallet(draft!, null)).toBe(true);
+  const wDef = wallets().find((w) => w.name === "GuardMnem")!;
+
+  // All 4 operations blocked while backup pending
+  expect(isWalletBackupDeferred(wDef)).toBe(true);
+  expect(() => setWalletHidden("GuardMnem", true, wDef)).toThrow();
+  expect(removeSelectedWallet(wDef)).toBe(false);
+  expect(canConvertToWatchOnly(wDef)).toBe(false);
+  expect(() => detachWalletSigner(PASS, wDef)).toThrow("account-delete-requires-verified-backup");
+  expect(() => deriveHdWallet("BadChild", 1, PASS, wDef)).toThrow("hd-source-not-eligible");
+
+  // Verify backup on Rust -> persistent backupPending:false wins even if stale deferred prefs still contain name
+  deferredBackupWalletNames.set(["GuardMnem"]);
+  finishVerifiedBackup(wDef.name, wDef.address);
+  const wVerified = wallets().find((w) => w.name === "GuardMnem")!;
+  deferredBackupWalletNames.set(["GuardMnem"]);
+  expect(isWalletBackupDeferred(wVerified)).toBe(false);
+  deferredBackupWalletNames.set([]);
+
+  // Unknown protected walletType fails closed in accountOperations
+  const unknownWallet: WalletSummary = {
+    name: "FutureKind",
+    address: "GDLVVGABQKYQVN6VJP7NHSLEA45A5YLS6PNKMIZFV4BBU2HXA5IRVHUR",
+    network: "mainnet",
+    protected: true,
+    walletType: "future-hw" as unknown as WalletSummary["walletType"],
+  };
+  const ops = createAccountOperationsController({
+    getBridge: () => ({ systemAuthSlotId: () => "slot-x" } as unknown as FresnicaBridge),
+    getNetwork: () => "mainnet",
+    getWallets: () => [unknownWallet],
+    getWalletOrder: () => [],
+    commitWalletOrder: () => {},
+    getScopeEpoch: () => 1,
+    getAuthGeneration: () => 1,
+    isProtectionExclusiveBlocked: () => false,
+    runProtectionExclusive: (work) => work(),
+    stageAccountMutationRevocation: (name) => ({ tokens: new Map([[name, 1]]), previousDisposals: new Map(), alreadyRevoked: new Set() }),
+    rollbackAccountMutationRevocation: () => {},
+    reconcilePendingBiometricRevocations: async () => [],
+    clearDeferredBackupFor: () => {},
+    onAccountRenamed: () => {},
+    onAccountVisibilityChanged: () => {},
+    onAccountDetached: () => {},
+    onAccountDeletedCommitted: () => {},
+    onReloadState: () => {},
+    onHdDerived: () => {},
+  });
+  expect(ops.isBackupPendingForAccount(unknownWallet)).toBe(true);
+  expect(() => ops.setWalletHidden("FutureKind", true, unknownWallet)).toThrow("account-hide-requires-verified-backup");
+  expect(() => ops.deleteAccountChecked(unknownWallet)).toThrow("account-delete-requires-verified-backup");
+  expect(() => ops.detachWalletSignerSync(PASS, unknownWallet)).toThrow("account-delete-requires-verified-backup");
+  expect(() => ops.deriveHdAccount({ source: unknownWallet, newName: "X", accountIndex: 1, passcode: PASS })).toThrow("hd-source-not-eligible");
 });

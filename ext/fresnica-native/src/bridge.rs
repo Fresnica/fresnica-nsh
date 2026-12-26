@@ -475,25 +475,30 @@ fn set_wallet_hidden_checked(inner:&BridgeInner,network:Option<&str>,name:&str,e
     let _protection=inner.protection_gate.lock().map_err(|_|"protection-busy")?;
     let mut reads=inner.ledger_reads.lock().map_err(|_|"node-read-unavailable")?;
     inner.lock_gate.ensure_unlocked()?;
+    if name.trim().is_empty(){return Err("account-hide-target-changed".into());}
     let storage=WalletStorage::new(&inner.home)?;
     let mut record=storage.load(name.trim())?;
-    let available=|w:&WalletRecord,net:&str|w.address.starts_with('G')||w.network==net;
-    if expected.is_some_and(|addr|addr!=record.address)||network.is_some_and(|net|!["mainnet","testnet"].contains(&net)||!available(&record,net)){
+    if expected.is_some_and(|addr|addr.trim().is_empty()||addr.trim()!=record.address)
+        ||network.is_some_and(|net|!wallet_available_on_network(&record,net)){
         return Err("account-hide-target-changed".into());
     }
-    let visible=|w:&WalletRecord|w.metadata.get("hidden").and_then(|v|v.as_bool())!=Some(true);
-    if hidden==!visible(&record){return serde_json::to_string(&wallet_to_json(&record)).map_err(|e|e.to_string());}
+    let out_net=network.unwrap_or(&record.network);
+    let visible=|w:&WalletRecord|!is_hidden(w);
+    if hidden==!visible(&record){return serde_json::to_string(&wallet_to_json_for_network(&record,out_net)).map_err(|e|e.to_string());}
     if hidden{
+        if needs_backup(&record){
+            return Err("account-hide-requires-verified-backup".into());
+        }
         let others=storage.list()?;
         for net in ["mainnet","testnet"]{
-            if available(&record,net)&&!others.iter().any(|w|w.name!=record.name&&visible(w)&&available(w,net)){
+            if wallet_available_on_network(&record,net)&&!others.iter().any(|w|w.name!=record.name&&visible(w)&&wallet_available_on_network(w,net)){
                 return Err("account-hide-requires-visible-account".into());
             }
         }
     }
     record.metadata.insert("hidden".into(),json!(hidden));
     storage.save(&record,true)?;inner.retire_review_scope(&mut reads);
-    serde_json::to_string(&wallet_to_json(&record)).map_err(|e|e.to_string())
+    serde_json::to_string(&wallet_to_json_for_network(&record,out_net)).map_err(|e|e.to_string())
 }
 struct ActiveSubmit<'a> { inner: &'a BridgeInner, address: String }
 impl Drop for ActiveSubmit<'_> {
@@ -849,8 +854,32 @@ fn decode_unlock_key_b64(unlock_key_b64: &str) -> Result<Zeroizing<Vec<u8>>, Str
 
 // Pre-v28 records do not distinguish imported from generated mnemonics. Never
 // infer proof of backup from the presence of an encrypted signer.
+fn is_hidden(w: &WalletRecord) -> bool {
+    w.metadata.get("hidden").and_then(|v| v.as_bool()) == Some(true)
+}
+
+fn is_supported_network(network: &str) -> bool {
+    matches!(network, "mainnet" | "testnet")
+}
+
+fn wallet_available_on_network(w: &WalletRecord, network: &str) -> bool {
+    is_supported_network(network) && (w.address.starts_with('G') || w.network == network)
+}
+
+fn wallet_to_json_for_network(w: &WalletRecord, network: &str) -> serde_json::Value {
+    let mut obj = wallet_to_json(w);
+    if w.address.starts_with('G') && is_supported_network(network) {
+        obj["network"] = json!(network);
+    }
+    obj
+}
+
 fn needs_backup(w: &WalletRecord) -> bool {
-    w.wallet_type == "mnemonic" && w.metadata.get("backupVerified").and_then(|v| v.as_bool()) != Some(true)
+    match w.wallet_type.as_str() {
+        "watch-only" | "secret" => false,
+        "mnemonic" => w.metadata.get("backupVerified").and_then(|v| v.as_bool()) != Some(true),
+        _ => true,
+    }
 }
 
 fn store_backup_state(w: &mut WalletRecord, verified: bool) {
@@ -919,38 +948,26 @@ fn validate_mnemonic_import_options<'a>(
 fn save_or_upgrade_visible_watch_only(
     storage: &WalletStorage,
     mut incoming: WalletRecord,
-    preferred_label: &str,
-) -> Result<WalletRecord, String> {
-    let existing = storage
+) -> Result<(WalletRecord, bool), String> {
+    let matches: Vec<_> = storage
         .list()?
         .into_iter()
-        .find(|w| w.address == incoming.address);
-    if let Some(current) = existing {
-        let is_hidden = current
-            .metadata
-            .get("hidden")
-            .and_then(|v| v.as_bool())
-            == Some(true);
-        if !current.watch_only() || is_hidden {
+        .filter(|w| w.address == incoming.address)
+        .collect();
+    if matches.len() > 1 {
+        return Err("duplicate-account-identity".to_owned());
+    }
+    if let Some(current) = matches.first() {
+        if !current.watch_only() || is_hidden(current) {
             return Err("duplicate-account-identity".to_owned());
         }
         incoming.name = current.name.clone();
         preserve_account_identity_metadata(&current.metadata, &mut incoming.metadata);
-        let has_label = incoming
-            .metadata
-            .get("label")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
-        if !has_label && !preferred_label.trim().is_empty() && preferred_label.trim() != current.name {
-            incoming
-                .metadata
-                .insert("label".to_owned(), json!(preferred_label.trim()));
-        }
         storage.save(&incoming, true)?;
-        return Ok(incoming);
+        return Ok((incoming, true));
     }
     storage.save(&incoming, false)?;
-    Ok(incoming)
+    Ok((incoming, false))
 }
 
 fn detach_wallet_signer_impl(
@@ -963,28 +980,31 @@ fn detach_wallet_signer_impl(
 ) -> Result<(WalletRecord, Vec<String>), String> {
     let _protection = inner.protection_gate.lock().map_err(|_| "protection-busy")?;
     inner.lock_gate.ensure_unlocked()?;
+    if !is_supported_network(network) || name.trim().is_empty() {
+        return Err("account-detach-target-changed".to_owned());
+    }
     let passcode = Zeroizing::new(passcode.to_owned());
     let _client = inner.build_client(network)?;
     let storage = WalletStorage::new(&inner.home)?;
     let record = storage.load(name.trim())?;
-    let available = |w: &WalletRecord, net: &str| w.address.starts_with('G') || w.network == net;
-    if !available(&record, network)
-        || expected_address.is_some_and(|addr| addr != record.address)
+    if !wallet_available_on_network(&record, network)
+        || expected_address.is_some_and(|addr| addr.is_empty() || addr != record.address)
     {
         return Err("account-detach-target-changed".to_owned());
     }
-    let is_hidden = record
-        .metadata
-        .get("hidden")
-        .and_then(|v| v.as_bool())
-        == Some(true);
-    if record.watch_only() || is_hidden {
+    if record.watch_only() || is_hidden(&record) {
         return Err("watch-only-conversion-unavailable".to_owned());
     }
     if needs_backup(&record) {
         return Err("account-delete-requires-verified-backup".to_owned());
     }
+    if storage.list()?.iter().filter(|w| w.address == record.address).count() != 1 {
+        return Err("watch-only-conversion-unavailable".to_owned());
+    }
     if let Some(expected_slot) = expected_slot_id {
+        if expected_slot.is_empty() {
+            return Err("watch-only-conversion-retired".to_owned());
+        }
         let actual_slot = system_auth_slot(&record)?.storage_id();
         if actual_slot != expected_slot {
             return Err("watch-only-conversion-retired".to_owned());
@@ -1009,26 +1029,37 @@ fn detach_wallet_signer_impl(
     Ok((updated, cleanup_errors))
 }
 
+enum SlotExpectation<'a> {
+    LegacyUnchecked,
+    Checked(&'a str),
+}
+
 fn remove_wallet_impl(
     inner: &BridgeInner,
     network: &str,
     name: &str,
     expected_address: &str,
-    expected_slot_id: Option<&str>,
+    expected_slot_id: SlotExpectation<'_>,
 ) -> Result<Vec<String>, String> {
     let _protection = inner.protection_gate.lock().map_err(|_| "protection-busy")?;
     let storage = WalletStorage::new(&inner.home)?;
     inner.lock_gate.ensure_unlocked()?;
-    let record = storage.load(name.trim())?;
-    let available = |w: &WalletRecord, net: &str| w.address.starts_with('G') || w.network == net;
-    if !["mainnet", "testnet"].contains(&network)
-        || !available(&record, network)
-        || record.address != expected_address
-    {
+    if !is_supported_network(network) || name.trim().is_empty() || expected_address.is_empty() {
         return Err("account-removal-target-changed".to_owned());
     }
-    if let Some(expected_slot) = expected_slot_id {
-        if !record.watch_only() {
+    let record = storage.load(name.trim())?;
+    if !wallet_available_on_network(&record, network) || record.address != expected_address {
+        return Err("account-removal-target-changed".to_owned());
+    }
+    if let SlotExpectation::Checked(expected_slot) = expected_slot_id {
+        if record.watch_only() {
+            if !expected_slot.is_empty() {
+                return Err("account-removal-target-changed".to_owned());
+            }
+        } else {
+            if expected_slot.is_empty() {
+                return Err("account-removal-target-changed".to_owned());
+            }
             let actual_slot = system_auth_slot(&record)?.storage_id();
             if actual_slot != expected_slot {
                 return Err("account-removal-target-changed".to_owned());
@@ -1043,12 +1074,12 @@ fn remove_wallet_impl(
         .into_iter()
         .filter(|w| w.name != record.name)
         .collect();
-    let visible = |w: &WalletRecord| w.metadata.get("hidden").and_then(|v| v.as_bool()) != Some(true);
+    let visible = |w: &WalletRecord| !is_hidden(w);
     if visible(&record) && !others.is_empty() {
         for net in ["mainnet", "testnet"] {
-            if available(&record, net)
-                && others.iter().any(|w| available(w, net))
-                && !others.iter().any(|w| visible(w) && available(w, net))
+            if wallet_available_on_network(&record, net)
+                && others.iter().any(|w| wallet_available_on_network(w, net))
+                && !others.iter().any(|w| visible(w) && wallet_available_on_network(w, net))
             {
                 return Err("account-delete-requires-visible-account".to_owned());
             }
@@ -1093,23 +1124,42 @@ fn derive_hd_wallet_impl(
     }
     let _protection = inner.protection_gate.lock().map_err(|_| "protection-busy")?;
     inner.lock_gate.ensure_unlocked()?;
-    let passcode = Zeroizing::new(passcode.to_owned());
-    let storage = WalletStorage::new(&inner.home)?;
-    crate::app_protection::authorize_provision(&storage, passcode.as_str(), "", false)?;
-    let client = inner.build_client(network)?;
-    let source = client.resolve_wallet(Some(source_name.trim()))?;
-    if expected_source_address.is_some_and(|addr| addr != source.address) {
+    if !is_supported_network(network) {
+        return Err("unknown-network".to_owned());
+    }
+    let trimmed_source = source_name.trim();
+    if trimmed_source.is_empty() {
         return Err("hd-source-not-eligible".to_owned());
     }
-    if source.watch_only() || source.wallet_type != "mnemonic" || needs_backup(&source) {
+    let storage = WalletStorage::new(&inner.home)?;
+    let source = storage
+        .load(trimmed_source)
+        .map_err(|_| "hd-source-not-eligible".to_owned())?;
+    if !wallet_available_on_network(&source, network)
+        || expected_source_address.is_some_and(|addr| addr.is_empty() || addr != source.address)
+        || source.watch_only()
+        || source.wallet_type != "mnemonic"
+        || is_hidden(&source)
+        || needs_backup(&source)
+    {
+        return Err("hd-source-not-eligible".to_owned());
+    }
+    if storage.list()?.iter().filter(|w| w.address == source.address).count() != 1 {
         return Err("hd-source-not-eligible".to_owned());
     }
     if let Some(expected_slot) = expected_source_slot_id {
-        let actual_slot = system_auth_slot(&source)?.storage_id();
+        if expected_slot.is_empty() {
+            return Err("hd-source-not-eligible".to_owned());
+        }
+        let actual_slot = system_auth_slot(&source)
+            .map(|s| s.storage_id())
+            .map_err(|_| "hd-source-not-eligible".to_owned())?;
         if actual_slot != expected_slot {
             return Err("hd-source-not-eligible".to_owned());
         }
     }
+    let passcode = Zeroizing::new(passcode.to_owned());
+    crate::app_protection::authorize_provision(&storage, passcode.as_str(), "", false)?;
     let RevealedSigningMaterial::Mnemonic {
         mnemonic,
         mnemonic_passphrase,
@@ -1129,7 +1179,152 @@ fn derive_hd_wallet_impl(
         passcode.as_str(),
     )?;
     store_backup_state(&mut derived, true);
-    save_or_upgrade_visible_watch_only(&storage, derived, new_name.trim())
+    let mut reads = inner
+        .ledger_reads
+        .lock()
+        .map_err(|_| "node-read-unavailable".to_owned())?;
+    let (saved, upgraded) = save_or_upgrade_visible_watch_only(&storage, derived)?;
+    if upgraded {
+        inner.retire_review_scope(&mut reads);
+    }
+    Ok(saved)
+}
+
+fn attach_wallet_secret_impl(
+    inner: &BridgeInner,
+    network: &str,
+    name: &str,
+    expected_address: Option<&str>,
+    secret: &str,
+    passcode: &str,
+    confirmation: &str,
+    short_risk_accepted: bool,
+) -> Result<WalletRecord, String> {
+    let _protection = inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+    let secret = Zeroizing::new(secret.to_owned());
+    let passcode = Zeroizing::new(passcode.to_owned());
+    let confirmation = Zeroizing::new(confirmation.to_owned());
+    inner.lock_gate.ensure_unlocked()?;
+    if !is_supported_network(network) || name.trim().is_empty() {
+        return Err("watch-only-upgrade-unavailable".to_owned());
+    }
+    let storage = WalletStorage::new(&inner.home)?;
+    let record = storage.load(name.trim())?;
+    if !wallet_available_on_network(&record, network)
+        || expected_address.is_some_and(|addr| addr.trim().is_empty() || addr.trim() != record.address)
+        || !record.watch_only()
+        || is_hidden(&record)
+    {
+        return Err("watch-only-upgrade-unavailable".to_owned());
+    }
+    if storage.list()?.iter().filter(|w| w.address == record.address).count() != 1 {
+        return Err("duplicate-account-identity".to_owned());
+    }
+    let _protection_inventory = crate::app_protection::authorize_provision(
+        &storage, passcode.as_str(), confirmation.as_str(), short_risk_accepted,
+    )?;
+    let mut updated = attach_secret_record(&record, secret.as_str().trim(), passcode.as_str())?;
+    preserve_account_identity_metadata(&record.metadata, &mut updated.metadata);
+    let mut reads = inner
+        .ledger_reads
+        .lock()
+        .map_err(|_| "node-read-unavailable".to_owned())?;
+    storage.save(&updated, true)?;
+    inner.retire_review_scope(&mut reads);
+    Ok(updated)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attach_wallet_mnemonic_impl(
+    inner: &BridgeInner,
+    network: &str,
+    name: &str,
+    expected_address: Option<&str>,
+    phrase: &str,
+    mnemonic_passphrase: &str,
+    account_index: u32,
+    language: &str,
+    passcode: &str,
+    confirmation: &str,
+    short_risk_accepted: bool,
+) -> Result<WalletRecord, String> {
+    let lang_opt = validate_mnemonic_import_options(account_index, language)?;
+    let _protection = inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+    let phrase = Zeroizing::new(phrase.to_owned());
+    let mnemonic_passphrase = Zeroizing::new(mnemonic_passphrase.to_owned());
+    let passcode = Zeroizing::new(passcode.to_owned());
+    let confirmation = Zeroizing::new(confirmation.to_owned());
+    inner.lock_gate.ensure_unlocked()?;
+    if !is_supported_network(network) || name.trim().is_empty() {
+        return Err("watch-only-upgrade-unavailable".to_owned());
+    }
+    let storage = WalletStorage::new(&inner.home)?;
+    let record = storage.load(name.trim())?;
+    if !wallet_available_on_network(&record, network)
+        || expected_address.is_some_and(|addr| addr.trim().is_empty() || addr.trim() != record.address)
+        || !record.watch_only()
+        || is_hidden(&record)
+    {
+        return Err("watch-only-upgrade-unavailable".to_owned());
+    }
+    if storage.list()?.iter().filter(|w| w.address == record.address).count() != 1 {
+        return Err("duplicate-account-identity".to_owned());
+    }
+    let _protection_inventory = crate::app_protection::authorize_provision(
+        &storage, passcode.as_str(), confirmation.as_str(), short_risk_accepted,
+    )?;
+    let mut updated = attach_mnemonic_record(
+        &record,
+        phrase.as_str().trim(),
+        mnemonic_passphrase.as_str(),
+        account_index as usize,
+        lang_opt,
+        passcode.as_str(),
+    )?;
+    store_backup_state(&mut updated, true);
+    preserve_account_identity_metadata(&record.metadata, &mut updated.metadata);
+    let mut reads = inner
+        .ledger_reads
+        .lock()
+        .map_err(|_| "node-read-unavailable".to_owned())?;
+    storage.save(&updated, true)?;
+    inner.retire_review_scope(&mut reads);
+    Ok(updated)
+}
+
+fn rename_wallet_checked(
+    inner: &BridgeInner,
+    network: Option<&str>,
+    name: &str,
+    expected_address: Option<&str>,
+    label: &str,
+) -> Result<String, String> {
+    let _protection = inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+    inner.lock_gate.ensure_unlocked()?;
+    if name.trim().is_empty() {
+        return Err("account-rename-target-changed".to_owned());
+    }
+    let storage = WalletStorage::new(&inner.home)?;
+    let mut record = storage.load(name.trim())?;
+    if network.is_some_and(|net| !wallet_available_on_network(&record, net))
+        || expected_address.is_some_and(|addr| addr.trim().is_empty() || addr.trim() != record.address)
+    {
+        return Err("account-rename-target-changed".to_owned());
+    }
+    let clean = label.trim();
+    if clean.chars().count() > 48 {
+        return Err("Account label must be 48 characters or fewer".to_owned());
+    }
+    if clean.is_empty() {
+        record.metadata.remove("label");
+    } else {
+        record
+            .metadata
+            .insert("label".to_owned(), serde_json::Value::String(clean.to_owned()));
+    }
+    storage.save(&record, true)?;
+    let out_net = network.unwrap_or(&record.network);
+    serde_json::to_string(&wallet_to_json_for_network(&record, out_net)).map_err(|e| e.to_string())
 }
 
 fn wallet_to_json(w: &WalletRecord) -> serde_json::Value {
@@ -1909,10 +2104,17 @@ impl FresnicaBridge {
         address: String,
     ) -> Result<String, String> {
         let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        self.inner.lock_gate.ensure_unlocked()?;
+        if !is_supported_network(&network) {
+            return Err("unknown-network".to_owned());
+        }
         let storage = WalletStorage::new(&self.inner.home)?;
         let record = import_watch_record(name.trim(), &network, address.trim())?;
+        if storage.list()?.iter().any(|w| w.address == record.address) {
+            return Err("duplicate-account-identity".to_owned());
+        }
         storage.save(&record, false)?;
-        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+        serde_json::to_string(&wallet_to_json_for_network(&record, &network)).map_err(|e| e.to_string())
     }
 
     /// Generates an in-memory, protected 12- or 24-word draft without creating a wallet record.
@@ -2001,9 +2203,13 @@ impl FresnicaBridge {
         };
         store_backup_state(&mut draft.record, verified);
         let storage = WalletStorage::new(&self.inner.home)?;
-        if storage.list()? != draft.protection_inventory { return Err("protection-context-changed".to_owned()); }
+        let existing = storage.list()?;
+        if existing != draft.protection_inventory { return Err("protection-context-changed".to_owned()); }
+        if existing.iter().any(|w| w.address == draft.record.address) {
+            return Err("duplicate-account-identity".to_owned());
+        }
         storage.save(&draft.record, false)?;
-        let payload = wallet_to_json(&draft.record).to_string();
+        let payload = wallet_to_json_for_network(&draft.record, &network).to_string();
         *slot = None;
         Ok(payload)
     }
@@ -2034,8 +2240,16 @@ impl FresnicaBridge {
             secret.as_str().trim(),
             passcode.as_str(),
         )?;
-        let saved = save_or_upgrade_visible_watch_only(&storage, record, name.trim())?;
-        serde_json::to_string(&wallet_to_json(&saved)).map_err(|e| e.to_string())
+        let mut reads = self
+            .inner
+            .ledger_reads
+            .lock()
+            .map_err(|_| "node-read-unavailable".to_owned())?;
+        let (saved, upgraded) = save_or_upgrade_visible_watch_only(&storage, record)?;
+        if upgraded {
+            self.inner.retire_review_scope(&mut reads);
+        }
+        serde_json::to_string(&wallet_to_json_for_network(&saved, &network)).map_err(|e| e.to_string())
     }
 
     /// Imports and protects a BIP-39 mnemonic with explicit passphrase, derivation index, and language.
@@ -2075,8 +2289,16 @@ impl FresnicaBridge {
             passcode.as_str(),
         )?;
         store_backup_state(&mut record, true);
-        let saved = save_or_upgrade_visible_watch_only(&storage, record, name.trim())?;
-        serde_json::to_string(&wallet_to_json(&saved)).map_err(|e| e.to_string())
+        let mut reads = self
+            .inner
+            .ledger_reads
+            .lock()
+            .map_err(|_| "node-read-unavailable".to_owned())?;
+        let (saved, upgraded) = save_or_upgrade_visible_watch_only(&storage, record)?;
+        if upgraded {
+            self.inner.retire_review_scope(&mut reads);
+        }
+        serde_json::to_string(&wallet_to_json_for_network(&saved, &network)).map_err(|e| e.to_string())
     }
 
     /// Imports and protects an existing BIP-39 mnemonic phrase via `fresnica-client`.
@@ -2112,21 +2334,28 @@ impl FresnicaBridge {
         confirmation: String,
         short_risk_accepted: bool,
     ) -> Result<String, String> {
-        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
-        let secret = Zeroizing::new(secret);
-        let passcode = Zeroizing::new(passcode);
-        let confirmation = Zeroizing::new(confirmation);
-        self.inner.lock_gate.ensure_unlocked()?;
-        let protection_storage = WalletStorage::new(&self.inner.home)?;
-        let _protection_inventory = crate::app_protection::authorize_provision(
-            &protection_storage, passcode.as_str(), confirmation.as_str(), short_risk_accepted,
+        let updated = attach_wallet_secret_impl(
+            &self.inner, &network, &name, None, &secret, &passcode, &confirmation, short_risk_accepted,
         )?;
-        let _client = self.inner.build_client(&network)?;
-        let record = WalletStorage::new(&self.inner.home)?.load(name.trim())?;
-        let mut updated = attach_secret_record(&record, secret.as_str().trim(), passcode.as_str())?;
-        preserve_account_identity_metadata(&record.metadata, &mut updated.metadata);
-        WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
-        serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
+        serde_json::to_string(&wallet_to_json_for_network(&updated, &network)).map_err(|e| e.to_string())
+    }
+
+    /// Attaches a secret key bound strictly to the expected watch-only account address and network.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_wallet_secret_checked(
+        &self,
+        network: String,
+        name: String,
+        expected_address: String,
+        secret: String,
+        passcode: String,
+        confirmation: String,
+        short_risk_accepted: bool,
+    ) -> Result<String, String> {
+        let updated = attach_wallet_secret_impl(
+            &self.inner, &network, &name, Some(&expected_address), &secret, &passcode, &confirmation, short_risk_accepted,
+        )?;
+        serde_json::to_string(&wallet_to_json_for_network(&updated, &network)).map_err(|e| e.to_string())
     }
 
     /// Attaches a BIP-39 mnemonic with explicit passphrase, derivation index, and language while preserving account metadata.
@@ -2143,31 +2372,31 @@ impl FresnicaBridge {
         confirmation: String,
         short_risk_accepted: bool,
     ) -> Result<String, String> {
-        let lang_opt = validate_mnemonic_import_options(account_index, &language)?;
-        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
-        let phrase = Zeroizing::new(phrase);
-        let mnemonic_passphrase = Zeroizing::new(mnemonic_passphrase);
-        let passcode = Zeroizing::new(passcode);
-        let confirmation = Zeroizing::new(confirmation);
-        self.inner.lock_gate.ensure_unlocked()?;
-        let protection_storage = WalletStorage::new(&self.inner.home)?;
-        let _protection_inventory = crate::app_protection::authorize_provision(
-            &protection_storage, passcode.as_str(), confirmation.as_str(), short_risk_accepted,
+        let updated = attach_wallet_mnemonic_impl(
+            &self.inner, &network, &name, None, &phrase, &mnemonic_passphrase, account_index, &language, &passcode, &confirmation, short_risk_accepted,
         )?;
-        let _client = self.inner.build_client(&network)?;
-        let record = WalletStorage::new(&self.inner.home)?.load(name.trim())?;
-        let mut updated = attach_mnemonic_record(
-            &record,
-            phrase.as_str().trim(),
-            mnemonic_passphrase.as_str(),
-            account_index as usize,
-            lang_opt,
-            passcode.as_str(),
+        serde_json::to_string(&wallet_to_json_for_network(&updated, &network)).map_err(|e| e.to_string())
+    }
+
+    /// Attaches a BIP-39 mnemonic bound strictly to the expected watch-only account address and network.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_wallet_mnemonic_checked(
+        &self,
+        network: String,
+        name: String,
+        expected_address: String,
+        phrase: String,
+        mnemonic_passphrase: String,
+        account_index: u32,
+        language: String,
+        passcode: String,
+        confirmation: String,
+        short_risk_accepted: bool,
+    ) -> Result<String, String> {
+        let updated = attach_wallet_mnemonic_impl(
+            &self.inner, &network, &name, Some(&expected_address), &phrase, &mnemonic_passphrase, account_index, &language, &passcode, &confirmation, short_risk_accepted,
         )?;
-        store_backup_state(&mut updated, true);
-        preserve_account_identity_metadata(&record.metadata, &mut updated.metadata);
-        WalletStorage::new(&self.inner.home)?.save(&updated, true)?;
-        serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
+        serde_json::to_string(&wallet_to_json_for_network(&updated, &network)).map_err(|e| e.to_string())
     }
 
     /// Attaches a BIP-39 mnemonic phrase to an existing watch-only wallet, preserving identity verification.
@@ -2208,7 +2437,7 @@ impl FresnicaBridge {
             None,
             &passcode,
         )?;
-        serde_json::to_string(&wallet_to_json(&updated)).map_err(|e| e.to_string())
+        serde_json::to_string(&wallet_to_json_for_network(&updated, &network)).map_err(|e| e.to_string())
     }
 
     /// Checked watch-only conversion bound to exact address and current slot fingerprint.
@@ -2230,7 +2459,7 @@ impl FresnicaBridge {
             &passcode,
         )?;
         Ok(json!({
-            "wallet": wallet_to_json(&updated),
+            "wallet": wallet_to_json_for_network(&updated, &network),
             "detached": true,
             "cleanupPending": !cleanup_errors.is_empty(),
             "cleanupErrors": cleanup_errors,
@@ -2345,22 +2574,18 @@ impl FresnicaBridge {
 
     /// Updates a wallet's user-facing display label in `WalletRecord.metadata`.
     pub fn rename_wallet(&self, name: String, label: String) -> Result<String, String> {
-        let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
-        let storage = WalletStorage::new(&self.inner.home)?;
-        let mut record = storage.load(name.trim())?;
-        let clean = label.trim();
-        if clean.chars().count() > 48 {
-            return Err("Account label must be 48 characters or fewer".to_owned());
-        }
-        if clean.is_empty() {
-            record.metadata.remove("label");
-        } else {
-            record
-                .metadata
-                .insert("label".to_owned(), serde_json::Value::String(clean.to_owned()));
-        }
-        storage.save(&record, true)?;
-        serde_json::to_string(&wallet_to_json(&record)).map_err(|e| e.to_string())
+        rename_wallet_checked(&self.inner, None, &name, None, &label)
+    }
+
+    /// Updates a wallet's display label bound strictly to exact network, name, and address.
+    pub fn rename_wallet_for_account(
+        &self,
+        network: String,
+        name: String,
+        expected_address: String,
+        label: String,
+    ) -> Result<String, String> {
+        rename_wallet_checked(&self.inner, Some(&network), &name, Some(&expected_address), &label)
     }
 
     /// Marks a wallet hidden/visible, preserving compatibility with legacy callers.
@@ -2388,7 +2613,7 @@ impl FresnicaBridge {
 
     /// Remove only after checking the durable signer and transaction state.
     pub fn remove_wallet(&self, network: String, name: String, expected_address: String) -> Result<bool, String> {
-        let _cleanup = remove_wallet_impl(&self.inner, &network, &name, expected_address.trim(), None)?;
+        let _cleanup = remove_wallet_impl(&self.inner, &network, &name, expected_address.trim(), SlotExpectation::LegacyUnchecked)?;
         Ok(true)
     }
 
@@ -2401,17 +2626,12 @@ impl FresnicaBridge {
         expected_address: String,
         expected_slot_id: String,
     ) -> Result<String, String> {
-        let slot = if expected_slot_id.trim().is_empty() {
-            None
-        } else {
-            Some(expected_slot_id.trim())
-        };
         let cleanup_errors = remove_wallet_impl(
             &self.inner,
             &network,
             &name,
             expected_address.trim(),
-            slot,
+            SlotExpectation::Checked(expected_slot_id.trim()),
         )?;
         Ok(json!({
             "deleted": true,
@@ -4123,7 +4343,7 @@ impl FresnicaBridge {
             account_index,
             &passcode,
         )?;
-        serde_json::to_string(&wallet_to_json(&derived)).map_err(|e| e.to_string())
+        serde_json::to_string(&wallet_to_json_for_network(&derived, &network)).map_err(|e| e.to_string())
     }
 
     /// HD derivation bound to explicit user-selected source address & slot fingerprint.
@@ -4149,7 +4369,7 @@ impl FresnicaBridge {
             account_index,
             &passcode,
         )?;
-        serde_json::to_string(&wallet_to_json(&derived)).map_err(|e| e.to_string())
+        serde_json::to_string(&wallet_to_json_for_network(&derived, &network)).map_err(|e| e.to_string())
     }
 
     /// Fetches strict-send path payment swap quotes from Horizon off the UI thread.
@@ -6904,6 +7124,8 @@ mod tests {
         // New authoritative guard prevents hiding the final visible account.
         assert!(b.set_wallet_hidden("Primary".into(),true).is_err());
         b.add_watch_wallet("mainnet".into(),"ZZ Visible".into(),CONTACT_ADDR.into()).unwrap();
+        assert_eq!(b.set_wallet_hidden("Primary".to_owned(), true).unwrap_err(), "account-hide-requires-verified-backup");
+        b.finish_wallet_backup("Primary".to_owned(), mainnet_list[0]["address"].as_str().unwrap().to_owned()).unwrap();
         let hidden: serde_json::Value = serde_json::from_str(
             &b.set_wallet_hidden("Primary".to_owned(), true).unwrap(),
         )
@@ -7804,5 +8026,165 @@ mod tests {
         .unwrap();
         assert_eq!(removed["deleted"], true);
         assert_eq!(removed["cleanupPending"], false);
+    }
+
+    #[test]
+    fn batch2_r2_identity_uniqueness_hd_eligibility_and_backup_guards() {
+        let b = FresnicaBridge { inner: Arc::new(BridgeInner::open(None).unwrap()) };
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let pass = "batch2-r2-rust-guard-pass";
+        let sec_str = "SBGWSG6BTNCKCOB3DIFBGCVMUPQFYPA2G4O34RMTB343OYPXU5DJDVMN";
+
+        // 1. Create watch-only wallet with NO custom label on mainnet
+        let watch_json: serde_json::Value = serde_json::from_str(
+            &b.add_watch_wallet("mainnet".to_owned(), "OrigWatch".to_owned(), WATCH_ADDR.to_owned()).unwrap(),
+        ).unwrap();
+        assert_eq!(watch_json["network"], "mainnet");
+
+        // Duplicate watch-only rejected on BOTH networks
+        assert_eq!(
+            b.add_watch_wallet("mainnet".to_owned(), "DupWatch".to_owned(), WATCH_ADDR.to_owned()).unwrap_err(),
+            "duplicate-account-identity"
+        );
+        assert_eq!(
+            b.add_watch_wallet("testnet".to_owned(), "DupWatchTestnet".to_owned(), WATCH_ADDR.to_owned()).unwrap_err(),
+            "duplicate-account-identity"
+        );
+
+        // Lock rejects watch-only add & rename
+        b.inner.lock_gate.set_enabled(true);
+        b.inner.lock_gate.lock();
+        assert!(b.add_watch_wallet("mainnet".to_owned(), "LockedWatch".to_owned(), CONTACT_ADDR.to_owned()).is_err());
+        assert!(b.rename_wallet_for_account("mainnet".to_owned(), "OrigWatch".to_owned(), WATCH_ADDR.to_owned(), "X".to_owned()).is_err());
+        b.inner.lock_gate.unlock();
+        b.inner.lock_gate.set_enabled(false);
+
+        // Rename rejects wrong address & empty address; succeeds on testnet and returns network="testnet"
+        assert_eq!(
+            b.rename_wallet_for_account("mainnet".to_owned(), "OrigWatch".to_owned(), CONTACT_ADDR.to_owned(), "Bad".to_owned()).unwrap_err(),
+            "account-rename-target-changed"
+        );
+        assert_eq!(
+            b.rename_wallet_for_account("mainnet".to_owned(), "OrigWatch".to_owned(), "".to_owned(), "Bad".to_owned()).unwrap_err(),
+            "account-rename-target-changed"
+        );
+        let ren: serde_json::Value = serde_json::from_str(
+            &b.rename_wallet_for_account("testnet".to_owned(), "OrigWatch".to_owned(), WATCH_ADDR.to_owned(), "SharedLabel".to_owned()).unwrap(),
+        ).unwrap();
+        assert_eq!(ren["network"], "testnet");
+        assert_eq!(ren["label"], "SharedLabel");
+
+        // remove_wallet_checked rejects non-empty slot on watch-only
+        assert_eq!(
+            b.remove_wallet_checked("mainnet".to_owned(), "OrigWatch".to_owned(), WATCH_ADDR.to_owned(), "unexpected-slot".to_owned()).unwrap_err(),
+            "account-removal-target-changed"
+        );
+
+        // 2. Import secret wallet on mainnet, then duplicate watch-only rejected
+        let sec_w: serde_json::Value = serde_json::from_str(
+            &b.import_secret_wallet("mainnet".to_owned(), "SecRoot".to_owned(), sec_str.to_owned(), pass.to_owned(), pass.to_owned(), false).unwrap(),
+        ).unwrap();
+        let sec_addr = sec_w["address"].as_str().unwrap().to_owned();
+        let sec_slot = b.system_auth_slot_id("mainnet".to_owned(), "SecRoot".to_owned()).unwrap();
+        assert_eq!(
+            b.add_watch_wallet("mainnet".to_owned(), "DupSecWatch".to_owned(), sec_addr.clone()).unwrap_err(),
+            "duplicate-account-identity"
+        );
+
+        // remove_wallet_checked rejects EMPTY slot on protected wallet
+        assert_eq!(
+            b.remove_wallet_checked("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), "".to_owned()).unwrap_err(),
+            "account-removal-target-changed"
+        );
+        // detach_wallet_signer_checked rejects EMPTY slot
+        assert_eq!(
+            b.detach_wallet_signer_checked("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), "".to_owned(), pass.to_owned()).unwrap_err(),
+            "watch-only-conversion-retired"
+        );
+
+        // Detach secret wallet on testnet -> returns network="testnet"
+        let det: serde_json::Value = serde_json::from_str(
+            &b.detach_wallet_signer_checked("testnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), sec_slot, pass.to_owned()).unwrap(),
+        ).unwrap();
+        assert_eq!(det["wallet"]["network"], "testnet");
+        assert_eq!(det["wallet"]["protected"], false);
+
+        // Upgrading a watch-only wallet with NO custom label MUST NOT overwrite label with incoming name
+        let upgraded: serde_json::Value = serde_json::from_str(
+            &b.import_secret_wallet("mainnet".to_owned(), "IncomingNameShouldNotOverwrite".to_owned(), sec_str.to_owned(), pass.to_owned(), pass.to_owned(), false).unwrap(),
+        ).unwrap();
+        assert_eq!(upgraded["name"], "SecRoot");
+        assert!(upgraded["label"].is_null());
+
+        // Attach checked rejects wrong address and hidden watch-only
+        let sec_slot2 = b.system_auth_slot_id("mainnet".to_owned(), "SecRoot".to_owned()).unwrap();
+        b.detach_wallet_signer_checked("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), sec_slot2, pass.to_owned()).unwrap();
+        assert_eq!(
+            b.attach_wallet_secret_checked("mainnet".to_owned(), "SecRoot".to_owned(), CONTACT_ADDR.to_owned(), sec_str.to_owned(), pass.to_owned(), String::new(), false).unwrap_err(),
+            "watch-only-upgrade-unavailable"
+        );
+        b.set_wallet_hidden_for_account("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), true).unwrap();
+        assert_eq!(
+            b.attach_wallet_secret_checked("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), sec_str.to_owned(), pass.to_owned(), String::new(), false).unwrap_err(),
+            "watch-only-upgrade-unavailable"
+        );
+        b.set_wallet_hidden_for_account("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), false).unwrap();
+        b.attach_wallet_secret_checked("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), sec_str.to_owned(), pass.to_owned(), pass.to_owned(), false).unwrap();
+
+        // 3. HD source eligibility checked BEFORE passphrase verification
+        let sec_slot3 = b.system_auth_slot_id("mainnet".to_owned(), "SecRoot".to_owned()).unwrap();
+        // Secret wallet rejected as HD source even with WRONG passphrase
+        assert_eq!(
+            b.derive_hd_wallet_checked("mainnet".to_owned(), "SecRoot".to_owned(), sec_addr.clone(), sec_slot3, "Bad".to_owned(), 1, "wrong-pass".to_owned()).unwrap_err(),
+            "hd-source-not-eligible"
+        );
+        // Empty source_name rejected even with WRONG passphrase
+        assert_eq!(
+            b.derive_hd_wallet_checked("mainnet".to_owned(), "".to_owned(), sec_addr, "s".to_owned(), "Bad".to_owned(), 1, "wrong-pass".to_owned()).unwrap_err(),
+            "hd-source-not-eligible"
+        );
+
+        // Verified mnemonic source hidden -> rejected as HD source even with WRONG passphrase
+        let mnem: serde_json::Value = serde_json::from_str(
+            &b.import_mnemonic_wallet_with_options("mainnet".to_owned(), "MnemSrc".to_owned(), phrase.to_owned(), String::new(), 0, "english".to_owned(), pass.to_owned(), String::new(), false).unwrap(),
+        ).unwrap();
+        let mnem_addr = mnem["address"].as_str().unwrap().to_owned();
+        let mnem_slot = b.system_auth_slot_id("mainnet".to_owned(), "MnemSrc".to_owned()).unwrap();
+        b.set_wallet_hidden_for_account("mainnet".to_owned(), "MnemSrc".to_owned(), mnem_addr.clone(), true).unwrap();
+        assert_eq!(
+            b.derive_hd_wallet_checked("mainnet".to_owned(), "MnemSrc".to_owned(), mnem_addr.clone(), mnem_slot.clone(), "Bad".to_owned(), 1, "wrong-pass".to_owned()).unwrap_err(),
+            "hd-source-not-eligible"
+        );
+        b.set_wallet_hidden_for_account("mainnet".to_owned(), "MnemSrc".to_owned(), mnem_addr.clone(), false).unwrap();
+
+        // 4. Pending-backup guard on hide, detach, delete, HD derive, plus unknown wallet_type
+        let draft_raw: serde_json::Value = serde_json::from_str(
+            &b.begin_mnemonic_wallet_draft("mainnet".to_owned(), "DeferredMnem".to_owned(), pass.to_owned(), 12, String::new(), false).unwrap(),
+        ).unwrap();
+        let def_w: serde_json::Value = serde_json::from_str(
+            &b.save_mnemonic_wallet_draft(draft_raw["draftId"].as_str().unwrap().to_owned(), "mainnet".to_owned(), "null".to_owned()).unwrap(),
+        ).unwrap();
+        let def_addr = def_w["address"].as_str().unwrap().to_owned();
+        let def_slot = b.system_auth_slot_id("mainnet".to_owned(), "DeferredMnem".to_owned()).unwrap();
+        assert_eq!(
+            b.set_wallet_hidden_for_account("mainnet".to_owned(), "DeferredMnem".to_owned(), def_addr.clone(), true).unwrap_err(),
+            "account-hide-requires-verified-backup"
+        );
+        assert_eq!(
+            b.derive_hd_wallet_checked("mainnet".to_owned(), "DeferredMnem".to_owned(), def_addr.clone(), def_slot.clone(), "Bad".to_owned(), 1, "wrong-pass".to_owned()).unwrap_err(),
+            "hd-source-not-eligible"
+        );
+        assert_eq!(
+            b.detach_wallet_signer_checked("mainnet".to_owned(), "DeferredMnem".to_owned(), def_addr.clone(), def_slot.clone(), pass.to_owned()).unwrap_err(),
+            "account-delete-requires-verified-backup"
+        );
+        assert_eq!(
+            b.remove_wallet_checked("mainnet".to_owned(), "DeferredMnem".to_owned(), def_addr.clone(), def_slot).unwrap_err(),
+            "account-delete-requires-verified-backup"
+        );
+        // Unknown protected wallet_type fails closed in needs_backup()
+        let mut unknown = import_watch_record("UnknownKind", "mainnet", CONTACT_ADDR).unwrap();
+        unknown.wallet_type = "future-hardware".to_owned();
+        assert!(needs_backup(&unknown));
     }
 }

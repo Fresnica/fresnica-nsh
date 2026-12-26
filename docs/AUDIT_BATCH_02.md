@@ -79,3 +79,39 @@
   - 25 `PENDING_HARDWARE` (9 value-exporting `VERBATIM` + 8 approved `ADAPTED`/`PORTED` pure-TS + 8 TSX UI/screen ports).
   - 5 `N/A` (3 pure-type `VERBATIM` + 2 `RN_HOST_ONLY` StyleSheet files).
   - No L5 claim is marked `PASS` without a physical Android device run and 64-hex `apkSha256`.
+
+---
+
+## 6. Round 2 Remediation — Four Root-Cause Security Invariants
+
+Following external review of `ecc4705`, all four invariant categories were hardened across Rust (`ext/fresnica-native/src/bridge.rs`, zero `vendor/` edits) and TypeScript while preserving all Batch 1 security boundaries:
+
+1. **Account Identity Binding**
+   - Added checked FFI methods: `rename_wallet_for_account`, `attach_wallet_secret_checked`, `attach_wallet_mnemonic_checked`.
+   - `remove_wallet_checked` uses `SlotExpectation::Checked`: rejects empty `expected_slot_id` on protected wallets and rejects non-empty `expected_slot_id` on watch-only wallets.
+   - `detach_wallet_signer_checked` rejects empty/mismatched `expected_slot_id`, hidden accounts, and duplicate-address records; TS `executeDetachChecked` verifies `parsed.detached === true`.
+   - TS `renameWallet`, `setWalletHidden`, `attachWalletSecret`, `attachWalletMnemonic` require explicit `WalletTarget` (no name-only or `selectedWallet()` fallbacks).
+   - `OnboardingScreen` matches the selected HD candidate strictly by `nshAccountId(w) === picked.signerId && !w.hidden`.
+   - `wallet_to_json_for_network` projects Classic accounts onto the target operation network (`mainnet`/`testnet`).
+   - `nshSecurityPorts.ts::toAccountRecord` derives `identityKind` from `C` vs `G` prefix.
+   - `SettingsScreen` uses `walletIdentity` for sorting disable state and hidden list keys.
+2. **Address Uniqueness**
+   - `add_watch_wallet` and `save_mnemonic_wallet_draft` enforce lock state, supported network, and full-store Classic address uniqueness (`duplicate-account-identity`).
+   - `save_or_upgrade_visible_watch_only` rejects multi-duplicate legacy disk records and **never** overwrites or invents `metadata["label"]` from incoming import/derive names; upgrades retire review scope (`retire_review_scope`).
+   - `defaultWalletName` skips already-taken wallet names after deletions.
+   - `addWatchOnlyWallet`, `importMnemonicWallet`, `importSecretWallet` fail closed when `appLocked()`.
+3. **HD Source Eligibility**
+   - `derive_hd_wallet_impl` loads strictly via `storage.load(trimmed_source)` (no default-wallet fallback) and validates network, address, slot, non-watch-only, `mnemonic` type, non-hidden, verified backup, and address uniqueness **before** passphrase verification (`authorize_provision` / `reveal_record`).
+   - `wallet.ts::deriveHdWallet` removes the `selectedWallet()` fallback and requires `explicitSource`.
+   - `accountOperations.ts::deriveHdAccount` enforces `Number.isSafeInteger` + `0..=0x7fff_ffff` (`0` valid) and verbatim `listExistingWalletHdSourceCandidates`.
+4. **Pending-Backup State Guard**
+   - Rust `needs_backup()` fails closed for unknown wallet types (`_ => true`).
+   - `set_wallet_hidden_checked`, TS `setWalletHidden`, and `AccountDetailsScreen` block hiding unverified-backup accounts (`account-hide-requires-verified-backup`) while still allowing unhide (`false`).
+   - `isBackupPendingForAccount` fails closed on `backupPending === true` or unknown protected `walletType`.
+   - `isWalletBackupDeferred` accepts `WalletTarget` (network-scoped exact match) and lets persistent Rust `backupPending` override stale `deferredBackupWalletNames` prefs.
+   - `nshSecurityPorts.ts::toSignerRecord` maps `w.backupPending === true` to `"deferred"` across all recovery kinds.
+
+### Round 2 Test Evidence
+- Rust: `cargo test` **91/91** (including new `batch2_r2_identity_uniqueness_hd_eligibility_and_backup_guards` and updated `classic_wallets_shared_across_networks_and_rename_hide`).
+- TS: `nsh test .` **662/662** (including 4 new `Batch2 R2 (Cat 1–4)` tests in `src/core/accountParity.test.ts`).
+- `git diff --name-only vendor/`: empty.

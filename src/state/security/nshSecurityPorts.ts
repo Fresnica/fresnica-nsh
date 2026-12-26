@@ -62,7 +62,7 @@ function toAccountRecord(w: WalletSummary, index: number): AccountRecord {
   return {
     id: nshAccountId(w),
     address: w.address,
-    identityKind: "classic",
+    identityKind: w.address.startsWith("C") ? "contract" : "classic",
     networkId: w.network,
     label: w.label ?? w.name,
     sortOrder: index,
@@ -94,11 +94,13 @@ function toSignerRecord(
     // Never treat unknown/undefined backupPending on a mnemonic wallet as confirmed;
     // secret-key signers do not require mnemonic backup confirmation.
     backupState:
-      recoveryKind === "mnemonic"
-        ? w.backupPending === false
-          ? "confirmed"
-          : "deferred"
-        : "not-required",
+      w.backupPending === true
+        ? "deferred"
+        : recoveryKind === "mnemonic"
+          ? w.backupPending === false
+            ? "confirmed"
+            : "deferred"
+          : "not-required",
     createdAt: now,
     updatedAt: now,
   };

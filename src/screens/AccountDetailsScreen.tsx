@@ -441,7 +441,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <Text style={{ fontSize: 12, fontWeight: "700", color: appTheme().colors.textSecondary }}>
                     {t("account.security")}
                   </Text>
-                  <If when={isWalletBackupDeferred(w().name)}>
+                  <If when={isWalletBackupDeferred(w())}>
                     <FresnicaButton
                       label={t("account.completeBackup")}
                       variant="secondary"
@@ -451,9 +451,9 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     />
                   </If>
                   <If
-                    when={!isWalletBackupDeferred(w().name) && w().protected}
+                    when={!isWalletBackupDeferred(w()) && w().protected}
                     else={
-                      <If when={!w().protected}>
+                      <If when={!w().protected && !w().hidden}>
                         <FresnicaButton
                           label={t("account.addSigningKey")}
                           variant="secondary"
@@ -502,7 +502,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                   <FresnicaButton
                     label={w().hidden ? t("account.unhideAccount") : t("account.hideAccount")}
                     variant="secondary"
-                    disabled={!w().hidden && visibleWallets().length <= 1}
+                    disabled={!w().hidden && (visibleWallets().length <= 1 || isWalletBackupDeferred(w()))}
                     onPress={() => {
                       visibilityError.set(null);
                       try {
@@ -513,14 +513,15 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                     }}
                   />
                   <If when={!w().hidden && visibleWallets().length <= 1}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.visibility.lastVisible")}</Text></If>
+                  <If when={!w().hidden && isWalletBackupDeferred(w())}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.backup.beforeDelete")}</Text></If>
                   <If when={visibilityError()}><Text style={{ color: appTheme().colors.textPrimary }}>{visibilityError()}</Text></If>
                   <FresnicaButton
                     label={t("account.removeFromDevice")}
                     variant="danger"
-                    disabled={isWalletBackupDeferred(w().name)}
+                    disabled={isWalletBackupDeferred(w())}
                     onPress={() => { sheetMsg.set(null); deleteTarget.set({ name: w().name, address: w().address, network: w().network }); }}
                   />
-                  <If when={isWalletBackupDeferred(w().name)}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.backup.beforeDelete")}</Text></If>
+                  <If when={isWalletBackupDeferred(w())}><Text style={{ color: appTheme().colors.textSecondary, fontSize: 12 }}>{t("accounts.backup.beforeDelete")}</Text></If>
                 </View>
               </View>
             )}

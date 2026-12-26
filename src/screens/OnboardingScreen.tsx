@@ -1,4 +1,5 @@
 import { QrScannerSheet } from "../ui/QrScannerSheet";
+import { nshAccountId } from "../state/security/nshSecurityPorts";
 import { Scroll, Text, View, cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import { t } from "../i18n";
 import {
@@ -291,7 +292,7 @@ export function OnboardingScreen(props: {
                     const pickedId = hdSourceSignerId() || candidates[0]?.signerId;
                     const picked = candidates.find((c) => c.signerId === pickedId);
                     const pickedWallet = picked
-                      ? wallets().find((w) => w.network === network() && w.address === picked.signerPublicKey && w.protected)
+                      ? wallets().find((w) => w.network === network() && nshAccountId(w) === picked.signerId && w.protected && !w.hidden)
                       : undefined;
                     if (idx === undefined || !pickedWallet) return;
                     try {

@@ -9,6 +9,7 @@ import {
   type SystemAuthDisableFlowState,
 } from "../core/ref/systemAuthDisableFlow";
 import { AppPassphraseFields, LegacyPassphraseFields, createAppPassphraseFields, createLegacyPassphraseFields } from "../ui/AppPassphraseFields";
+import { walletIdentity } from "../core/accountManagement";
 import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
 import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcRelayState, wcSessions } from "../state/walletConnect";
 import { Clipboard, Scroll, Text, View, computed, signal } from "nsh";
@@ -310,7 +311,7 @@ export function AccountsSettingsPage() {
                           nameAccessory={<View style={{ flexDirection: "row", gap: 4, flexWrap: "wrap" }}>
                             <If when={w().hidden}><StatusPill label={t("account.hidden")} tone="neutral" /></If>
                             <If when={isWalletReadOnly(w())}><StatusPill label={t("common.readOnly")} tone="neutral" /></If>
-                            <If when={isWalletBackupDeferred(w().name)}><StatusPill label={t("home.backupPendingTitle")} tone="neutral" /></If>
+                            <If when={isWalletBackupDeferred(w())}><StatusPill label={t("home.backupPendingTitle")} tone="neutral" /></If>
                           </View>}
                         />
                       </View>
@@ -318,9 +319,9 @@ export function AccountsSettingsPage() {
                     </Button>
                     <If when={sorting()} else={<CopyAddressButton address={w().address} label={`Copy ${walletDisplayName(w())}`} />}>
                       <IconButton icon="chevronUp" accessibilityLabel={t("accounts.sort.moveUp")}
-                        disabled={wallets()[0]?.name === w().name} onPress={() => move(w(), -1)} />
+                        disabled={!wallets()[0] || walletIdentity(wallets()[0]) === walletIdentity(w())} onPress={() => move(w(), -1)} />
                       <IconButton icon="chevronDown" accessibilityLabel={t("accounts.sort.moveDown")}
-                        disabled={wallets()[wallets().length-1]?.name === w().name} onPress={() => move(w(), 1)} />
+                        disabled={!wallets()[wallets().length-1] || walletIdentity(wallets()[wallets().length-1]) === walletIdentity(w())} onPress={() => move(w(), 1)} />
                     </If>
                   </View>
                 )}
@@ -339,7 +340,7 @@ export function AccountsSettingsPage() {
               />
               <If when={showHidden()}>
                 <GroupedCard>
-                  <Each of={hiddenWallets()} key={(w) => `hidden:${w.name}`}>
+                  <Each of={hiddenWallets()} key={(w) => `hidden:${walletIdentity(w)}`}>
                     {(w) => (
                       <ListRow
                         leading={<AccountAvatar address={w().address} size={38} />}

@@ -848,7 +848,7 @@ function FresnicaApp() {
                           showAddress={!discreetMode()}
                           supportingText={[
                             !w().protected?t("common.readOnly"):null,
-                            isWalletBackupDeferred(w().name)?t("home.backupPendingTitle"):null,
+                            isWalletBackupDeferred(w())?t("home.backupPendingTitle"):null,
                           ].filter(Boolean).join(" · ")||undefined}
                           selected={selectedWallet()?.name===w().name}
                           trailing={

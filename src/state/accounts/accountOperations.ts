@@ -5,7 +5,6 @@ import { setAccountHidden as refSetAccountHidden } from "../../core/ref/capabili
 import { isAccountReadOnly as refIsAccountReadOnly } from "../../core/ref/capabilities/account/isAccountReadOnly";
 import {
   canKeepLegacyMnemonicDraft,
-  isDeferredMnemonicSigner,
 } from "../../core/ref/capabilities/account/pendingMnemonicDraft";
 import { renameAccount as refRenameAccount } from "../../core/ref/capabilities/account/renameAccount";
 import { findOrphanSignerIds as refFindOrphanSignerIds } from "../../core/ref/capabilities/account/walletInvariants";
@@ -101,8 +100,6 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     const accounts = list.map((w, idx) => {
       const id = nshAccountId(w);
       byId.set(id, w);
-      const rank = order.indexOf(w.name) >= 0 ? -1 : idx;
-      void rank;
       const key = JSON.stringify([w.name, w.address]);
       const pos = order.indexOf(key);
       return {
@@ -135,10 +132,8 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
   };
 
   const renameWallet = (name: string, label: string, target?: WalletTarget): WalletSummary => {
-    const w = target
-      ? resolveManaged(target)
-      : deps.getWallets().find((item) => item.name === name && item.network === deps.getNetwork());
-    if (!w || w.name !== name) throw securityCodeError("account-not-found");
+    const w = resolveManaged(target);
+    if (w.name !== name) throw securityCodeError("account-not-found");
     const prevLabel = w.label ?? w.name;
     const updatedAccount = refRenameAccount(
       { repository: repo(), now: () => new Date() },
@@ -156,11 +151,12 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
   };
 
   const setWalletHidden = (name: string, hidden: boolean, target?: WalletTarget): WalletSummary => {
-    const w = target
-      ? resolveManaged(target)
-      : deps.getWallets().find((item) => item.name === name && item.network === deps.getNetwork());
-    if (!w || w.name !== name) throw securityCodeError("account-not-found");
+    const w = resolveManaged(target);
+    if (w.name !== name) throw securityCodeError("account-not-found");
     if (Boolean(w.hidden) === hidden) return w;
+    if (hidden && isBackupPendingForAccount(w)) {
+      throw securityCodeError("account-hide-requires-verified-backup");
+    }
     // Enforces last-visible-account-cannot-be-hidden + canKeepLegacyMnemonicDraft via verbatim ref-mobile.
     refSetAccountHidden(
       { repository: repo(), now: () => new Date() },
@@ -195,12 +191,11 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
 
   const isBackupPendingForAccount = (w: WalletSummary | null | undefined): boolean => {
     if (!w) return false;
-    if (w.walletType === "mnemonic") {
-      // Persistent Rust truth: anything other than explicit false is treated as pending.
-      return w.backupPending !== false;
-    }
-    const r = repo();
-    return r.listSignersForAccount(nshAccountId(w)).some(isDeferredMnemonicSigner);
+    if (w.backupPending === true) return true;
+    if (!w.protected) return false;
+    if (w.walletType === "secret") return false;
+    if (w.walletType === "mnemonic") return w.backupPending !== false;
+    return true;
   };
 
   const listHdSourceCandidates = (): ExistingWalletHdSourceCandidate[] =>
@@ -236,6 +231,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
         .getBridge()
         .detachWalletSignerChecked(net, w.name, expected.account.address, expectedSlotId, passcode);
       parsed = JSON.parse(raw);
+      if (!parsed.detached) throw securityCodeError("watch-only-conversion-failed");
     } catch (err) {
       // Native commit did NOT occur -> safe to roll back ONLY unused staged revocation.
       deps.rollbackAccountMutationRevocation(stagedRevocation);
@@ -277,6 +273,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
       throw securityCodeError("watch-only-conversion-backup-required");
     }
     const w = resolveManaged(input.target);
+    if (isBackupPendingForAccount(w)) throw securityCodeError("account-delete-requires-verified-backup");
     const r = repo();
     const accountId = nshAccountId(w);
     const signer = watchOnlyConversionSigner(r, { id: accountId, address: w.address });
@@ -312,6 +309,7 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     // Always allow synchronous detach to stage revocation immediately (Batch 1 R6 invariant:
     // a concurrent tentative enrollment must observe the bumped authGeneration and abort).
     const w = resolveManaged(target);
+    if (isBackupPendingForAccount(w)) throw securityCodeError("account-delete-requires-verified-backup");
     const accountId = nshAccountId(w);
     const signer = watchOnlyConversionSigner(repo(), { id: accountId, address: w.address });
     if (!signer) throw securityCodeError("watch-only-conversion-unavailable");
@@ -386,9 +384,25 @@ export function createAccountOperationsController(deps: AccountOperationsDeps) {
     accountIndex: number;
     passcode: string;
   }): WalletSummary => {
-    const parsed = parseAccountImportIndex(String(input.accountIndex));
-    if (parsed === undefined) throw securityCodeError("invalid-derivation-index");
-    const src = resolveManaged(input.source);
+    if (
+      !Number.isSafeInteger(input.accountIndex) ||
+      input.accountIndex < 0 ||
+      input.accountIndex > 0x7fff_ffff ||
+      parseAccountImportIndex(String(input.accountIndex)) === undefined
+    ) {
+      throw securityCodeError("invalid-derivation-index");
+    }
+    const parsed = input.accountIndex;
+    const src = exactWallet(deps.getWallets(), input.source, deps.getNetwork());
+    if (
+      !src ||
+      !src.protected ||
+      src.hidden ||
+      src.walletType !== "mnemonic" ||
+      isBackupPendingForAccount(src)
+    ) {
+      throw securityCodeError("hd-source-not-eligible");
+    }
     const srcId = nshAccountId(src);
     if (!listHdSourceCandidates().some((c) => c.signerId === srcId)) {
       throw securityCodeError("hd-source-not-eligible");

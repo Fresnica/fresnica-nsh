@@ -393,7 +393,7 @@ export function HomeScreen() {
                 </Button>
 
                 {/* Deferred backup reminder */}
-                <If when={isWalletBackupDeferred(wallet().name)}>
+                <If when={isWalletBackupDeferred(wallet())}>
                   <View
                     style={{
                       backgroundColor: appTheme().colors.warningMuted,

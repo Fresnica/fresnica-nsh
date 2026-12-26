@@ -102,7 +102,7 @@ export function createNshMutableAccountRepository(deps: NshMutableAccountReposit
     setAccountLabel: (accountId, label) => {
       const w = findWalletByAccountId(accountId);
       if (!w) throw securityCodeError("account-not-found");
-      deps.getBridge().renameWallet(w.name, label);
+      deps.getBridge().renameWalletForAccount(deps.getNetwork(), w.name, w.address, label);
     },
 
     setAccountHidden: (accountId, hidden) => {
