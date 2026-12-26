@@ -837,6 +837,12 @@ export function SecuritySettingsPage() {
   const passphraseChanged = signal(false);
   const protectedWallets = () => wallets().filter(w => w.protected);
   const signingUnavailable = () => isBiometricTxSigningUnavailable();
+  const bioTxSheetBusy = () => bioTxBusy() || disableFlow().kind === "disabling";
+  const bioTxSheetErr = (): string | null => {
+    const flow = disableFlow();
+    if (flow.kind === "confirming" && flow.error) return flow.error;
+    return secErr();
+  };
   const clearRotation = () => { curPasscode.set(""); newProtection.reset(); legacy.reset(); legacyMode.set(false); };
   const clearBioTx = () => {
     const flow = disableFlow();
@@ -1053,26 +1059,31 @@ export function SecuritySettingsPage() {
 
       <BottomSheet
         sensitive={true}
-        open={bioTxDraft() !== null}
+        open={bioTxDraft() === true || disableFlow().kind !== "idle"}
         title={t("settings.bioTxSigning")}
         onClose={() => {
-          if (bioTxBusy()) return;
+          if (bioTxSheetBusy()) return;
           clearBioTx();
         }}
       >
         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>{t("settings.bioTxSubtitle")}</Text>
-        <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={bioTxPasscode()} masked={true} disabled={bioTxBusy()} onChange={(v) => bioTxPasscode.set(v)} />
-        <If when={secErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
+        <FieldInput label={t("account.currentPasscode")} placeholder="••••••" value={bioTxPasscode()} masked={true} disabled={bioTxSheetBusy()} onChange={(v) => bioTxPasscode.set(v)} />
+        <If when={bioTxSheetErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
         <FresnicaButton
           label={t("common.confirm")}
-          disabled={bioTxBusy() || !bioTxPasscode()}
+          disabled={bioTxSheetBusy() || !bioTxPasscode()}
           onPress={async () => {
             const target = bioTxDraft();
-            if (target === null || bioTxBusy() || !bioTxPasscode()) return;
+            if (target === null || bioTxSheetBusy() || !bioTxPasscode()) return;
             secErr.set(null);
             bioTxBusy.set(true);
             if (target === false) {
-              disableFlow.set(beginSystemAuthDisable(disableFlow()));
+              const nextFlow = beginSystemAuthDisable(disableFlow());
+              if (nextFlow.kind !== "disabling") {
+                bioTxBusy.set(false);
+                return;
+              }
+              disableFlow.set(nextFlow);
             }
             try {
               await setBiometricTxSigningEnabled(target, bioTxPasscode());
@@ -1092,7 +1103,7 @@ export function SecuritySettingsPage() {
             }
           }}
         />
-        <FresnicaButton label={t("common.cancel")} variant="secondary" disabled={bioTxBusy()} onPress={clearBioTx} />
+        <FresnicaButton label={t("common.cancel")} variant="secondary" disabled={bioTxSheetBusy()} onPress={clearBioTx} />
       </BottomSheet>
 
       <BottomSheet

@@ -35,6 +35,6 @@
 
 1. **纯 TS 强制直用**：凡 `ref-mobile/src/` 下零 React/RN/Expo/原生插件依赖的文件，必须原样复制到 `src/core/ref/`（字节级 `blobSha === refBlobSha`），不得另行重写。
 2. **Port 适配优先**：依赖 `capabilities/ports/*` 或 `*Repository` 的纯 TS 编排模块，必须先补薄 NSH Port 适配器（如 `src/state/security/nshSecurityPorts.ts`）直接运行原版模块，严禁在 `wallet.ts` 或 `src/state/**` 重造业务编排。
-3. **反死拷贝与反假包装机检**：`scripts/check_parity_ledger.py` 严格从 `App.tsx` 单根做值级静态可达性追踪（排除 `import type` / `export type`），校验 `VERBATIM` 调用链与目标符号真实被调用（拦截 `DEAD COPY` / `DEAD WRAPPER`），并拦截被误标为 `RN_HOST_ONLY` 的纯 TS 文件（`MISCLASSIFIED RN_HOST_ONLY`）；严禁为凑指标构造假 signer 或死包装。
+3. **反死拷贝与反假包装机检**：`scripts/check_parity_ledger.py` 严格从 `App.tsx` 单根做值级静态可达性追踪（排除 `import type` / `export type`），校验 `VERBATIM` 调用链与目标符号真实被调用（拦截 `DEAD COPY` / `DEAD WRAPPER`），并拦截被误标为 `RN_HOST_ONLY` 的纯 TS 文件（`MISCLASSIFIED RN_HOST_ONLY`）；严禁为凑指标构造假 signer 或死包装。静态机检无法证明调用返回值未被丢弃，因此每个纯 TS `VERBATIM` 条目还必须绑定 `src/core/ref/__tests__/` 之外的 `kind: "consumer-output-dependence"` 消费者输出依赖运行时测试。
 4. **诚实例外记账**：经用户确认的底层原生边界例外如实登记为 `ADAPTED`/`PORTED` 并填写 `rewriteJustification`（不少于 40 字），报告显式输出 `REWRITE_EXCEPTIONS`；不再以 `REWRITE_EXCEPTIONS=0` 为目标。
 5. **原版单测先行迁移**：每批 `VERBATIM` 模块须先迁入并跑通 `ref-mobile` 对应 `__tests__/*.test.ts`（通过 `jestShim.ts`），再叠加 NSH 原生边界与故障回归。

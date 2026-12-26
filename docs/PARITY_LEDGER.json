@@ -3037,7 +3037,8 @@
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations",
+              "kind": "consumer-output-dependence"
             },
             {
               "file": "App.test.tsx",
@@ -3097,6 +3098,15 @@
           ]
         },
         {
+          "file": "src/ui/AppPassphraseFields.tsx",
+          "blobSha": "2b159d88cc9fd215b663550270be0d4630c49869",
+          "lines": "L4-L35",
+          "symbols": [
+            "createAppPassphraseFields",
+            "assessNewProtectionPassphrase"
+          ]
+        },
+        {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
           "lines": "L7-L62",
@@ -3113,6 +3123,11 @@
         "l2_tests": {
           "status": "PASS",
           "refs": [
+            {
+              "file": "src/core/securityPreferencesParity.test.ts",
+              "test": "Round9 (output-dependence): createAppPassphraseFields ready() depends on verbatim newPassphrasePolicy outcomes",
+              "kind": "consumer-output-dependence"
+            },
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: verbatim newPassphrasePolicy enforces 15-scalar threshold, numeric/predictable blocks, and short-risk consent"
@@ -3267,7 +3282,7 @@
         },
         {
           "file": "src/core/securityPolicy.ts",
-          "blobSha": "694e86f5f440f85958ec6680074a98307c50f68a",
+          "blobSha": "a9d0949c39baddc14e1972d5de9dcce4fc5630fa",
           "lines": "L2-L15",
           "symbols": [
             "DEFAULT_SECURITY_PREFERENCES",
@@ -3277,8 +3292,8 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "f5f84291e5a86181aeb42a299e7fec1754695e3f",
-          "lines": "L5-L355",
+          "blobSha": "d5e84ad2f6a0c54b84953329f4e99da0a4df77ed",
+          "lines": "L5-L356",
           "symbols": [
             "createSecuritySettings",
             "setAutoLockTimeoutSec",
@@ -3317,11 +3332,18 @@
           "refs": [
             {
               "file": "src/core/securityPreferencesParity.test.ts",
-              "test": "Round8 (C5): ordinary security preferences share single authoritative owner across 0/30/300s and both orders"
+              "test": "Round8 (C5): ordinary security preferences share single authoritative owner across 0/30/300s and both orders",
+              "kind": "consumer-output-dependence"
             },
             {
               "file": "src/core/securityPreferencesParity.test.ts",
-              "test": "Round8 (C5): concurrent timeout update during in-flight async biometric unlock prompt is rejected cleanly"
+              "test": "Round8 (C5): concurrent timeout update during in-flight async biometric unlock prompt is rejected cleanly",
+              "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/securityPreferencesParity.test.ts",
+              "test": "Round8 (C5 UI): Rendered settings retain Immediately when biometric-unlock switch changes",
+              "kind": "consumer-output-dependence"
             },
             {
               "file": "src/core/ref/__tests__/application-security/securitySettings.test.ts",
@@ -3532,8 +3554,8 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "f5f84291e5a86181aeb42a299e7fec1754695e3f",
-          "lines": "L9-L358",
+          "blobSha": "d5e84ad2f6a0c54b84953329f4e99da0a4df77ed",
+          "lines": "L9-L359",
           "symbols": [
             "refRequiresExistingAppPassphrase",
             "refProtectedSignerVerificationIdentity",
@@ -3559,16 +3581,17 @@
           "status": "PASS",
           "refs": [
             {
+              "file": "src/core/securityParity.test.ts",
+              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations",
+              "kind": "consumer-output-dependence"
+            },
+            {
               "file": "ext/fresnica-native/src/bridge.rs",
               "test": "unified_protection_requires_every_credential_and_migrates_legacy_inventory"
             },
             {
               "file": "ext/fresnica-native/src/bridge.rs",
               "test": "verify_app_passphrase_never_unlocks_session_and_reveal_includes_mnemonic_passphrase"
-            },
-            {
-              "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: biometric tx signing enrolls all protected wallets even when watch-only selected, detects invalidation, and reconciles failed revocations"
             },
             {
               "file": "App.test.tsx",
@@ -3614,7 +3637,7 @@
       "targets": [
         {
           "file": "src/core/securityPolicy.ts",
-          "blobSha": "694e86f5f440f85958ec6680074a98307c50f68a",
+          "blobSha": "a9d0949c39baddc14e1972d5de9dcce4fc5630fa",
           "lines": "L55-L55",
           "symbols": [
             "createProtectionMutex"
@@ -3642,7 +3665,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Honest createProtectionMutex covers rotation, registration, and in-flight biometric prompts through native settlement with zero fake signer proxy."
+          "note": "Honest createProtectionMutex covers rotation, registration, and overlapping biometric prompts (authentication-in-progress) through native settlement with zero fake signer proxy."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3653,71 +3676,7 @@
             },
             {
               "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: P1-A regression — pending-revocation credential is never authorizable across canUseBiometricTxSigning or signing paths (with or without reviewAttempt)"
-            },
-            {
-              "file": "src/core/securityParity.test.ts",
-              "test": "Batch1: P1-B regression — concurrent removeSelectedWallet and enrollment never lose another wallet's durable pending revocation"
-            },
-            {
-              "file": "ext/fresnica-native/src/bridge.rs",
-              "test": "old_review_generation_cannot_be_committed_after_protection_rotation"
-            },
-            {
-              "file": "src/core/credentialLifecycle.test.ts",
-              "test": "CredentialLifecycle: single-wallet revocation excludes revoked wallet from renewal lease while sibling stays eligible"
-            },
-            {
-              "file": "src/core/credentialLifecycle.test.ts",
-              "test": "CredentialLifecycle: concurrent single-wallet revocation mid-renewal prevents commitImplicitRenewal and preserves revocation"
-            },
-            {
-              "file": "src/core/credentialRotationParity.test.ts",
-              "test": "Batch1 R5: single-wallet durable revocation survives reprotectWalletPasscode while healthy sibling renews"
-            },
-            {
-              "file": "src/core/credentialRotationParity.test.ts",
-              "test": "Batch1 R5: global-disable cleanup intent survives unrelated passphrase rotation"
-            },
-            {
-              "file": "src/core/credentialRotationParity.test.ts",
-              "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
-            },
-            {
-              "file": "src/core/credentialLifecycle.test.ts",
-              "test": "CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership"
-            },
-            {
-              "file": "src/core/credentialLifecycle.test.ts",
-              "test": "CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets"
-            },
-            {
-              "file": "src/core/credentialLifecycle.test.ts",
-              "test": "CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure"
-            },
-            {
-              "file": "src/core/credentialHandoffParity.test.ts",
-              "test": "Batch1 R6 (P1-A): rejected detachWalletSigner during tentative enrollment preserves revocation ownership"
-            },
-            {
-              "file": "src/core/credentialHandoffParity.test.ts",
-              "test": "Batch1 R6 (P1-B): post-commit renewal persistence failure reports passphrase committed with partial-recovery-required"
-            },
-            {
-              "file": "src/core/credentialHandoffParity.test.ts",
-              "test": "Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microtask disable or generation bump"
-            },
-            {
-              "file": "src/core/credentialHandoffParity.test.ts",
-              "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
-            },
-            {
-              "file": "src/core/ref/__tests__/application-security/wholeTransactionProtectionGate.test.ts",
-              "test": "holds the lease until an exact native whole-transaction attempt settles across bound runtimes"
-            },
-            {
-              "file": "src/core/ref/__tests__/application-security/wholeTransactionProtectionGate.test.ts",
-              "test": "blocks overlapping work after a registration deadline until the native write settles"
+              "test": "Batch1 R9: concurrent withBiometricUnlockKey rejects overlapping biometric prompt until first settles"
             }
           ]
         },
@@ -13189,8 +13148,8 @@
       "targets": [
         {
           "file": "src/ui/AppPassphraseFields.tsx",
-          "blobSha": "107fb4bf0ba6d5bd046e83441f2a786edde0832b",
-          "lines": "L9-L24",
+          "blobSha": "2b159d88cc9fd215b663550270be0d4630c49869",
+          "lines": "L9-L28",
           "symbols": [
             "createAppPassphraseFields",
             "AppPassphraseFields"
@@ -13251,10 +13210,11 @@
         },
         {
           "file": "src/ui/AppPassphraseFields.tsx",
-          "blobSha": "107fb4bf0ba6d5bd046e83441f2a786edde0832b",
-          "lines": "L3-L30",
+          "blobSha": "2b159d88cc9fd215b663550270be0d4630c49869",
+          "lines": "L3-L34",
           "symbols": [
             "AppPassphraseFields",
+            "resolvePassphraseGuidanceStyles",
             "createStyles"
           ]
         }
@@ -13269,7 +13229,8 @@
           "refs": [
             {
               "file": "src/core/securityPreferencesParity.test.ts",
-              "test": "Round8: verbatim NewPassphraseGuidance/styles.ts runs cleanly on light and dark NSH themes"
+              "test": "Round8: verbatim NewPassphraseGuidance/styles.ts runs cleanly on light and dark NSH themes",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
@@ -13301,8 +13262,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "0352c710dfdea45d0743188bb2505faf2dff2a13",
-          "lines": "L31-L1163",
+          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
             "migrateLegacyAppPassphraseWithOutcome",
@@ -13312,8 +13273,8 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "0352c710dfdea45d0743188bb2505faf2dff2a13",
-          "lines": "L31-L1163",
+          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
             "migrateLegacyAppPassphraseWithOutcome",
@@ -13323,8 +13284,8 @@
         },
         {
           "file": "src/ui/AppPassphraseFields.tsx",
-          "blobSha": "107fb4bf0ba6d5bd046e83441f2a786edde0832b",
-          "lines": "L64-L74",
+          "blobSha": "2b159d88cc9fd215b663550270be0d4630c49869",
+          "lines": "L68-L78",
           "symbols": [
             "LegacyPassphraseFields"
           ]
@@ -13409,7 +13370,7 @@
       "targets": [
         {
           "file": "src/core/securityPolicy.ts",
-          "blobSha": "694e86f5f440f85958ec6680074a98307c50f68a",
+          "blobSha": "a9d0949c39baddc14e1972d5de9dcce4fc5630fa",
           "lines": "L28-L28",
           "symbols": [
             "recoveryExportText"
@@ -13532,7 +13493,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "0352c710dfdea45d0743188bb2505faf2dff2a13",
+          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
           "lines": "L823-L823",
           "symbols": [
             "SecuritySettingsPage"
@@ -13576,8 +13537,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "0352c710dfdea45d0743188bb2505faf2dff2a13",
-          "lines": "L39-L1189",
+          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "lines": "L39-L1200",
           "symbols": [
             "SecuritySettingsPage",
             "signingUnavailable",
@@ -13593,7 +13554,7 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "f5f84291e5a86181aeb42a299e7fec1754695e3f",
+          "blobSha": "d5e84ad2f6a0c54b84953329f4e99da0a4df77ed",
           "lines": "L34-L34",
           "symbols": [
             "protectionErrorText"
@@ -13828,8 +13789,8 @@
       "targets": [
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "f5f84291e5a86181aeb42a299e7fec1754695e3f",
-          "lines": "L171-L356",
+          "blobSha": "d5e84ad2f6a0c54b84953329f4e99da0a4df77ed",
+          "lines": "L172-L357",
           "symbols": [
             "canLockSession",
             "setAppLockEnabled",
@@ -13893,8 +13854,8 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "0352c710dfdea45d0743188bb2505faf2dff2a13",
-          "lines": "L3-L1085",
+          "blobSha": "b45dd7e9b8f0ae3c3f4f966c80480123f69f9cf7",
+          "lines": "L3-L1096",
           "symbols": [
             "disableFlow",
             "requestSystemAuthDisable",
@@ -13913,6 +13874,11 @@
         "l2_tests": {
           "status": "PASS",
           "refs": [
+            {
+              "file": "src/core/securityPreferencesParity.test.ts",
+              "test": "Round9 (output-dependence): SecuritySettingsPage disable sheet is driven by verbatim systemAuthDisableFlow",
+              "kind": "consumer-output-dependence"
+            },
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: verbatim systemAuthDisableFlow state machine enforces confirmation before disabling"

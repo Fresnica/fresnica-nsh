@@ -1,5 +1,8 @@
 import { expect, test } from "nsh/test";
 import { SecureStorage } from "nsh-secure-storage";
+import type { FresnicaBridge } from "fresnica/native";
+import { createCredentialStoreController } from "../state/security/credentialStore";
+import type { WalletSummary } from "../types";
 import {
   ALLOWED_AUTO_LOCK_TIMEOUT_SEC,
   createProtectionMutex,
@@ -99,11 +102,24 @@ test("Batch1: createProtectionMutex enforces mutual exclusion between rotation, 
   );
   expect(mutex.isBusy()).toBe(true);
   expect(mutex.isAuthenticating()).toBe(true);
+  await expect(mutex.runBiometricSign(async () => "second")).rejects.toThrow("authentication-in-progress");
   await expect(mutex.runExclusive(async () => "rotated")).rejects.toThrow("protection-busy");
   await expect(mutex.runRegister(async () => "registered")).rejects.toThrow("protection-busy");
   releaseSign();
   expect(await signDone).toBe("signed");
   expect(mutex.isBusy()).toBe(false);
+  expect(mutex.isAuthenticating()).toBe(false);
+
+  // Rejected biometric work must also unwind both busy and authenticating flags
+  let rejectSign!: () => void;
+  const failingSign = mutex.runBiometricSign(
+    () => new Promise<string>((_res, rej) => { rejectSign = () => rej(new Error("native-sign-failed")); }),
+  );
+  await expect(mutex.runBiometricSign(async () => "overlap")).rejects.toThrow("authentication-in-progress");
+  rejectSign();
+  await expect(failingSign).rejects.toThrow("native-sign-failed");
+  expect(mutex.isBusy()).toBe(false);
+  expect(mutex.isAuthenticating()).toBe(false);
 
   let releaseRot!: () => void;
   const rotDone = mutex.runExclusive(
@@ -687,4 +703,89 @@ test("Batch1: root resumeAppFromBackground re-confirms OS screen capture window 
   } finally {
     setScreenCaptureNativeAdapterForTest(null, null);
   }
+});
+
+test("Batch1 R9: concurrent withBiometricUnlockKey rejects overlapping biometric prompt until first settles", async () => {
+  const name = "R9ConcurrentBio";
+  const slot = "r9-slot";
+  const key = `fresnica:sysauth:v2:${name}`;
+  const receipt = `fresnica:sysauth-receipt:v1:${name}`;
+  const w: WalletSummary = {
+    name,
+    address: "r9-synthetic-address",
+    network: "mainnet",
+    protected: true,
+    walletType: "secret",
+  };
+  const inventory = [w];
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((r) => { entered = r; });
+  const gate = new Promise<void>((r) => { release = r; });
+  let prompts = 0;
+  let firstCalls = 0;
+  let secondCalls = 0;
+  let thirdCalls = 0;
+  const auth = {
+    isDeviceSupported: async () => true,
+    canCheckBiometrics: async () => true,
+    authenticate: async () => {
+      prompts += 1;
+      if (prompts === 1) {
+        entered();
+        await gate;
+      }
+      return true;
+    },
+    stopAuthentication: async () => true,
+  };
+  const bridge = {
+    persistent: false,
+    systemAuthSlotId: () => slot,
+    verifyAppPassphrase: () => true,
+  } as unknown as FresnicaBridge;
+  const ctl = createCredentialStoreController({
+    getBridge: () => bridge,
+    getLocalAuth: () => auth,
+    getReviewedLocalAuth: () => auth,
+    getNetwork: () => "mainnet",
+    getWallets: () => inventory,
+    getSelectedWallet: () => w,
+    getAppLocked: () => false,
+    getLifecycle: () => "active",
+    getScopeEpoch: () => 1,
+    requiresExistingAppPassphrase: () => true,
+    protectedSignerVerificationIdentity: () => name,
+    writePrefsStrict: () => {},
+    setStatusBanner: () => {},
+    logEvent: () => {},
+  });
+  const storage = SecureStorage.memory();
+  await storage.write({ key, value: JSON.stringify({ slotId: slot, unlockKeyB64: "inert-placeholder" }) });
+  await storage.write({ key: receipt, value: slot });
+  ctl.setSecureStoreForTest(storage);
+  ctl.biometricTxSigningEnabled.set(true);
+  await ctl.refreshBiometricEnrollments();
+  expect(ctl.canUseBiometricTxSigning(name)).toBe(true);
+
+  const first = ctl.withBiometricUnlockKey("first prompt", () => { firstCalls += 1; });
+  try {
+    await started;
+    expect(ctl.isProtectionExclusiveBlocked()).toBe(true);
+    await expect(
+      ctl.withBiometricUnlockKey("overlapping prompt", () => { secondCalls += 1; }),
+    ).rejects.toThrow("authentication-in-progress");
+    expect(prompts).toBe(1);
+    expect(secondCalls).toBe(0);
+  } finally {
+    release();
+    await first;
+  }
+  expect(firstCalls).toBe(1);
+  expect(ctl.isProtectionExclusiveBlocked()).toBe(false);
+
+  // Subsequent non-overlapping request succeeds cleanly
+  await ctl.withBiometricUnlockKey("after settle", () => { thirdCalls += 1; });
+  expect(prompts).toBe(2);
+  expect(thirdCalls).toBe(1);
 });

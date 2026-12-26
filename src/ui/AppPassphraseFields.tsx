@@ -20,6 +20,10 @@ export function createAppPassphraseFields() {
   };
   return { value, confirmation, shortRiskAccepted, reset, setValue, ready };
 }
+export function resolvePassphraseGuidanceStyles(theme = appTheme()) {
+  return createStyles(theme);
+}
+
 export function AppPassphraseFields(props: {
   fields: ReturnType<typeof createAppPassphraseFields>;
   existing: boolean;
@@ -27,7 +31,7 @@ export function AppPassphraseFields(props: {
   /** Existing-only fields are used for an existing signer; new protection is always confirmed. */
 }) {
   const f = props.fields;
-  const styles = () => createStyles(appTheme());
+  const styles = () => resolvePassphraseGuidanceStyles(appTheme());
   const assessment = () => assessNewProtectionPassphrase(f.value());
   return (
     <View style={styles().content}>

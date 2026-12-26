@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import type { FresnicaBridge } from "fresnica/native";
 import { createStyles } from "./ref/features/security/NewPassphraseGuidance/styles";
 import { recoverySigners } from "./ref/capabilities/application-security/recoveryManagement";
+import { createAppPassphraseFields, resolvePassphraseGuidanceStyles } from "../ui/AppPassphraseFields";
 import { appThemeOf } from "../ui/theme";
 import {
   createNshAccountSignerRepository,
@@ -169,20 +170,16 @@ test("Round8 (C5): concurrent timeout update during in-flight async biometric un
 });
 
 test("Round8: verbatim NewPassphraseGuidance/styles.ts runs cleanly on light and dark NSH themes", () => {
-  const lightTheme = appThemeOf("light", "emerald");
-  const darkTheme = appThemeOf("dark", "emerald");
-  const light = createStyles(lightTheme);
-  const dark = createStyles(darkTheme);
-
-  expect(light.content.gap).toBe(lightTheme.spacing.sm);
-  expect(light.body.color).toBe(lightTheme.colors.textPrimary);
-  expect(light.error.color).toBe(lightTheme.colors.negative);
-  expect(light.button.paddingVertical).toBe(12);
-
-  expect(dark.content.gap).toBe(darkTheme.spacing.sm);
-  expect(dark.body.color).toBe(darkTheme.colors.textPrimary);
-  expect(dark.error.color).toBe(darkTheme.colors.negative);
-  expect(dark.error.color).not.toBe("");
+  for (const mode of ["light", "dark"] as const) {
+    const theme = appThemeOf(mode, "emerald");
+    const expected = createStyles(theme);
+    const actual = resolvePassphraseGuidanceStyles(theme);
+    expect(JSON.stringify(actual)).toBe(JSON.stringify(expected));
+    expect(actual.content.gap).toBe(theme.spacing.sm);
+    expect(actual.body.color).toBe(theme.colors.textPrimary);
+    expect(actual.error.color).toBe(theme.colors.negative);
+    expect(actual.button.paddingVertical).toBe(12);
+  }
 });
 
 test("Round8 (C2): ports reject unknown walletType, bind slotId+scopeEpoch+authGeneration, and enforce AND match", async () => {
@@ -340,4 +337,74 @@ test("Round8 (C5 UI): Rendered settings retain Immediately when biometric-unlock
   expect(app.texts().join("\n")).toContain("Immediately");
   await app.press("Use biometrics for App unlock");
   expect(app.texts().join("\n")).toContain("Immediately");
+});
+
+test("Round9 (output-dependence): createAppPassphraseFields ready() depends on verbatim newPassphrasePolicy outcomes", () => {
+  const fields = createAppPassphraseFields();
+
+  // Numeric-only rejected even with matching confirmation and risk accepted
+  fields.setValue("1234567890123456");
+  fields.confirmation.set("1234567890123456");
+  fields.shortRiskAccepted.set(true);
+  expect(fields.ready(false)).toBe(false);
+
+  // Predictable rejected
+  fields.setValue("password1234567");
+  fields.confirmation.set("password1234567");
+  fields.shortRiskAccepted.set(true);
+  expect(fields.ready(false)).toBe(false);
+
+  // Short passphrase blocked until explicit shortRiskAccepted
+  fields.setValue("maple-sky");
+  fields.confirmation.set("maple-sky");
+  expect(fields.ready(false)).toBe(false);
+  fields.shortRiskAccepted.set(true);
+  expect(fields.ready(false)).toBe(true);
+
+  // Editing value resets shortRiskAccepted
+  fields.setValue("cedar-dew");
+  fields.confirmation.set("cedar-dew");
+  expect(fields.ready(false)).toBe(false);
+
+  // Confirmation mismatch rejected even for >=15 scalars
+  fields.setValue("amber-river-cedar-moon");
+  fields.confirmation.set("amber-river-cedar-star");
+  expect(fields.ready(false)).toBe(false);
+
+  // Valid >=15 Unicode scalar passphrase accepted without short-risk opt-in
+  fields.confirmation.set("amber-river-cedar-moon");
+  expect(fields.ready(false)).toBe(true);
+});
+
+test("Round9 (output-dependence): SecuritySettingsPage disable sheet is driven by verbatim systemAuthDisableFlow", async () => {
+  const app = await open("../ui/__fixtures__/SecuritySettingsDisableFixture.tsx");
+  await app.waitFor("text:Fixture ready bio=true");
+
+  // Toggle off -> confirmation sheet opens; Cancel returns to idle and keeps signing enabled
+  await app.press("Biometric Transaction Signing");
+  expect(app.accessibility("label:Current passcode")).not.toBeNull();
+  await app.press("Cancel");
+  expect(app.accessibility("label:Current passcode")).toBeNull();
+  expect(app.texts().join("\n")).toContain("Fixture ready bio=true");
+
+  // Toggle off again -> wrong passphrase fails via failSystemAuthDisable, keeping sheet open for retry
+  await app.press("Biometric Transaction Signing");
+  await app.type("Current passcode", "wrong-passphrase");
+  await app.press("Confirm");
+  expect(app.accessibility("label:Current passcode")).not.toBeNull();
+  expect(app.texts().join("\n")).toContain("Incorrect wallet passphrase.");
+
+  // Close, enable simulated keystore delete failure behind the sheet, re-open and confirm disable
+  await app.press("Cancel");
+  expect(app.accessibility("label:Current passcode")).toBeNull();
+  await app.press("Toggle delete failure");
+  await app.press("Biometric Transaction Signing");
+  await app.type("Current passcode", "disable-flow-synthetic-passphrase");
+  await app.press("Confirm");
+  // Durable disable committed (bio=false), while failed keystore delete keeps sheet open with error via failSystemAuthDisable
+  expect(app.texts().join("\n")).toContain("Fixture ready bio=false");
+  expect(app.accessibility("label:Current passcode")).not.toBeNull();
+  expect(app.texts().join("\n")).toContain("Unable to save.");
+  await app.press("Cancel");
+  expect(app.accessibility("label:Current passcode")).toBeNull();
 });

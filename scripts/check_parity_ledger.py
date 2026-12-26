@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Hard-gated v2 PARITY_LEDGER generator and anti-laziness validator.
 
-Enforces docs/REPLICATION_STANDARD.md (Round 8):
+Enforces docs/REPLICATION_STANDARD.md (Round 9):
+NOTE: Static regex reachability CANNOT prove runtime return-value dependence (a called-but-ignored
+return value still passes static checks). Structural gates are therefore paired with mandatory
+`kind: "consumer-output-dependence"` runtime test refs outside `src/core/ref/__tests__/` for every
+pure-TS VERBATIM entry.
 1. All non-test ref-mobile/src/**/*.{ts,tsx} files must be registered.
 2. Unaudited files default to auditStatus="UNAUDITED" (never auto-passed).
 3. Real git blob SHA verification on both ref-mobile source and NSH target files
@@ -569,6 +573,42 @@ def validate(args: argparse.Namespace) -> int:
                             reasons.append(reason)
                         if not live_ok:
                             errors.append(f"DEAD COPY: {ref}: {'; '.join(reasons)}")
+                    # Require at least one bound runtime consumer-output-dependence test ref
+                    # outside src/core/ref/__tests__/ that exercises a real NSH consumer.
+                    l2_refs = layers["l2_tests"].get("refs", [])
+                    dep_ok = False
+                    for tr in l2_refs:
+                        if tr.get("kind") != "consumer-output-dependence":
+                            continue
+                        tf = tr.get("file", "")
+                        if not tf or tf.startswith("src/core/ref/__tests__/"):
+                            continue
+                        tpath = APP / tf
+                        if not tpath.is_file():
+                            continue
+                        ttext = tpath.read_text(encoding="utf-8", errors="replace")
+                        if tr.get("test", "") not in ttext:
+                            continue
+                        has_consumer = False
+                        for _k, spec, _names in _parse_value_imports(ttext):
+                            if spec.startswith("."):
+                                resolved = _resolve_relative_ts(APP, tpath, spec)
+                                if resolved is not None:
+                                    rrel = str(resolved.relative_to(APP))
+                                    if rrel == "App.tsx" or (rrel.startswith("src/") and not rrel.startswith("src/core/ref/")):
+                                        has_consumer = True
+                                        break
+                        if not has_consumer and re.search(r"""open\(\s*["'][^"']*(App\.tsx|__fixtures__/[^"']+)["']\s*\)""", ttext):
+                            has_consumer = True
+                        if has_consumer:
+                            dep_ok = True
+                            break
+                    if not dep_ok:
+                        errors.append(
+                            f"MISSING RUNTIME OUTPUT-DEPENDENCE: {ref}: pure-TS VERBATIM requires at least one "
+                            f"l2_tests.refs entry with kind='consumer-output-dependence' outside src/core/ref/__tests__/ "
+                            f"exercising an NSH consumer"
+                        )
                 else:
                     just = str(e.get("rewriteJustification", "")).strip()
                     if len(just) < 40:

@@ -90,6 +90,9 @@ export function createProtectionMutex() {
       if (exclusiveActive) {
         throw securityCodeError("protection-busy");
       }
+      if (authCount > 0) {
+        throw securityCodeError("authentication-in-progress");
+      }
       activeCount += 1;
       authCount += 1;
       try {

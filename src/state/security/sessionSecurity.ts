@@ -47,6 +47,7 @@ export function protectionErrorText(error: unknown): string {
   if (
     message.includes("screen-capture-protection-failed") ||
     message.includes("system-auth-revoke-failed") ||
+    message.includes("authentication-in-progress") ||
     message.includes("security-setting-busy") ||
     message.includes("security-setting-retired") ||
     message.includes("authorization-context-changed") ||
