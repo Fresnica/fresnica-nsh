@@ -1,4 +1,4 @@
-"""Verify PrivacyShieldHelper.setScreenCaptureProtected window FLAG_SECURE readback on packaged AAR."""
+"""Verify PrivacyShieldHelper.setScreenCaptureProtected window FLAG_SECURE readback and generation cancellation on packaged AAR."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,11 +10,13 @@ STUBS = {
         public boolean destroyed = false;
         public android.view.Window window;
         public boolean runOnUiThreadInline = true;
+        public java.util.List<Runnable> deferredQueue = new java.util.ArrayList<>();
         public boolean isFinishing() { return finishing; }
         public boolean isDestroyed() { return destroyed; }
         public android.view.Window getWindow() { return window; }
         public void runOnUiThread(Runnable r) {
             if (runOnUiThreadInline) r.run();
+            else deferredQueue.add(r);
         }
     """,
     "android.content.Context": """
@@ -85,7 +87,9 @@ import android.view.WindowManager;
 
 public class VerifyFlagSecure {
     public static void main(String[] args) {
-        // 1. Null activity / null window / finishing activity MUST fail closed (false)
+        PrivacyShieldHelper.setUiConfirmTimeoutMsForTest(30L);
+
+        // 1. Null activity / null window MUST fail closed (false)
         assert !PrivacyShieldHelper.setScreenCaptureProtected(null, true);
         Activity a = new Activity();
         assert !PrivacyShieldHelper.setScreenCaptureProtected(a, true);
@@ -102,24 +106,41 @@ public class VerifyFlagSecure {
         Looper.onMain = false;
         assert PrivacyShieldHelper.setScreenCaptureProtected(a, true);
         assert (w.attrs.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+
+        // 4. Delayed clear after timeout MUST NOT clear FLAG_SECURE on the Window!
+        a.runOnUiThreadInline = false;
+        a.deferredQueue.clear();
+        assert !PrivacyShieldHelper.setScreenCaptureProtected(a, false);
+        assert a.deferredQueue.size() == 1;
+        // Now the stale delayed clear runnable executes late: FLAG_SECURE MUST remain set!
+        a.deferredQueue.remove(0).run();
+        assert (w.attrs.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+
+        // 5. Superseded generation: stale clear queued before a newer protect MUST NOT clear FLAG_SECURE!
+        assert !PrivacyShieldHelper.setScreenCaptureProtected(a, false);
+        Runnable staleClear = a.deferredQueue.remove(0);
+        a.runOnUiThreadInline = true;
+        assert PrivacyShieldHelper.setScreenCaptureProtected(a, true);
+        staleClear.run();
+        assert (w.attrs.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
         Looper.onMain = true;
 
-        // 4. Silent no-op window (flag did NOT stick) MUST return false
+        // 6. Silent no-op window (flag did NOT stick) MUST return false
         w.attrs.flags = 0;
         w.ignoreFlagMutations = true;
         assert !PrivacyShieldHelper.setScreenCaptureProtected(a, true);
 
-        // 5. Throwing window MUST return false
+        // 7. Throwing window MUST return false
         w.ignoreFlagMutations = false;
         w.throwOnMutation = true;
         assert !PrivacyShieldHelper.setScreenCaptureProtected(a, true);
 
-        // 6. Finishing or destroyed activity MUST return false
+        // 8. Finishing or destroyed activity MUST return false
         w.throwOnMutation = false;
         a.finishing = true;
         assert !PrivacyShieldHelper.setScreenCaptureProtected(a, true);
 
-        System.out.println("6 FLAG_SECURE window confirmation cases passed");
+        System.out.println("8 FLAG_SECURE window confirmation and stale-callback cancellation cases passed");
     }
 }
 """

@@ -16,11 +16,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class PrivacyShieldHelper {
     private static final String TAG = "FresnicaPrivacy";
-    private static final long UI_CONFIRM_TIMEOUT_MS = 2000L;
+    private static long uiConfirmTimeoutMs = 2000L;
+    private static final Object FLAG_LOCK = new Object();
+    private static long flagGeneration = 0L;
 
     private PrivacyShieldHelper() {}
 
-    private static boolean applyFlagSecureOnUiThread(final Activity activity, final boolean enabled) {
+    static void setUiConfirmTimeoutMsForTest(long timeoutMs) {
+        synchronized (FLAG_LOCK) {
+            uiConfirmTimeoutMs = timeoutMs > 0 ? timeoutMs : 2000L;
+        }
+    }
+
+    private static boolean applyFlagSecureLocked(
+            final Activity activity,
+            final boolean enabled,
+            final long opGeneration,
+            final AtomicBoolean cancelled) {
+        if (cancelled.get() || flagGeneration != opGeneration) {
+            return false;
+        }
         try {
             if (activity.isFinishing() || activity.isDestroyed()) return false;
             Window w = activity.getWindow();
@@ -49,9 +64,24 @@ public final class PrivacyShieldHelper {
     }
 
     public static boolean setScreenCaptureProtected(final Activity activity, final boolean enabled) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            synchronized (FLAG_LOCK) {
+                flagGeneration += 1L;
+            }
+            return false;
+        }
+        final long opGeneration;
+        final long timeoutMs;
+        synchronized (FLAG_LOCK) {
+            flagGeneration += 1L;
+            opGeneration = flagGeneration;
+            timeoutMs = uiConfirmTimeoutMs;
+        }
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            return applyFlagSecureOnUiThread(activity, enabled);
+            synchronized (FLAG_LOCK) {
+                return applyFlagSecureLocked(activity, enabled, opGeneration, cancelled);
+            }
         }
         final AtomicBoolean confirmed = new AtomicBoolean(false);
         final CountDownLatch latch = new CountDownLatch(1);
@@ -60,18 +90,39 @@ public final class PrivacyShieldHelper {
                 @Override
                 public void run() {
                     try {
-                        confirmed.set(applyFlagSecureOnUiThread(activity, enabled));
+                        synchronized (FLAG_LOCK) {
+                            if (cancelled.get() || flagGeneration != opGeneration) {
+                                return;
+                            }
+                            confirmed.set(applyFlagSecureLocked(activity, enabled, opGeneration, cancelled));
+                        }
                     } finally {
                         latch.countDown();
                     }
                 }
             });
-            if (!latch.await(UI_CONFIRM_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                Log.e(TAG, "FLAG_SECURE confirmation timed out");
-                return false;
+            boolean completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            synchronized (FLAG_LOCK) {
+                if (!completed) {
+                    cancelled.set(true);
+                    if (flagGeneration == opGeneration) {
+                        flagGeneration += 1L;
+                    }
+                    Log.e(TAG, "FLAG_SECURE confirmation timed out; invalidated generation " + opGeneration);
+                    return false;
+                }
+                if (flagGeneration != opGeneration) {
+                    return false;
+                }
+                return confirmed.get();
             }
-            return confirmed.get();
         } catch (Throwable t) {
+            synchronized (FLAG_LOCK) {
+                cancelled.set(true);
+                if (flagGeneration == opGeneration) {
+                    flagGeneration += 1L;
+                }
+            }
             Log.e(TAG, "FLAG_SECURE dispatch failed", t);
             return false;
         }

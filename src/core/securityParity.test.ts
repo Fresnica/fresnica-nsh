@@ -38,10 +38,13 @@ import {
   isWalletBiometricEnrolled,
   pendingBiometricRevocations,
   protectedSignerVerificationIdentity,
+  protectionErrorText,
+  revokeWalletBiometrics,
   reconcilePendingBiometricRevocations,
   refreshBiometricEnrollments,
   saveGeneratedWallet,
   screenCaptureProtectionApplied,
+  screenCaptureWindowState,
   screenCaptureProtectionEnabled,
   selectWallet,
   setAppLockEnabled,
@@ -340,5 +343,169 @@ test("Batch1: reprotectWalletPasscode preserves biometric enrollment across all 
   } finally {
     setSecureStoreForTest(null);
     setLocalAuthForTest(null);
+  }
+});
+
+test("Batch1: P1-1 regression — unconfirmed disable and double-fault rollbacks transition screenCaptureWindowState to unknown (never false protected)", async () => {
+  await setAppLockEnabled(false);
+  await bootstrapWallet();
+  let windowFlagSecure = true;
+  let nextNativeConfirm = true;
+  setScreenCaptureNativeAdapterForTest((enabled) => {
+    windowFlagSecure = enabled;
+    return nextNativeConfirm;
+  }, ANDROID_CAPTURE_CAPS);
+
+  try {
+    // Establish confirmed protected state in dev mode
+    await setDeveloperMode(true);
+    await setScreenCaptureProtection(true);
+    expect(screenCaptureWindowState()).toBe("protected");
+    expect(screenCaptureProtectionApplied()).toBe(true);
+
+    // Case A: Unconfirmed disable (OS cleared flag, confirmation returned false) MUST NOT retain Applied=true
+    nextNativeConfirm = false;
+    await expect(setScreenCaptureProtection(false)).rejects.toThrow("screen-capture-protection-failed");
+    expect(windowFlagSecure).toBe(false);
+    expect(screenCaptureWindowState()).toBe("unknown");
+    expect(screenCaptureProtectionApplied()).toBe(false);
+
+    // Recover confirmed unprotected state in dev mode
+    nextNativeConfirm = true;
+    await setScreenCaptureProtection(false);
+    expect(screenCaptureWindowState()).toBe("unprotected");
+    expect(screenCaptureProtectionApplied()).toBe(false);
+
+    // Case B: setDeveloperMode(false) confirms protect=true, prefs write fails, rollback confirm ALSO fails -> unknown (never guessed true)
+    let nativeCalls = 0;
+    setScreenCaptureNativeAdapterForTest((enabled) => {
+      nativeCalls += 1;
+      windowFlagSecure = enabled;
+      return nativeCalls === 1; // 1st call (enable) confirms, 2nd call (rollback) fails!
+    }, ANDROID_CAPTURE_CAPS);
+    setPrefsWriterForTest(() => { throw new Error("prefs-disk-io"); });
+    await expect(setDeveloperMode(false)).rejects.toThrow("security-preferences-save-failed");
+    expect(screenCaptureWindowState()).toBe("unknown");
+    expect(screenCaptureProtectionApplied()).toBe(false);
+    setPrefsWriterForTest(null);
+
+    // Case C: setScreenCaptureProtection(true) confirms enable, prefs write fails, rollback confirm ALSO fails -> unknown (never guessed required)
+    nativeCalls = 0;
+    setScreenCaptureNativeAdapterForTest((enabled) => {
+      nativeCalls += 1;
+      windowFlagSecure = enabled;
+      return nativeCalls === 1;
+    }, ANDROID_CAPTURE_CAPS);
+    setPrefsWriterForTest(() => { throw new Error("prefs-disk-io"); });
+    await expect(setScreenCaptureProtection(true)).rejects.toThrow("security-preferences-save-failed");
+    expect(screenCaptureWindowState()).toBe("unknown");
+    expect(screenCaptureProtectionApplied()).toBe(false);
+  } finally {
+    setPrefsWriterForTest(null);
+    setScreenCaptureNativeAdapterForTest(null, null);
+  }
+});
+
+test("Batch1: P1-2 regression — single-wallet revoke double-fault, reconcile commit failure, and enrollment commit-failure compensation", async () => {
+  await setAppLockEnabled(false);
+  await bootstrapWallet();
+  const backing = SecureStorage.memory();
+  let failDelete = false;
+  const store = {
+    read: (args: { key: string }) => backing.read(args),
+    write: (args: { key: string; value: string | null }) => backing.write(args),
+    containsKey: (args: { key: string }) => backing.containsKey(args),
+    delete: async (args: { key: string }) => {
+      if (failDelete) throw new Error("keystore-io-error");
+      return backing.delete(args);
+    },
+  };
+  setSecureStoreForTest(store);
+  setLocalAuthForTest(makeLocalAuthStub({ canCheck: true, approve: true }));
+
+  try {
+    const pass = "silver-forest-ocean-star"; // current pass after test #9 rotation
+    if (biometricTxSigningEnabled()) await setBiometricTxSigningEnabled(false, pass);
+    // Case A: Enrollment final prefs commit failure triggers compensating deletion and leaves enabled=false
+    let prefsWriteCount = 0;
+    const realSetPrefs = (payload: string) => getBridge().setAppPrefs(payload);
+    setPrefsWriterForTest((payload) => {
+      prefsWriteCount += 1;
+      // 1st write: write-ahead tentative pending succeeds; 2nd write: final commit fails; 3rd write: cleanup update succeeds
+      if (prefsWriteCount === 2) throw new Error("commit-disk-full");
+      realSetPrefs(payload);
+    });
+    await expect(setBiometricTxSigningEnabled(true, pass)).rejects.toThrow("security-preferences-save-failed");
+    expect(biometricTxSigningEnabled()).toBe(false);
+    expect(isWalletBiometricEnrolled("SecWalletA")).toBe(false);
+    setPrefsWriterForTest(null);
+
+    // Enroll cleanly so we can test single-wallet revocation double fault
+    await setBiometricTxSigningEnabled(true, pass);
+    expect(isWalletBiometricEnrolled("SecWalletA")).toBe(true);
+
+    // Case B: Single-wallet revoke write-ahead fails upfront -> rejects BEFORE touching SecureStorage
+    setPrefsWriterForTest(() => { throw new Error("write-ahead-failed"); });
+    await expect(revokeWalletBiometrics("SecWalletA")).rejects.toThrow("security-preferences-save-failed");
+    expect(isWalletBiometricEnrolled("SecWalletA")).toBe(true);
+    setPrefsWriterForTest(null);
+
+    // Case C: Single-wallet revoke double fault (write-ahead succeeds, delete fails AND post-delete prefs save fails)
+    // Durable pending marker MUST already be persisted in bridge.getAppPrefs()!
+    prefsWriteCount = 0;
+    failDelete = true;
+    setPrefsWriterForTest((payload) => {
+      prefsWriteCount += 1;
+      if (prefsWriteCount === 1) { realSetPrefs(payload); return; }
+      throw new Error("post-delete-save-failed");
+    });
+    await expect(revokeWalletBiometrics("SecWalletA")).rejects.toThrow("security-preferences-save-failed");
+    const persistedAfterDoubleFault = JSON.parse(getBridge().getAppPrefs() || "{}") as { pendingBiometricRevocations?: string[] };
+    expect(persistedAfterDoubleFault.pendingBiometricRevocations).toContain("SecWalletA");
+    expect(pendingBiometricRevocations()).toContain("SecWalletA");
+
+    // Case D: Reconciliation deletes key cleanly, but final prefs commit fails -> MUST reject (never return []) and keep disk truth!
+    failDelete = false;
+    setPrefsWriterForTest(() => { throw new Error("reconcile-commit-failed"); });
+    await expect(reconcilePendingBiometricRevocations()).rejects.toThrow("security-preferences-save-failed");
+    expect(pendingBiometricRevocations()).toContain("SecWalletA");
+
+    // Once prefs recover, reconciliation finishes durably and returns []
+    setPrefsWriterForTest(null);
+    const remaining = await reconcilePendingBiometricRevocations();
+    expect(remaining).toEqual([]);
+    const persistedFinal = JSON.parse(getBridge().getAppPrefs() || "{}") as { pendingBiometricRevocations?: string[] };
+    expect(persistedFinal.pendingBiometricRevocations).toEqual([]);
+  } finally {
+    setPrefsWriterForTest(null);
+    setSecureStoreForTest(null);
+    setLocalAuthForTest(null);
+  }
+});
+
+test("Batch1: P2 regression — setAppLockEnabled rolls back on prefs failure and protectionErrorText localizes all machine codes", async () => {
+  await setAppLockEnabled(false);
+  expect(appLockEnabled()).toBe(false);
+  setPrefsWriterForTest(() => { throw new Error("disk-error"); });
+  try {
+    await expect(setAppLockEnabled(true)).rejects.toThrow("security-preferences-save-failed");
+    expect(appLockEnabled()).toBe(false);
+  } finally {
+    setPrefsWriterForTest(null);
+  }
+
+  for (const code of [
+    "session-auth-unavailable",
+    "session-auth-cancelled",
+    "screen-capture-protection-failed",
+    "system-auth-revoke-failed",
+    "security-preferences-save-failed",
+    "developer-mode-required",
+    "security-setting-busy",
+    "protected-signer-required",
+  ]) {
+    const rendered = protectionErrorText(securityCodeError(code));
+    expect(rendered).not.toBe(code);
+    expect(rendered.length).toBeGreaterThan(5);
   }
 });

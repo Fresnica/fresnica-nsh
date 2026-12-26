@@ -41,6 +41,8 @@ import {
   pendingBiometricRevocations,
   refreshBiometricEnrollments,
   screenCaptureProtectionApplied,
+  screenCaptureWindowState,
+  syncScreenCaptureWindowState,
   biometricsAvailable,
   contacts,
   dappGrants,
@@ -832,6 +834,7 @@ export function SecuritySettingsPage() {
     const state = lifecycle();
     if (state === "active") {
       void refreshBiometricEnrollments();
+      syncScreenCaptureWindowState();
       return;
     }
     if (!(state === "inactive" && bioUnlockBusy())) queueMicrotask(() => {
@@ -872,7 +875,7 @@ export function SecuritySettingsPage() {
               subtitle={t("settings.autoPromptLock")}
               checked={appLockEnabled()}
               last={true}
-              onChange={(checked) => void setAppLockEnabled(checked)}
+              onChange={(checked) => { secErr.set(null); void setAppLockEnabled(checked).catch((err) => secErr.set(protectionErrorText(err))); }}
             />
           </View>
         </View>
@@ -983,7 +986,7 @@ export function SecuritySettingsPage() {
             <View style={{ flex: 1 }}>
               <AppSwitchRow
                 title={t("privacy.screenCapture")}
-                subtitle={screenCaptureProtectionApplied() ? t("privacy.screenCaptureOn") : t("privacy.screenCaptureOff")}
+                subtitle={screenCaptureWindowState() === "protected" ? t("privacy.screenCaptureOn") : screenCaptureWindowState() === "unprotected" ? t("privacy.screenCaptureOff") : t("security.settings.error")}
                 checked={screenCaptureProtectionApplied()}
                 disabled={!developerMode() || bioUnlockBusy() || bioTxBusy() || rotationBusy()}
                 last={true}
