@@ -162,16 +162,21 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
 
   async function setAppLockEnabled(next: boolean): Promise<void> {
     const prev = appLockEnabled();
-    deps.getBridge().setAppLockEnabled(next);
     appLockEnabled.set(next);
     try {
       await deps.savePrefsStrict();
     } catch (err) {
       appLockEnabled.set(prev);
+      throw err;
+    }
+    try {
+      deps.getBridge().setAppLockEnabled(next);
+    } catch (err) {
+      appLockEnabled.set(prev);
       try {
-        deps.getBridge().setAppLockEnabled(prev);
+        await deps.savePrefsStrict();
       } catch {
-        // Best-effort rollback
+        // Best-effort prefs rollback
       }
       throw err;
     }

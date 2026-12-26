@@ -1129,8 +1129,9 @@ export async function bootstrapWallet(): Promise<void> {
 
 export async function signSep53WithBiometrics(message: string, attempt: ReviewedBiometricAttempt): Promise<Sep53SignatureResult> {
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioSignSep53"), ({ walletName, unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioSignSep53"), ({ walletName, unlockKeyB64, assertAuthorized }) => {
     if (attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
+    assertAuthorized();
     const raw = getBridge().signSep53WithSystemAuthKey(network(), walletName, unlockKeyB64, message);
     const res = JSON.parse(raw) as Sep53SignatureResult;
     pushSessionSubmission(activityScope, {
@@ -1151,10 +1152,11 @@ export async function submitPaymentWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioAuthPayment"), async ({ unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthPayment"), async ({ unlockKeyB64, assertAuthorized }) => {
     if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
       throw new Error(t("wallet.errBioCancelled"));
     }
+    assertAuthorized();
     const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedPaymentWithSystemAuthKey(
       network(),
       prepId,
@@ -1181,8 +1183,9 @@ export async function submitTrustlineWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioAuthTrustline"), async ({ unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthTrustline"), async ({ unlockKeyB64, assertAuthorized }) => {
     if(reviewAttempt&&(reviewAttempt.signal.aborted||!reviewAttempt.isCurrent()))throw new Error(t("wallet.errBioCancelled"));
+    assertAuthorized();
     const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedTrustlineWithSystemAuthKey(
       network(),
       prepId,
@@ -1209,10 +1212,11 @@ export async function submitOfferWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioAuthOffer"), async ({ unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthOffer"), async ({ unlockKeyB64, assertAuthorized }) => {
     if (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent()) {
       throw new Error(t("wallet.errBioCancelled"));
     }
+    assertAuthorized();
     const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedOfferWithSystemAuthKey(
       network(),
       prepId,
@@ -1240,10 +1244,11 @@ export async function submitCustomTxWithBiometrics(
 ): Promise<SubmitResult> {
   assertPreparedOwner(prepId);
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioAuthKind", { kind }), async ({ unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthKind", { kind }), async ({ unlockKeyB64, assertAuthorized }) => {
     if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
       throw new Error(t("wallet.errBioCancelled"));
     }
+    assertAuthorized();
     const res = await journaledSubmit(activityScope,()=>getBridge().submitPreparedCustomTxWithSystemAuthKey(
       network(),
       prepId,
@@ -1268,7 +1273,8 @@ export async function signExternalXdrWithBiometrics(
   summary: string,
 ): Promise<string> {
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioAuthDapp"), ({ walletName, unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthDapp"), ({ walletName, unlockKeyB64, assertAuthorized }) => {
+    assertAuthorized();
     const raw = getBridge().signExternalXdrWithSystemAuthKey(
       network(),
       walletName,
@@ -1764,10 +1770,19 @@ export function revealWalletBackup(passcode: string, target?: WalletTarget): Rev
   ) as RevealedBackup;
 }
 
+export interface PassphraseRotationResult {
+  readonly passphraseCommitted: boolean;
+  readonly biometricRenewalStatus: "complete" | "partial-recovery-required" | "not-applicable";
+  readonly failedBiometricWallets: readonly string[];
+}
+
+export const lastPassphraseRotationResult = signal<PassphraseRotationResult | null>(null);
+
 async function changeProtection(
   current: string | readonly (readonly [string, string])[],
   next: string, confirmation: string, shortRiskAccepted: boolean,
-): Promise<boolean> {
+): Promise<PassphraseRotationResult> {
+  lastPassphraseRotationResult.set(null);
   if (appLocked() || credentialStore.isProtectionExclusiveBlocked()) {
     throw new Error(t("recovery.changeError"));
   }
@@ -1796,31 +1811,60 @@ async function changeProtection(
     const ok = typeof current === "string"
       ? bridge.reprotectWalletPasscode(net, selectedWallet()?.name ?? "", current, next, confirmation, shortRiskAccepted)
       : bridge.migrateLegacyAppPassphrase(JSON.stringify(current), next, confirmation, shortRiskAccepted);
-    if (!ok) return false;
+    if (!ok) {
+      const notCommitted: PassphraseRotationResult = {
+        passphraseCommitted: false,
+        biometricRenewalStatus: "not-applicable",
+        failedBiometricWallets: [],
+      };
+      lastPassphraseRotationResult.set(notCommitted);
+      return notCommitted;
+    }
+    // Native passphrase change is NOW committed. Post-commit renewal/refresh
+    // failures MUST NEVER report the passphrase rotation itself as failed.
     retirePreparedAuthority();
     scopeEpoch += 1;
     const oldDraft = newWalletDraft()?.draftId;
     if (oldDraft) discardNewWalletDraft(oldDraft);
     const unchanged = (w: WalletSummary) => wallets().some(x => x.name === w.name && x.address === w.address && x.protected);
-    // Implicit renewal obeys the unified credentialLifecycle lease: explicit
-    // revocations and global disable ALWAYS dominate implicit renewal.
-    await credentialStore.renewEnrolledAfterRotation(renewalLease, inventory, net, next, unchanged);
-    reloadWalletScopedState();
-    await refreshBiometricEnrollments();
-    statusBanner.set(t("security.appPassphraseChanged"));
-    logEvent("security", "Reprotected all protected signers");
-    return true;
+    const renewal = await credentialStore.renewEnrolledAfterRotation(renewalLease, inventory, net, next, unchanged);
+    try { reloadWalletScopedState(); } catch { /* best-effort post-commit refresh */ }
+    try { await refreshBiometricEnrollments(); } catch { /* fail-closed */ }
+    const result: PassphraseRotationResult = {
+      passphraseCommitted: true,
+      biometricRenewalStatus: renewal.status,
+      failedBiometricWallets: renewal.failed,
+    };
+    lastPassphraseRotationResult.set(result);
+    if (renewal.status === "partial-recovery-required") {
+      statusBanner.set(t("security.appPassphraseChangedBiometricsIncomplete"));
+      logEvent("security", `Reprotected all protected signers; biometric renewal incomplete for: ${renewal.failed.join(", ")}`, "warn");
+    } else {
+      statusBanner.set(t("security.appPassphraseChanged"));
+      logEvent("security", "Reprotected all protected signers");
+    }
+    return result;
   });
 }
-export function reprotectWalletPasscode(
+export function reprotectWalletPasscodeWithOutcome(
   current: string, next: string, confirmation: string, shortRiskAccepted = false,
-): Promise<boolean> {
+): Promise<PassphraseRotationResult> {
   return changeProtection(current, next, confirmation, shortRiskAccepted);
 }
-export function migrateLegacyAppPassphrase(
+export function migrateLegacyAppPassphraseWithOutcome(
+  entries: readonly (readonly [string, string])[], next: string, confirmation: string, shortRiskAccepted = false,
+): Promise<PassphraseRotationResult> {
+  return changeProtection(entries, next, confirmation, shortRiskAccepted);
+}
+export async function reprotectWalletPasscode(
+  current: string, next: string, confirmation: string, shortRiskAccepted = false,
+): Promise<boolean> {
+  return (await changeProtection(current, next, confirmation, shortRiskAccepted)).passphraseCommitted;
+}
+export async function migrateLegacyAppPassphrase(
   entries: readonly (readonly [string, string])[], next: string, confirmation: string, shortRiskAccepted = false,
 ): Promise<boolean> {
-  return changeProtection(entries, next, confirmation, shortRiskAccepted);
+  return (await changeProtection(entries, next, confirmation, shortRiskAccepted)).passphraseCommitted;
 }
 
 export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "address"> & { network?: NetworkId }): boolean {
@@ -2701,7 +2745,8 @@ export async function signAuthEntryWithBiometrics(
   summary: string,
 ): Promise<AuthEntrySignatureResult> {
   const activityScope = currentActivityScope();
-  return withBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }), ({ walletName, unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }), ({ walletName, unlockKeyB64, assertAuthorized }) => {
+    assertAuthorized();
     const res = JSON.parse(
       getBridge().signAuthEntryWithSystemAuthKey(network(), walletName, unlockKeyB64, entryXdrB64),
     ) as AuthEntrySignatureResult;
@@ -3050,11 +3095,12 @@ export async function signReviewedExternalXdrWithBiometrics(
   // WalletConnect uses strong biometric-only authorization. Preserve the existing WebView policy.
   return withBiometricUnlockKey(
     t("wallet.bioAuthSummary", { summary }),
-    ({ walletName, unlockKeyB64 }) => {
+    ({ walletName, unlockKeyB64, assertAuthorized }) => {
       if (!attempt.isCurrent() || attempt.signal.aborted || network() !== w.network ||
           (expected && walletName !== w.name)) {
         throw new Error(t("wallet.errBioCancelled"));
       }
+      assertAuthorized();
       return JSON.parse(
         getBridge().signReviewedExternalXdrWithSystemAuthKey(reviewId, w.network, walletName, unlockKeyB64, txXdrBase64),
       ) as { signedXdr: string };
@@ -3090,8 +3136,9 @@ export async function signReviewedAuthEntryWithBiometrics(
   summary: string,
   attempt: ReviewedBiometricAttempt,
 ): Promise<AuthEntrySignatureResult> {
-  return withBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }), ({ walletName, unlockKeyB64 }) => {
+  return withBiometricUnlockKey(t("wallet.bioAuthSummary", { summary }), ({ walletName, unlockKeyB64, assertAuthorized }) => {
     if(attempt.signal.aborted || !attempt.isCurrent()) throw new Error(t("wallet.errBioCancelled"));
+    assertAuthorized();
     return JSON.parse(
       getBridge().signReviewedAuthEntryWithSystemAuthKey(reviewId, network(), walletName, unlockKeyB64, entryXdrBase64),
     ) as AuthEntrySignatureResult;
@@ -3157,9 +3204,10 @@ export async function submitFeeBump(
     }
     return await withBiometricUnlockKey(
       t("activity.feeBumpTitle"),
-      async ({ unlockKeyB64 }) => {
+      async ({ unlockKeyB64, assertAuthorized }) => {
         ensureScope();
         if (!auth.attempt.isCurrent() || auth.attempt.signal.aborted) throw new Error(t("wallet.errBioCancelled"));
+        assertAuthorized();
         return await journaledSubmit({network:net,account:source},()=>getBridge().submitFeeBumpWithSystemAuthKey(
           net, prep.walletName, source, prep.prepId, unlockKeyB64,
         ));

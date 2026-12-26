@@ -267,3 +267,80 @@ test("CredentialLifecycle: writePrefsStrict failure rolls back every transition 
   expect(lc.isAuthorized("ColdA", true)).toBe(false);
   expect(lc.captureRenewalLease(["ColdA", "ColdB"], () => true).targets.size).toBe(0);
 });
+
+test("CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership", () => {
+  const h = makeHarness(true);
+  const lc = h.lifecycle;
+
+  // Case 1: prior tentative-enroll holding an earlier revocation must stay revoked on aborted account mutation.
+  lc.stageRevocation(["EnrollTarget"]);
+  const enroll = lc.beginExplicitEnroll(["EnrollTarget"]);
+  const mutDuringEnroll = lc.stageRevocation(["EnrollTarget"]);
+  expect(mutDuringEnroll.previousDisposals.get("EnrollTarget")?.kind).toBe("tentative-enroll");
+  lc.rollbackUnusedRevocation(mutDuringEnroll);
+  expect(lc.hasPendingRevocation("EnrollTarget")).toBe(true);
+  expect(lc.isAuthorized("EnrollTarget", true)).toBe(false);
+  expect(lc.commitExplicitEnroll(enroll)).toBe(false);
+  expect(lc.hasPendingRevocation("EnrollTarget")).toBe(true);
+
+  // Case 2: prior tentative-renew must stay revoked on aborted account mutation.
+  const lease = lc.captureRenewalLease(["RenewTarget"], () => true);
+  const renew = lc.stageImplicitRenewal(lease, "RenewTarget")!;
+  const mutDuringRenew = lc.stageRevocation(["RenewTarget"]);
+  expect(mutDuringRenew.previousDisposals.get("RenewTarget")?.kind).toBe("tentative-renew");
+  lc.rollbackUnusedRevocation(mutDuringRenew);
+  expect(lc.hasPendingRevocation("RenewTarget")).toBe(true);
+  expect(lc.isAuthorized("RenewTarget", true)).toBe(false);
+  expect(lc.commitImplicitRenewal(lease, renew)).toBe(false);
+  expect(lc.hasPendingRevocation("RenewTarget")).toBe(true);
+});
+
+test("CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets", () => {
+  const h = makeHarness(false);
+  const lc = h.lifecycle;
+
+  lc.stageRevocation(["MissingTarget"]);
+  const staged = lc.beginExplicitEnroll(["MissingTarget"]);
+  // Simulate external deletion wiping the live slot before abortExplicitEnroll runs.
+  lc.commitDeleted(staged.tokens);
+  expect(lc.hasPendingDisposal("MissingTarget")).toBe(false);
+
+  lc.abortExplicitEnroll(staged, new Set(["MissingTarget"]), new Set());
+  expect(lc.hasPendingRevocation("MissingTarget")).toBe(true);
+  expect(lc.isAuthorized("MissingTarget", true)).toBe(false);
+});
+
+test("CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure", () => {
+  let stateChanges = 0;
+  let globalEnabled = true;
+  let pending: string[] = [];
+  let failWrites = false;
+  const lc = createCredentialLifecycle({
+    getGlobalEnabled: () => globalEnabled,
+    setGlobalEnabled: (v) => { globalEnabled = v; },
+    writePrefsStrict: () => {
+      if (failWrites) throw securityCodeError("security-preferences-save-failed");
+    },
+    onPendingChanged: (names) => { pending = [...names]; },
+    onStateChanged: () => { stateChanges += 1; },
+  });
+
+  const lease = lc.captureRenewalLease(["W1", "W2"], () => true);
+  const before = stateChanges;
+  const tok = lc.stageImplicitRenewal(lease, "W1")!;
+  expect(stateChanges).toBeGreaterThan(before);
+
+  // Even when writePrefsStrict fails AND keys were deleted, abortImplicitRenewal never throws and escalates fail-closed.
+  failWrites = true;
+  expect(() => lc.abortImplicitRenewal(tok, true)).not.toThrow();
+  expect(lc.hasPendingRevocation("W1")).toBe(true);
+  expect(pending).toContain("W1");
+  expect(lc.isAuthorized("W1", true)).toBe(false);
+
+  // markUnpersistedRevocation never throws and fires onStateChanged.
+  const beforeMark = stateChanges;
+  expect(() => lc.markUnpersistedRevocation("W2")).not.toThrow();
+  expect(stateChanges).toBeGreaterThan(beforeMark);
+  expect(lc.hasPendingRevocation("W2")).toBe(true);
+  expect(lc.isAuthorized("W2", true)).toBe(false);
+});

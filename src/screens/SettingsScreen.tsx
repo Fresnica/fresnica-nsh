@@ -19,8 +19,8 @@ import {
   externalAccountAvatarsEnabled,
   externalTokenImagesEnabled,
   privacyShieldCaps,
-  reprotectWalletPasscode,
-  migrateLegacyAppPassphrase,
+  reprotectWalletPasscodeWithOutcome,
+  migrateLegacyAppPassphraseWithOutcome,
   protectionErrorText,
   screenCaptureProtectionEnabled,
   selectedWallet,
@@ -1122,10 +1122,17 @@ export function SecuritySettingsPage() {
             rotationBusy.set(true);
             try {
               const next = newProtection.value(), confirm = newProtection.confirmation(), risk = newProtection.shortRiskAccepted();
-              const ok = legacyMode()
-                ? await migrateLegacyAppPassphrase(legacy.entries(protectedWallets().map(w => w.name)), next, confirm, risk)
-                : await reprotectWalletPasscode(curPasscode(), next, confirm, risk);
-              if (ok) { clearRotation(); reprotectOpen.set(false); passphraseChanged.set(true); }
+              const res = legacyMode()
+                ? await migrateLegacyAppPassphraseWithOutcome(legacy.entries(protectedWallets().map(w => w.name)), next, confirm, risk)
+                : await reprotectWalletPasscodeWithOutcome(curPasscode(), next, confirm, risk);
+              if (res.passphraseCommitted) {
+                clearRotation();
+                reprotectOpen.set(false);
+                passphraseChanged.set(true);
+                if (res.biometricRenewalStatus === "partial-recovery-required") {
+                  secErr.set(t("security.appPassphraseChangedBiometricsIncomplete"));
+                }
+              }
             } catch (err) {
               clearRotation();
               secErr.set(protectionErrorText(err));

@@ -7,6 +7,7 @@ import {
   createCredentialLifecycle,
   type AuthSnapshot,
   type RenewalLease,
+  type StagedImplicitRenewal,
   type StagedRevocation,
 } from "../../core/credentialLifecycle";
 import {
@@ -26,6 +27,20 @@ export type SecureStoreLike = Pick<SecureStorage, "read" | "write" | "delete" | 
 export interface ReviewedBiometricAttempt {
   readonly signal: AbortSignal;
   readonly isCurrent: () => boolean;
+}
+
+export interface BiometricUnlockContext {
+  readonly walletName: string;
+  readonly unlockKeyB64: string;
+  /** Synchronous last-moment lease re-validation for callers before native signing. */
+  readonly assertAuthorized: () => void;
+}
+
+export interface RotationRenewalOutcome {
+  readonly status: "complete" | "partial-recovery-required" | "not-applicable";
+  readonly renewed: readonly string[];
+  readonly failed: readonly string[];
+  readonly skipped: readonly string[];
 }
 
 export interface CredentialStoreControllerDeps {
@@ -67,6 +82,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
   const biometricsAvailable = signal<boolean>(false);
   const biometricEnrolledNames = signal<string[]>([]);
   const pendingBiometricRevocations = signal<string[]>([]);
+  const lifecycleRevision = signal<number>(0);
 
   const protectionMutex = createProtectionMutex();
   const lifecycle = createCredentialLifecycle({
@@ -74,6 +90,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     setGlobalEnabled: (enabled) => biometricTxSigningEnabled.set(enabled),
     writePrefsStrict: deps.writePrefsStrict,
     onPendingChanged: (names) => pendingBiometricRevocations.set(names),
+    onStateChanged: () => lifecycleRevision.set(lifecycleRevision() + 1),
   });
 
   function getSecureStore(): SecureStoreLike {
@@ -166,16 +183,33 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
   }
 
   function canUseBiometricTxSigning(walletName?: string): boolean {
+    // Unconditionally track ALL reactive dependencies BEFORE any early return so
+    // computed()/effect() callers immediately re-evaluate on durable revocation,
+    // enrollment, global toggle, or selection change.
+    lifecycleRevision();
+    const pending = pendingBiometricRevocations();
+    const globalOn = biometricTxSigningEnabled();
+    const enrolled = biometricEnrolledNames();
     const target = walletName ?? deps.getSelectedWallet()?.name;
     if (!target) return false;
-    return lifecycle.isAuthorized(target, isWalletBiometricEnrolled(target));
+    const physicallyEnrolled = enrolled.includes(target);
+    return (
+      globalOn &&
+      !pending.includes(target) &&
+      lifecycle.isAuthorized(target, physicallyEnrolled)
+    );
   }
 
   function isBiometricTxSigningUnavailable(): boolean {
-    if (!biometricTxSigningEnabled() || !deps.requiresExistingAppPassphrase()) return false;
-    if (pendingBiometricRevocations().length > 0) return true;
+    lifecycleRevision();
+    const enabled = biometricTxSigningEnabled();
+    const hasProtected = deps.requiresExistingAppPassphrase();
+    const pending = pendingBiometricRevocations();
     const enrolled = biometricEnrolledNames();
-    return deps.getWallets().some((w) => w.protected && !enrolled.includes(w.name));
+    const list = deps.getWallets();
+    if (!enabled || !hasProtected) return false;
+    if (pending.length > 0) return true;
+    return list.some((w) => w.protected && !enrolled.includes(w.name));
   }
 
   async function enrollTargetsDurable(
@@ -408,13 +442,20 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     reason: string,
     reviewAttempt?: ReviewedBiometricAttempt,
     strongBiometricsOnly = true,
-  ): Promise<{ walletName: string; unlockKeyB64: string }> {
+  ): Promise<BiometricUnlockContext> {
     const w = deps.getSelectedWallet();
     if (!w) throw new Error(t("wallet.errNoWallet"));
     const net = deps.getNetwork();
     const epoch = deps.getScopeEpoch();
-    const ensureReviewCurrent = () => {
-      if (!canUseBiometricTxSigning(w.name)) {
+    const initialAuthGen = lifecycle.getAuthGeneration();
+    const initialRevGens = lifecycle.snapshotWalletRevocationGens([w.name]);
+    const expectedSlotId = deps.getBridge().systemAuthSlotId(net, w.name);
+
+    const assertAuthorized = () => {
+      if (
+        !canUseBiometricTxSigning(w.name) ||
+        !lifecycle.matchesAuthSnapshot(initialAuthGen, initialRevGens)
+      ) {
         throw new Error(t("wallet.errBioDisabled"));
       }
       if (
@@ -427,11 +468,17 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
       ) {
         throw new Error(t("wallet.errBioCancelled"));
       }
+      if (deps.getBridge().systemAuthSlotId(net, w.name) !== expectedSlotId) {
+        const error = new Error(t("wallet.errBioNotEnrolled"));
+        if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
+        throw error;
+      }
       if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
         throw new Error(t("wallet.errBioCancelled"));
       }
     };
-    ensureReviewCurrent();
+
+    assertAuthorized();
     const auth = reviewAttempt ? deps.getReviewedLocalAuth() : deps.getLocalAuth();
     const request = auth.authenticate({
       localizedReason: reason,
@@ -455,7 +502,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
       if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_CANCELLED" });
       throw error;
     }
-    ensureReviewCurrent();
+    assertAuthorized();
     const store = getSecureStore();
     let stored = await store.read({ key: sysAuthKeyName(w.name) });
     if (!stored) {
@@ -466,7 +513,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
         key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name),
       });
     }
-    ensureReviewCurrent();
+    assertAuthorized();
     if (!stored) {
       const error = new Error(t("wallet.errBioNotEnrolled"));
       if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
@@ -476,22 +523,22 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
       slotId: string;
       unlockKeyB64: string;
     };
-    if (slotId !== deps.getBridge().systemAuthSlotId(net, w.name)) {
+    if (slotId !== expectedSlotId) {
       const error = new Error(t("wallet.errBioNotEnrolled"));
       if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
       throw error;
     }
     // Only after user authorization and native envelope binding.
     await store.write({ key: sysAuthKeyName(w.name), value: stored });
-    ensureReviewCurrent();
+    assertAuthorized();
     await store.write({ key: sysAuthReceiptName(w.name), value: slotId });
-    ensureReviewCurrent();
-    return { walletName: w.name, unlockKeyB64 };
+    assertAuthorized();
+    return { walletName: w.name, unlockKeyB64, assertAuthorized };
   }
 
   async function withBiometricUnlockKey<T>(
     reason: string,
-    operation: (ctx: { walletName: string; unlockKeyB64: string }) => Promise<T> | T,
+    operation: (ctx: BiometricUnlockContext) => Promise<T> | T,
     reviewAttempt?: ReviewedBiometricAttempt,
     strongBiometricsOnly = true,
   ): Promise<T> {
@@ -501,6 +548,10 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
         reviewAttempt,
         strongBiometricsOnly,
       );
+      // Final synchronous handoff gate: ZERO await/microtask between this check
+      // and invoking operation(ctx). Blocks any disable/revocation/lock/slot change
+      // that settled on a microtask after release resolved.
+      ctx.assertAuthorized();
       return await operation(ctx);
     });
   }
@@ -547,17 +598,25 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     net: NetworkId,
     nextPassphrase: string,
     isWalletUnchanged: (w: WalletSummary) => boolean,
-  ): Promise<void> {
+  ): Promise<RotationRenewalOutcome> {
     const bridge = deps.getBridge();
+    const renewed: string[] = [];
+    const failed: string[] = [];
+    const skipped: string[] = [];
     for (const w of inventory) {
       if (!lease.targets.has(w.name)) continue;
-      if (!isWalletUnchanged(w)) continue;
-      const staged = lifecycle.stageImplicitRenewal(lease, w.name);
-      if (!staged) {
-        // Explicit revocation or global disable dominates implicit renewal.
+      if (!isWalletUnchanged(w)) {
+        skipped.push(w.name);
         continue;
       }
+      let staged: StagedImplicitRenewal | null = null;
       try {
+        staged = lifecycle.stageImplicitRenewal(lease, w.name);
+        if (!staged) {
+          // Explicit revocation or global disable dominates implicit renewal.
+          skipped.push(w.name);
+          continue;
+        }
         const raw = bridge.prepareSystemAuthKey(net, w.name, nextPassphrase);
         const store = getSecureStore();
         await store.write({ key: sysAuthKeyName(w.name), value: raw });
@@ -565,6 +624,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
         if (!isWalletUnchanged(w)) {
           const deleted = await deleteAndVerifyTargetKeys(w.name);
           lifecycle.abortImplicitRenewal(staged, deleted);
+          skipped.push(w.name);
           continue;
         }
         if (lifecycle.canRenewTarget(lease, w.name)) {
@@ -579,12 +639,32 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
           // Concurrent revocation or global disable arrived mid-write.
           // Best-effort cleanup of newly written keys without touching the revocation record.
           await deleteAndVerifyTargetKeys(w.name);
+          skipped.push(w.name);
+          continue;
         }
+        renewed.push(w.name);
       } catch {
         const deleted = await deleteAndVerifyTargetKeys(w.name);
-        lifecycle.abortImplicitRenewal(staged, deleted);
+        if (staged) {
+          lifecycle.abortImplicitRenewal(staged, deleted);
+        } else if (!deleted) {
+          lifecycle.markUnpersistedRevocation(w.name);
+        }
+        failed.push(w.name);
+        deps.logEvent(
+          "security",
+          `Post-rotation biometric renewal failed for ${w.name}; re-registration required`,
+          "warn",
+        );
       }
     }
+    const status: RotationRenewalOutcome["status"] =
+      failed.length > 0
+        ? "partial-recovery-required"
+        : renewed.length > 0
+          ? "complete"
+          : "not-applicable";
+    return { status, renewed, failed, skipped };
   }
 
   function stageAccountMutationRevocation(walletName: string): StagedRevocation {

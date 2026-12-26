@@ -10,6 +10,8 @@ export interface PendingDisposalRecord {
 
 export interface StagedRevocation {
   readonly tokens: ReadonlyMap<string, number>;
+  readonly previousDisposals: ReadonlyMap<string, PendingDisposalRecord | undefined>;
+  /** Preserved for inspection/diagnostics: names whose prior record was kind="revocation". */
   readonly alreadyRevoked: ReadonlySet<string>;
 }
 
@@ -44,6 +46,8 @@ export interface CredentialLifecycleDeps {
   readonly writePrefsStrict: () => void;
   /** Updates reactive pendingBiometricRevocations signal. */
   readonly onPendingChanged: (names: string[]) => void;
+  /** Optional reactive revision hook fired on every disposal/generation/kind change. */
+  readonly onStateChanged?: () => void;
 }
 
 function uniqueNames(targets: readonly string[]): string[] {
@@ -69,6 +73,7 @@ export function createCredentialLifecycle(deps: CredentialLifecycleDeps) {
 
   const syncPending = (): void => {
     deps.onPendingChanged(Array.from(disposals.keys()));
+    deps.onStateChanged?.();
   };
 
   const getWalletRevGen = (name: string): number => walletRevocationGen.get(name) ?? 0;
@@ -188,7 +193,7 @@ export function createCredentialLifecycle(deps: CredentialLifecycleDeps) {
       throw err;
     }
 
-    return { tokens, alreadyRevoked };
+    return { tokens, previousDisposals: prevDisposals, alreadyRevoked };
   };
 
   const commitDeleted = (confirmedTokens: ReadonlyMap<string, number>): void => {
@@ -217,7 +222,13 @@ export function createCredentialLifecycle(deps: CredentialLifecycleDeps) {
   const rollbackUnusedRevocation = (staged: StagedRevocation): void => {
     const removable = new Map<string, number>();
     for (const [name, opId] of staged.tokens) {
-      if (!staged.alreadyRevoked.has(name) && disposals.get(name)?.opId === opId) {
+      // Only clear if there was NO pre-existing disposal record of ANY kind
+      // (neither "revocation", "tentative-enroll", nor "tentative-renew") AND
+      // this staged token still owns the live slot.
+      if (
+        staged.previousDisposals.get(name) === undefined &&
+        disposals.get(name)?.opId === opId
+      ) {
         removable.set(name, opId);
       }
     }
@@ -298,22 +309,71 @@ export function createCredentialLifecycle(deps: CredentialLifecycleDeps) {
     return true;
   };
 
+  const markUnpersistedRevocation = (name: string): void => {
+    if (!name) return;
+    if (disposals.get(name)?.kind !== "revocation") {
+      bumpWalletRevGen(name);
+      disposals.set(name, { kind: "revocation", opId: ++opSeq, authGeneration });
+      syncPending();
+    }
+    try {
+      deps.writePrefsStrict();
+    } catch {
+      // Native commit may already have succeeded; keep fail-closed in-memory revocation.
+    }
+  };
+
   const abortImplicitRenewal = (
     token: StagedImplicitRenewal,
     keysVerifiedDeleted: boolean,
   ): void => {
+    const live = disposals.get(token.walletName);
     if (keysVerifiedDeleted) {
-      commitDeleted(new Map([[token.walletName, token.opId]]));
+      if (live && live.opId === token.opId) {
+        try {
+          commitDeleted(new Map([[token.walletName, token.opId]]));
+        } catch {
+          // Prefs save failed during post-commit cleanup: escalate in-memory to
+          // revocation so the wallet stays fail-closed without throwing past commit.
+          disposals.set(token.walletName, {
+            kind: "revocation",
+            opId: token.opId,
+            authGeneration: token.authGeneration,
+          });
+          bumpWalletRevGen(token.walletName);
+          syncPending();
+        }
+      }
       return;
     }
-    const live = disposals.get(token.walletName);
-    if (live && live.opId === token.opId) {
+    if (!live) {
+      bumpWalletRevGen(token.walletName);
       disposals.set(token.walletName, {
         kind: "revocation",
-        opId: token.opId,
-        authGeneration: token.authGeneration,
+        opId: ++opSeq,
+        authGeneration,
+      });
+      syncPending();
+      try {
+        deps.writePrefsStrict();
+      } catch {
+        // Keep fail-closed in-memory revocation.
+      }
+      return;
+    }
+    if (live.opId === token.opId || live.kind !== "revocation") {
+      disposals.set(token.walletName, {
+        kind: "revocation",
+        opId: live.opId,
+        authGeneration: live.authGeneration,
       });
       bumpWalletRevGen(token.walletName);
+      syncPending();
+      try {
+        deps.writePrefsStrict();
+      } catch {
+        // Keep fail-closed in-memory revocation.
+      }
     }
   };
 
@@ -409,29 +469,55 @@ export function createCredentialLifecycle(deps: CredentialLifecycleDeps) {
     verifiedDeletedNames: ReadonlySet<string>,
   ): void => {
     const removable = new Map<string, number>();
+    let needsNotify = false;
     for (const [name, opId] of staged.tokens) {
       const live = disposals.get(name);
-      if (!live || live.opId !== opId) continue;
-      if (writtenNames.has(name)) {
-        if (verifiedDeletedNames.has(name)) {
-          removable.set(name, opId);
-        } else {
+      const mustStayRevoked =
+        (writtenNames.has(name) && !verifiedDeletedNames.has(name)) ||
+        (staged.priorRevoked.has(name) && !verifiedDeletedNames.has(name));
+      if (live && live.opId !== opId) {
+        if (live.kind === "revocation") continue;
+        if (mustStayRevoked) {
           disposals.set(name, {
             kind: "revocation",
-            opId,
+            opId: live.opId,
             authGeneration: live.authGeneration,
           });
           bumpWalletRevGen(name);
+          needsNotify = true;
         }
-      } else if (staged.priorRevoked.has(name)) {
+        continue;
+      }
+      if (!live) {
+        if (mustStayRevoked) {
+          bumpWalletRevGen(name);
+          disposals.set(name, {
+            kind: "revocation",
+            opId: ++opSeq,
+            authGeneration,
+          });
+          needsNotify = true;
+        }
+        continue;
+      }
+      if (mustStayRevoked) {
         disposals.set(name, {
           kind: "revocation",
           opId,
           authGeneration: live.authGeneration,
         });
         bumpWalletRevGen(name);
+        needsNotify = true;
       } else {
         removable.set(name, opId);
+      }
+    }
+    if (needsNotify) {
+      syncPending();
+      try {
+        deps.writePrefsStrict();
+      } catch {
+        // Fail-closed in-memory revocation remains active.
       }
     }
     if (removable.size > 0) {
@@ -462,6 +548,7 @@ export function createCredentialLifecycle(deps: CredentialLifecycleDeps) {
     stageImplicitRenewal,
     commitImplicitRenewal,
     abortImplicitRenewal,
+    markUnpersistedRevocation,
     beginExplicitEnroll,
     commitExplicitEnroll,
     abortExplicitEnroll,

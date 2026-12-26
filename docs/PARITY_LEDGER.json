@@ -2907,7 +2907,7 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
           "lines": "L122-L127",
           "symbols": [
             "requiresExistingAppPassphrase"
@@ -2915,8 +2915,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
-          "lines": "L1577-L1582",
+          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
+          "lines": "L1583-L1588",
           "symbols": [
             "assertProvisionPolicy"
           ]
@@ -2988,8 +2988,8 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
-          "lines": "L303-L333",
+          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
+          "lines": "L337-L367",
           "symbols": [
             "setBiometricTxSigningEnabled",
             "matchesAuthSnapshot"
@@ -2997,7 +2997,7 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
           "lines": "L126-L131",
           "symbols": [
             "protectedSignerVerificationIdentity"
@@ -3072,7 +3072,7 @@
         {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
-          "lines": "L7-L29",
+          "lines": "L6-L11",
           "symbols": [
             "assert_new_passphrase"
           ]
@@ -3141,20 +3141,21 @@
         },
         {
           "file": "src/core/credentialLifecycle.ts",
-          "blobSha": "3275b8622e7c97de8ecc2b13f7e73cc2d0f0a3c0",
-          "lines": "L228-L305",
+          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
+          "lines": "L239-L330",
           "symbols": [
             "captureRenewalLease",
             "canRenewTarget",
             "stageImplicitRenewal",
             "commitImplicitRenewal",
-            "abortImplicitRenewal"
+            "abortImplicitRenewal",
+            "markUnpersistedRevocation"
           ]
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
-          "lines": "L515-L548",
+          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
+          "lines": "L566-L599",
           "symbols": [
             "captureRotationRenewalLease",
             "prepareLegacyReceiptsBeforeRotation",
@@ -3163,12 +3164,16 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
-          "lines": "L1758-L1802",
+          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
+          "lines": "L1764-L1858",
           "symbols": [
+            "PassphraseRotationResult",
+            "lastPassphraseRotationResult",
             "revealWalletBackup",
             "changeProtection",
+            "reprotectWalletPasscodeWithOutcome",
             "reprotectWalletPasscode",
+            "migrateLegacyAppPassphraseWithOutcome",
             "migrateLegacyAppPassphrase"
           ]
         }
@@ -3224,6 +3229,34 @@
             {
               "file": "src/core/credentialRotationParity.test.ts",
               "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-A): rejected detachWalletSigner during tentative enrollment preserves revocation ownership"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-B): post-commit renewal persistence failure reports passphrase committed with partial-recovery-required"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microtask disable or generation bump"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
             }
           ]
         },
@@ -3300,8 +3333,8 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
-          "lines": "L104-L200",
+          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
+          "lines": "L104-L205",
           "symbols": [
             "resumeAppFromBackground",
             "setAppLockEnabled",
@@ -3311,16 +3344,16 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
-          "lines": "L303-L308",
+          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
+          "lines": "L337-L342",
           "symbols": [
             "setBiometricTxSigningEnabled"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
-          "lines": "L162-L1371",
+          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
+          "lines": "L162-L1377",
           "symbols": [
             "setDeveloperMode",
             "writePrefsStrict",
@@ -3404,16 +3437,18 @@
       "targets": [
         {
           "file": "src/core/credentialLifecycle.ts",
-          "blobSha": "3275b8622e7c97de8ecc2b13f7e73cc2d0f0a3c0",
-          "lines": "L63-L410",
+          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
+          "lines": "L12-L470",
           "symbols": [
             "createCredentialLifecycle",
             "isAuthorized",
             "stageRevocation",
             "commitDeleted",
             "rollbackUnusedRevocation",
+            "previousDisposals",
             "stageImplicitRenewal",
             "commitImplicitRenewal",
+            "markUnpersistedRevocation",
             "beginExplicitEnroll",
             "commitExplicitEnroll",
             "abortExplicitEnroll"
@@ -3421,9 +3456,11 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
-          "lines": "L129-L496",
+          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
+          "lines": "L31-L543",
           "symbols": [
+            "BiometricUnlockContext",
+            "RotationRenewalOutcome",
             "refreshBiometricEnrollments",
             "enrollTargetsDurable",
             "revokeTargetsDurableUnlocked",
@@ -3433,13 +3470,15 @@
             "isWalletBiometricEnrolled",
             "isBiometricTxSigningUnavailable",
             "canUseBiometricTxSigning",
+            "lifecycleRevision",
+            "assertAuthorized",
             "withBiometricUnlockKey"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
-          "lines": "L1734-L1830",
+          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
+          "lines": "L1740-L1874",
           "symbols": [
             "detachWalletSigner",
             "stageAccountMutationRevocation",
@@ -3514,6 +3553,34 @@
             {
               "file": "src/core/credentialRotationParity.test.ts",
               "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-A): rejected detachWalletSigner during tentative enrollment preserves revocation ownership"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-B): post-commit renewal persistence failure reports passphrase committed with partial-recovery-required"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microtask disable or generation bump"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
             }
           ]
         },
@@ -3565,8 +3632,8 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
-          "lines": "L122-L267",
+          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
+          "lines": "L122-L272",
           "symbols": [
             "requiresExistingAppPassphrase",
             "protectedSignerVerificationIdentity",
@@ -3639,8 +3706,8 @@
         },
         {
           "file": "src/core/credentialLifecycle.ts",
-          "blobSha": "3275b8622e7c97de8ecc2b13f7e73cc2d0f0a3c0",
-          "lines": "L228-L282",
+          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
+          "lines": "L239-L293",
           "symbols": [
             "captureRenewalLease",
             "canRenewTarget",
@@ -3650,21 +3717,23 @@
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
-          "lines": "L70-L516",
+          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
+          "lines": "L31-L567",
           "symbols": [
+            "BiometricUnlockContext",
             "protectionMutex",
             "enrollWalletBiometrics",
             "revokeWalletBiometrics",
             "reconcilePendingBiometricRevocations",
+            "assertAuthorized",
             "withBiometricUnlockKey",
             "runProtectionExclusive"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
-          "lines": "L1766-L1787",
+          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
+          "lines": "L1780-L1802",
           "symbols": [
             "changeProtection",
             "runProtectionExclusive"
@@ -3723,6 +3792,34 @@
             {
               "file": "src/core/credentialRotationParity.test.ts",
               "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-A): rejected detachWalletSigner during tentative enrollment preserves revocation ownership"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-B): post-commit renewal persistence failure reports passphrase committed with partial-recovery-required"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microtask disable or generation bump"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
             }
           ]
         },
@@ -13194,7 +13291,7 @@
         {
           "file": "src/ui/AppPassphraseFields.tsx",
           "blobSha": "9f130bf2b26bb437ddeddb2be2c4d182ba8ddd37",
-          "lines": "L8-L61",
+          "lines": "L7-L12",
           "symbols": [
             "createAppPassphraseFields",
             "AppPassphraseFields"
@@ -13248,7 +13345,7 @@
         {
           "file": "src/ui/AppPassphraseFields.tsx",
           "blobSha": "9f130bf2b26bb437ddeddb2be2c4d182ba8ddd37",
-          "lines": "L22-L61",
+          "lines": "L7-L12",
           "symbols": [
             "AppPassphraseFields"
           ]
@@ -13291,29 +13388,32 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "3b0e279042edaccbbb3cd076ec09ab4b07abd202",
-          "lines": "L814-L848",
+          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
+          "lines": "L21-L1136",
           "symbols": [
-            "SecuritySettingsPage",
+            "reprotectWalletPasscodeWithOutcome",
+            "migrateLegacyAppPassphraseWithOutcome",
             "clearRotation",
-            "passphraseChanged"
+            "passphraseChanged",
+            "biometricRenewalStatus"
           ]
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "3b0e279042edaccbbb3cd076ec09ab4b07abd202",
-          "lines": "L1092-L1136",
+          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
+          "lines": "L21-L1136",
           "symbols": [
-            "reprotectWalletPasscode",
-            "migrateLegacyAppPassphrase",
+            "reprotectWalletPasscodeWithOutcome",
+            "migrateLegacyAppPassphraseWithOutcome",
             "clearRotation",
-            "passphraseChanged"
+            "passphraseChanged",
+            "biometricRenewalStatus"
           ]
         },
         {
           "file": "src/ui/AppPassphraseFields.tsx",
           "blobSha": "9f130bf2b26bb437ddeddb2be2c4d182ba8ddd37",
-          "lines": "L62-L84",
+          "lines": "L61-L66",
           "symbols": [
             "LegacyPassphraseFields"
           ]
@@ -13338,6 +13438,34 @@
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: reprotectWalletPasscode preserves biometric enrollment across all protected signers and rotates SecureStorage slot receipts"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-A): rejected detachWalletSigner during tentative enrollment preserves revocation ownership"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-B): post-commit renewal persistence failure reports passphrase committed with partial-recovery-required"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microtask disable or generation bump"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
             }
           ]
         },
@@ -13371,7 +13499,7 @@
         {
           "file": "src/core/securityPolicy.ts",
           "blobSha": "f2f502883bf8fcb32cb44579cb9d14ea50825c99",
-          "lines": "L21-L33",
+          "lines": "L2-L7",
           "symbols": [
             "recoveryExportText"
           ]
@@ -13379,7 +13507,7 @@
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
           "blobSha": "d1a61245acd6dda7a399b50d0321ae9a18c8adcb",
-          "lines": "L164-L215",
+          "lines": "L163-L208",
           "symbols": [
             "handleReveal",
             "copyRecoveryMaterial",
@@ -13389,7 +13517,7 @@
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
           "blobSha": "d1a61245acd6dda7a399b50d0321ae9a18c8adcb",
-          "lines": "L440-L502",
+          "lines": "L5-L212",
           "symbols": [
             "MnemonicWordGrid",
             "recoveryQr",
@@ -13449,7 +13577,7 @@
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
           "blobSha": "d1a61245acd6dda7a399b50d0321ae9a18c8adcb",
-          "lines": "L440-L502",
+          "lines": "L5-L118",
           "symbols": [
             "MnemonicWordGrid",
             "closeRecovery"
@@ -13493,8 +13621,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "3b0e279042edaccbbb3cd076ec09ab4b07abd202",
-          "lines": "L814-L995",
+          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
+          "lines": "L813-L818",
           "symbols": [
             "SecuritySettingsPage"
           ]
@@ -13537,7 +13665,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "3b0e279042edaccbbb3cd076ec09ab4b07abd202",
+          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
           "lines": "L29-L833",
           "symbols": [
             "SecuritySettingsPage",
@@ -13554,7 +13682,7 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
           "lines": "L20-L25",
           "symbols": [
             "protectionErrorText"
@@ -13604,6 +13732,34 @@
             {
               "file": "App.test.tsx",
               "test": "20. Background lifecycle shows privacy cover and respects grace period on resume"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: rollbackUnusedRevocation preserves prior tentative-enroll and tentative-renew ownership"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortExplicitEnroll defense-in-depth recovers missing live entry for undeleted or priorRevoked wallets"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle R6: abortImplicitRenewal and markUnpersistedRevocation never throw and keep fail-closed state on prefs failure"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-A): rejected detachWalletSigner during tentative enrollment preserves revocation ownership"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-B): post-commit renewal persistence failure reports passphrase committed with partial-recovery-required"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P1-C): final synchronous handoff blocks dispatch on last-microtask disable or generation bump"
+            },
+            {
+              "file": "src/core/credentialHandoffParity.test.ts",
+              "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
             }
           ]
         },
@@ -13636,7 +13792,7 @@
         {
           "file": "src/ui/SessionUnlockScreen.tsx",
           "blobSha": "4e5f808d01469febb4b7a0efe0e590e06d88f99b",
-          "lines": "L22-L172",
+          "lines": "L1-L26",
           "symbols": [
             "createSessionUnlockInteraction",
             "SessionUnlockScreen",
@@ -13646,7 +13802,7 @@
         {
           "file": "src/core/sessionBiometricFallback.ts",
           "blobSha": "5dc4fb57128803531c70235c6158b39a5250f213",
-          "lines": "L1-L16",
+          "lines": "L1-L6",
           "symbols": [
             "shouldOfferWalletPassphrase"
           ]
@@ -13709,7 +13865,7 @@
         {
           "file": "src/ui/SessionUnlockScreen.tsx",
           "blobSha": "4e5f808d01469febb4b7a0efe0e590e06d88f99b",
-          "lines": "L105-L172",
+          "lines": "L1-L5",
           "symbols": [
             "SessionUnlockScreen"
           ]
@@ -13761,8 +13917,8 @@
       "targets": [
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
-          "lines": "L104-L240",
+          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
+          "lines": "L104-L245",
           "symbols": [
             "canLockSession",
             "setAppLockEnabled",
@@ -13814,7 +13970,7 @@
         {
           "file": "src/core/ref/systemAuthDisableFlow.ts",
           "blobSha": "a54c953e2e81e5a53afd386c9b60ca3696ff44c3",
-          "lines": "L1-L37",
+          "lines": "L5-L37",
           "symbols": [
             "SYSTEM_AUTH_DISABLE_IDLE",
             "requestSystemAuthDisable",
