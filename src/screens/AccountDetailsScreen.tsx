@@ -1,3 +1,5 @@
+import { createStyles as createRecoveryStyles } from "../core/ref/features/security/RecoveryManagement/styles";
+import { useThemedStyles } from "../ui/refHostAdapter";
 import { surfaceGroupChrome } from "../core/ref/ui/components/Card/surfaceGroupStyles";
 import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
 import { WatchOnlyConversionAction } from "../features/accounts/WatchOnlyConversionAction";
@@ -91,6 +93,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
   const renameOpen = signal(false);
   const labelInput = signal("");
 
+  const recoveryStyles = useThemedStyles(createRecoveryStyles);
   const revealOpen = signal(false);
   const revealPasscode = signal("");
   const revealing = signal(false);
@@ -349,10 +352,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                       <AccountIdentity address={w().address} name={walletDisplayName(w())}
                         avatar={<AccountAvatar address={w().address} size={49} active={selectedWallet()?.name === w().name && !w().hidden} />}
                         nameAccessory={<If when={isWalletBackupDeferred(w())}><PendingBackupBadge /></If>}
-                        addressContent={<View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                          <Text style={{ flex: 1, fontSize: 11, lineHeight: 17, color: appTheme().colors.textPrimary }}>{w().address}</Text>
-                          <CopyAddressButton address={w().address} />
-                        </View>}
+                        addressContent={<CopyAddressButton address={w().address} numberOfLines={0} appearance="interface-flow" />}
                       />
                     </View>
                     <FresnicaButton label={t("account.rename")} variant="ghost" compact={true}
@@ -516,7 +516,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                 name={discreetMode() ? (discreetAccountLabel({ label: walletDisplayName(w()), address: w().address }) ?? t("accounts.defaultLabel")) : walletDisplayName(w())}
                 showAddress={!discreetMode()} />
             )}</If>
-            <Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.warning")}</Text>
+            <View style={recoveryStyles.warningCard}><Text style={recoveryStyles.body}>{t("recovery.warning")}</Text></View>
             <If when={platform.os === "ios"}><Text style={{ fontSize: 12, lineHeight: 18, color: appTheme().colors.textSecondary }}>{t("recovery.capture.iosScreenshot")}</Text></If>
             <If when={!!disclosureCurrent()} else={
               <View style={{ gap: 12 }}>
@@ -528,9 +528,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
               {() => (
                 <View style={{ gap: 12 }}>
                   <If when={disclosureCurrent()?.kind === "mnemonic"} else={
-                    <View style={{ borderWidth: 1, borderColor: appTheme().colors.border, borderRadius: 14, padding: 12 }}>
-                      <Text style={{ fontSize: 13, fontWeight: "600", color: appTheme().colors.textPrimary }}>{disclosureCurrent()?.secret ?? ""}</Text>
-                    </View>
+                    <Text style={recoveryStyles.material}>{disclosureCurrent()?.secret ?? ""}</Text>
                   }>
                     <MnemonicWordGrid phrase={disclosureCurrent()?.mnemonic ?? ""} />
                   </If>
@@ -559,7 +557,7 @@ export function AccountDetailsScreen(props: { onBack: () => void }) {
                 </View>
               )}
             </If>
-            <If when={sheetMsg()}>{m => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{m()}</Text>}</If>
+            <If when={sheetMsg()}>{m => <Text style={recoveryStyles.error}>{m()}</Text>}</If>
           </View>
         </If>
       </BottomSheet>

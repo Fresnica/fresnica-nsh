@@ -33,20 +33,8 @@ export type AccountPickerSheetProps = Readonly<{
  */
 export function computeAccountDisplayDisambiguation(
   wallets: readonly Pick<WalletSummary, "address">[],
-  labels: readonly string[],
-): Readonly<{ addressCollisions: ReadonlySet<string>; duplicateLabels: ReadonlySet<string> }> {
-  const addressCollisions = findReviewValueCollisions(wallets.map((w) => w.address));
-  const counts = new Map<string, number>();
-  for (const label of labels) {
-    const key = label.trim();
-    if (!key) continue;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const duplicateLabels = new Set<string>();
-  for (const [key, count] of counts) {
-    if (count > 1) duplicateLabels.add(key);
-  }
-  return { addressCollisions, duplicateLabels };
+): ReadonlySet<string> {
+  return findReviewValueCollisions(wallets.map((w) => w.address));
 }
 
 export function AccountPickerSheet(props: AccountPickerSheetProps) {
@@ -55,6 +43,7 @@ export function AccountPickerSheet(props: AccountPickerSheetProps) {
   const theme = useAppTheme();
   const selecting = signal(false);
   const selectError = signal(false);
+  let selectionEpoch = 0;
 
   const labels = () =>
     props.wallets.map((w, idx) =>
@@ -64,22 +53,32 @@ export function AccountPickerSheet(props: AccountPickerSheetProps) {
         : props.displayName(w) || t("home.privacy.numberedAccount", { index: idx + 1 }),
     );
 
-  const disambiguation = () =>
+  const addressCollisions = () =>
     props.hideAddresses
       ? null
-      : computeAccountDisplayDisambiguation(props.wallets, labels());
+      : computeAccountDisplayDisambiguation(props.wallets);
 
   const handleSelect = async (w: WalletSummary) => {
-    if (selecting()) return;
+    if (selecting() || !props.open) return;
+    const ticket = ++selectionEpoch;
     selecting.set(true);
     selectError.set(false);
     try {
+      const stillPresent = props.wallets.some(
+        (c) => c.network === w.network && c.name === w.name && c.address === w.address,
+      );
+      if (!stillPresent) {
+        selectError.set(true);
+        return;
+      }
       await props.onSelectWallet(w);
-      props.onClose();
+      if (ticket === selectionEpoch && props.open) {
+        props.onClose();
+      }
     } catch {
-      selectError.set(true);
+      if (ticket === selectionEpoch) selectError.set(true);
     } finally {
-      selecting.set(false);
+      if (ticket === selectionEpoch) selecting.set(false);
     }
   };
 
@@ -129,11 +128,7 @@ export function AccountPickerSheet(props: AccountPickerSheetProps) {
               const kindLabel = () => (identityKind() === "contract" ? t("accounts.select.kind.contract") : undefined);
               const backupUnverified = () => props.isBackupPending(w());
               const selected = () => w().name === props.selectedWalletName;
-              const fullAddress = () => {
-                const d = disambiguation();
-                if (!d) return false;
-                return d.addressCollisions.has(w().address) || d.duplicateLabels.has(label().trim());
-              };
+              const fullAddress = () => addressCollisions()?.has(w().address) === true;
               const a11yLabel = () =>
                 [
                   label(),

@@ -51,6 +51,7 @@ export interface NshProvisioningAdapterDeps {
  */
 export function createNshProvisioningAdapter(deps: NshProvisioningAdapterDeps) {
   let idSeq = 1;
+  let transientCommitProofJson = "";
   const cachedByNetwork = new Map<NetworkId, OnboardingProvisioningDependencies>();
 
   const getDepsForNetwork = (networkId: NetworkId): OnboardingProvisioningDependencies => {
@@ -66,6 +67,11 @@ export function createNshProvisioningAdapter(deps: NshProvisioningAdapterDeps) {
       getScopeEpoch: deps.getScopeEpoch,
       getAuthGeneration: deps.getAuthGeneration,
       onWalletCommitted: deps.onWalletCommitted,
+      consumeCommitProofJson: () => {
+        const value = transientCommitProofJson;
+        transientCommitProofJson = "";
+        return value;
+      },
     });
 
     const unsupported = (): never => {
@@ -248,14 +254,29 @@ export function createNshProvisioningAdapter(deps: NshProvisioningAdapterDeps) {
       return refreshGeneratedMnemonicDraft(bundle, draft, appPassphrase, assertCurrent);
     },
 
+    discardStaged(networkId?: NetworkId): void {
+      try {
+        deps.getBridge().discardStagedProvisions(networkId ?? "");
+      } catch {
+        // Best-effort cleanup of in-memory staged handles.
+      }
+    },
+
     async commitGeneratedDraft(
       networkId: NetworkId,
       draft: GeneratedMnemonicDraft,
       backupState: "pending" | "confirmed" | "deferred",
       assertCurrent: () => void,
+      proof: ReadonlyArray<readonly [number, string]> | null = null,
     ): Promise<ProvisionedAccount> {
       const bundle = getDepsForNetwork(networkId);
-      return commitGeneratedMnemonicDraft(bundle, draft, networkId, assertCurrent, backupState);
+      transientCommitProofJson =
+        backupState === "confirmed" && proof ? JSON.stringify(proof) : "";
+      try {
+        return await commitGeneratedMnemonicDraft(bundle, draft, networkId, assertCurrent, backupState);
+      } finally {
+        transientCommitProofJson = "";
+      }
     },
   };
 }

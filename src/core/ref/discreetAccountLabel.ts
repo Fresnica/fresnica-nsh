@@ -1,6 +1,7 @@
+import type { AccountRecord } from './capabilities/account/types';
 import { formatPublicAddress } from './formatPublicAddress';
 
-export function discreetAccountLabel({ label, address }: Readonly<{label:string;address:string}>): string | undefined {
+export function discreetAccountLabel({ label, address }: Pick<AccountRecord, 'label' | 'address'>): string | undefined {
   const name = label.trim();
   const normalized = name.toUpperCase();
   const publicKey = address.toUpperCase();

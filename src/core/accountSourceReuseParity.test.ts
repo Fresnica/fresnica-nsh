@@ -13,6 +13,9 @@ import {
   hasReviewValueCollision,
 } from "./ref/reviewValueCollisions";
 import { computeAccountDisplayDisambiguation } from "../features/accounts/AccountPickerSheet";
+import { createAccountOperationsController } from "../state/accounts/accountOperations";
+import { parseAccountImportIndex } from "./ref/capabilities/account/accountImportFormat";
+import type { WalletSummary } from "../types";
 import {
   bootstrapWallet,
   canUpgradeWatchOnlyAccountFor,
@@ -77,23 +80,43 @@ test("Batch2 R3: 4 minimally-adapted upstream style/badge modules resolve light 
   expect(hasReviewValueCollision(`send to ${COLLIDE_A}`, collisions)).toBe(true);
   expect(compactReviewValue(WATCH_ONLY_ADDR)).toBe("GBBD...FLA5");
 
-  const dup = computeAccountDisplayDisambiguation(
-    [{ address: COLLIDE_A }, { address: COLLIDE_B }, { address: WATCH_ONLY_ADDR }],
-    ["Same Label", "Same Label", "Unique"],
-  );
-  expect(dup.addressCollisions.has(COLLIDE_A)).toBe(true);
-  expect(dup.duplicateLabels.has("Same Label")).toBe(true);
-  expect(dup.duplicateLabels.has("Unique")).toBe(false);
+  // B18 strict upstream parity: expand ONLY on abbreviated address collision (NOT duplicate labels)
+  const sameNameDiffAddr = computeAccountDisplayDisambiguation([
+    { address: "GAAA" + "B".repeat(48) + "1111" },
+    { address: "GAAA" + "C".repeat(48) + "2222" },
+  ]);
+  expect(sameNameDiffAddr.size).toBe(0);
+
+  const dup = computeAccountDisplayDisambiguation([
+    { address: COLLIDE_A },
+    { address: COLLIDE_B },
+    { address: WATCH_ONLY_ADDR },
+  ]);
+  expect(dup.has(COLLIDE_A)).toBe(true);
+  expect(dup.has(COLLIDE_B)).toBe(true);
+  expect(dup.has(WATCH_ONLY_ADDR)).toBe(false);
+
+  const identical = computeAccountDisplayDisambiguation([
+    { address: WATCH_ONLY_ADDR },
+    { address: WATCH_ONLY_ADDR },
+  ]);
+  expect(identical.size).toBe(0);
 });
 
 test("Batch2 R3: PendingBackupBadge (3 locales, light/dark), CopyAddressButton (3 forms + retry/busy), and AccountPickerSheet collision UI", async () => {
   const app = await open("../ui/__fixtures__/AccountReuseFixture.tsx");
 
-  // 1. PendingBackupBadge renders verbatim style array across EN/light, ZH/dark, ZH-TW/light
+  // 1. PendingBackupBadge renders verbatim style array across ALL 6 combinations (light/dark x en/zh/zh-TW)
   expect(app.texts().join("\n")).toContain("Backup pending");
+  await app.press("Mode EN Dark");
+  expect(app.texts().join("\n")).toContain("Backup pending");
+  await app.press("Mode ZH Light");
+  expect(app.texts().join("\n")).toContain("待备份");
   await app.press("Mode ZH Dark");
   expect(app.texts().join("\n")).toContain("待备份");
   await app.press("Mode TW Light");
+  expect(app.texts().join("\n")).toContain("待備份");
+  await app.press("Mode TW Dark");
   expect(app.texts().join("\n")).toContain("待備份");
   await app.press("Mode EN Light");
 
@@ -170,8 +193,33 @@ test("Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verba
   expect(afterZh.trim().split(/\s+/u).length).toBe(12);
   expect(generatedMnemonicDraftSession()!.drafts.english["24"].mnemonic).toBe(beforeEn);
 
-  // 3. Verbatim commitGeneratedMnemonicDraft (confirmed Chinese mnemonic)
-  const committed = await commitGeneratedMnemonicDraftAsync(sessionId!, "chinese_simplified", "12", "confirmed");
+  // 3. Verbatim commitGeneratedMnemonicDraft (confirmed Chinese mnemonic requires REAL 3-word proof!)
+  const zhWords = afterZh.trim().split(/\s+/u);
+  const badProofRejected = await commitGeneratedMnemonicDraftAsync(sessionId!, "chinese_simplified", "12", "confirmed", null);
+  await yieldMacrotask();
+  expect(badProofRejected).toBe(false);
+  const wrongProofRejected = await commitGeneratedMnemonicDraftAsync(
+    sessionId!,
+    "chinese_simplified",
+    "12",
+    "confirmed",
+    [[0, "wrong"], [5, zhWords[5]!], [11, zhWords[11]!]],
+  );
+  await yieldMacrotask();
+  expect(wrongProofRejected).toBe(false);
+  expect(wallets().find((w) => w.network === network() && w.label === "Primary")).toBeUndefined();
+
+  // Need a fresh session after failed Rust commit consumes staged handle
+  const sessionId2 = await prepareGeneratedMnemonicDraftsAsync("Primary", PASS, "12", PASS, false);
+  await yieldMacrotask();
+  expect(sessionId2).not.toBeNull();
+  const zhWords2 = generatedMnemonicDraftSession()!.drafts.chinese_simplified["12"].mnemonic.trim().split(/\s+/u);
+  const validProof: ReadonlyArray<readonly [number, string]> = [
+    [0, zhWords2[0]!],
+    [5, zhWords2[5]!],
+    [11, zhWords2[11]!],
+  ];
+  const committed = await commitGeneratedMnemonicDraftAsync(sessionId2!, "chinese_simplified", "12", "confirmed", validProof);
   await yieldMacrotask();
   expect(committed).toBe(true);
   const primary = wallets().find((w) => w.network === network() && w.label === "Primary");
@@ -277,4 +325,262 @@ test("Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verba
   expect(getBridge().isSessionLocked()).toBe(false);
   await new Promise((r) => setTimeout(r, 40));
   stopLedgerReadLifecycle();
+});
+
+test("Batch2 R4 (B06/B14/B24): real 4-partition cleanup, split rollback, and pre-open detach binding", async () => {
+  const mkWallet = (overrides: Partial<WalletSummary>): WalletSummary => ({
+    name: "W1",
+    label: "Main",
+    address: WATCH_ONLY_ADDR,
+    network: "mainnet",
+    protected: true,
+    walletType: "mnemonic",
+    backupPending: false,
+    ...overrides,
+  });
+
+  // 1. 4-partition cleanup across 2 networks + hidden delete + final total delete
+  const memoryCleared: Array<{ kind: string; networkId: string; accountAddress: string }> = [];
+  const contractCleared: string[] = [];
+  const revokedOrigins: string[] = [];
+  const rollbacks: string[] = [];
+  let stagedCount = 0;
+  let walletsState: WalletSummary[] = [mkWallet({ name: "Only", hidden: true })];
+
+  const makeBridge = (opts?: {
+    slotId?: string;
+    removeRaw?: string;
+    removeThrows?: boolean;
+    detachRaw?: string;
+    detachThrows?: boolean;
+    clearContractThrows?: boolean;
+    pendingList?: Array<{ address?: string; source?: string }>;
+  }) => ({
+    systemAuthSlotId: () => opts?.slotId ?? "slot-1",
+    verifyProtectedSignerPassphrase: () => true,
+    hasEnrolledBiometricSlot: () => false,
+    listPendingTransactions: () => JSON.stringify(opts?.pendingList ?? []),
+    removeWalletChecked: () => {
+      if (opts?.removeThrows) throw new Error("native-remove-denied");
+      return opts?.removeRaw ?? JSON.stringify({ deleted: true });
+    },
+    detachWalletSignerChecked: () => {
+      if (opts?.detachThrows) throw new Error("native-detach-denied");
+      return opts?.detachRaw ?? JSON.stringify({ wallet: { ...walletsState[0]!, protected: false, walletType: "watch-only" }, detached: true });
+    },
+    clearContractAssetsPartition: (net: string, addr: string) => {
+      if (opts?.clearContractThrows) throw new Error("contract-clear-fail");
+      contractCleared.push(`${net}:${addr}`);
+    },
+    listDappGrants: (net: string) => (net === "mainnet" ? JSON.stringify([{ origin: "https://a.example" }]) : "[]"),
+    revokeDappOrigin: (net: string, _name: string, origin: string) => {
+      revokedOrigins.push(`${net}:${origin}`);
+    },
+  });
+
+  let bridgeObj = makeBridge();
+  let scopeEpoch = 1;
+  let authGen = 1;
+  const ctrl = createAccountOperationsController({
+    getBridge: () => bridgeObj as unknown as ReturnType<typeof getBridge>,
+    getNetwork: () => "mainnet",
+    getWallets: () => walletsState,
+    getWalletOrder: () => walletsState.map((x) => x.name),
+    commitWalletOrder: () => undefined,
+    getScopeEpoch: () => scopeEpoch,
+    getAuthGeneration: () => authGen,
+    isProtectionExclusiveBlocked: () => false,
+    runProtectionExclusive: async (work) => work(),
+    clearDeferredBackupFor: () => undefined,
+    hasEnrolledBiometricSlot: () => false,
+    stageAccountMutationRevocation: (name) => ({ token: `stg-${++stagedCount}-${name}` }) as never,
+    rollbackAccountMutationRevocation: (s) => { rollbacks.push((s as unknown as { token: string }).token); },
+    reconcilePendingBiometricRevocations: async () => [],
+    onClearMemoryPartitions: (parts) => { memoryCleared.push(...parts); },
+    onAccountRenamed: () => undefined,
+    onAccountVisibilityChanged: () => undefined,
+    onAccountDeletedCommitted: (w) => { walletsState = walletsState.filter((x) => x.name !== w.name); },
+    onAccountDetached: () => undefined,
+    onReloadState: () => undefined,
+    onHdDerived: () => undefined,
+  });
+
+  const delRes = ctrl.deleteAccountChecked({ name: "Only", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  expect(delRes.deleted).toBe(true);
+  expect(delRes.cleanupPending).toBe(false);
+  expect(walletsState.length).toBe(0);
+  // All 4 partitions cleared across BOTH networks
+  expect(new Set(memoryCleared.map((p) => p.kind))).toEqual(new Set(["balance", "history", "claimable", "contractAssets"]));
+  expect(new Set(memoryCleared.map((p) => p.networkId))).toEqual(new Set(["mainnet", "testnet"]));
+  expect(contractCleared).toEqual([`mainnet:${WATCH_ONLY_ADDR}`, `testnet:${WATCH_ONLY_ADDR}`]);
+  expect(revokedOrigins).toEqual(["mainnet:https://a.example"]);
+  expect(rollbacks.length).toBe(0);
+
+  // 2. Shared address: deleting one wallet sharing address preserves partitions
+  memoryCleared.length = 0;
+  contractCleared.length = 0;
+  walletsState = [
+    mkWallet({ name: "Copy1", address: WATCH_ONLY_ADDR, protected: false, walletType: "watch-only" }),
+    mkWallet({ name: "Copy2", address: WATCH_ONLY_ADDR, protected: false, walletType: "watch-only" }),
+  ];
+  ctrl.deleteAccountChecked({ name: "Copy1", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  expect(memoryCleared.length).toBe(0);
+  expect(contractCleared.length).toBe(0);
+
+  // 3. Split rollback: native Err rolls back staged revocation; post-native JSON error MUST NOT roll back!
+  rollbacks.length = 0;
+  walletsState = [mkWallet({ name: "FailNative", address: WATCH_ONLY_ADDR })];
+  bridgeObj = makeBridge({ removeThrows: true });
+  let nativeErrCaught = false;
+  try {
+    ctrl.deleteAccountChecked({ name: "FailNative", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  } catch {
+    nativeErrCaught = true;
+  }
+  expect(nativeErrCaught).toBe(true);
+  expect(rollbacks.length).toBe(1);
+
+  rollbacks.length = 0;
+  bridgeObj = makeBridge({ removeRaw: "{not-json" });
+  let parseErrCaught = false;
+  try {
+    ctrl.deleteAccountChecked({ name: "FailNative", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  } catch {
+    parseErrCaught = true;
+  }
+  expect(parseErrCaught).toBe(true);
+  expect(rollbacks.length).toBe(0); // CRITICAL: native call returned -> NEVER roll back!
+
+  // 4. Post-commit partition cleanup error preserves deleted status & sets cleanupPending
+  bridgeObj = makeBridge({ clearContractThrows: true });
+  const partialDel = ctrl.deleteAccountChecked({ name: "FailNative", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  expect(partialDel.deleted).toBe(true);
+  expect(partialDel.cleanupPending).toBe(true);
+  expect(partialDel.cleanupErrors.some((e) => e.includes("contract-assets"))).toBe(true);
+
+  // 5. B14/B24 pre-open prepareConvertAccountToWatchOnly binds slot/scope/account BEFORE confirmation
+  rollbacks.length = 0;
+  walletsState = [mkWallet({ name: "DetachTarget", address: WATCH_ONLY_ADDR })];
+  bridgeObj = makeBridge({ slotId: "slot-A" });
+  const prepared = ctrl.prepareConvertAccountToWatchOnly({ name: "DetachTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  // Mutate slot before confirm -> MUST retire without calling native detach!
+  bridgeObj = makeBridge({ slotId: "slot-B" });
+  let retiredCaught = false;
+  try {
+    await prepared.execute({ passcode: PASS, backupAcknowledged: true, signal: new AbortController().signal });
+  } catch (e) {
+    retiredCaught = String(e).includes("watch-only-conversion-retired");
+  }
+  expect(retiredCaught).toBe(true);
+  expect(rollbacks.length).toBe(0);
+
+  // Native detach throws -> single-shot rollback exactly once
+  bridgeObj = makeBridge({ slotId: "slot-A", detachThrows: true });
+  const preparedFail = ctrl.prepareConvertAccountToWatchOnly({ name: "DetachTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  let detachErr = false;
+  try {
+    await preparedFail.execute({ passcode: PASS, backupAcknowledged: true, signal: new AbortController().signal });
+  } catch {
+    detachErr = true;
+  }
+  expect(detachErr).toBe(true);
+  expect(rollbacks.length).toBe(1);
+
+  // Post-native detach JSON parse failure -> NEVER roll back!
+  rollbacks.length = 0;
+  bridgeObj = makeBridge({ slotId: "slot-A", detachRaw: "{bad-json" });
+  const preparedBadJson = ctrl.prepareConvertAccountToWatchOnly({ name: "DetachTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  let badJsonDetach = false;
+  try {
+    await preparedBadJson.execute({ passcode: PASS, backupAcknowledged: true, signal: new AbortController().signal });
+  } catch {
+    badJsonDetach = true;
+  }
+  expect(badJsonDetach).toBe(true);
+  expect(rollbacks.length).toBe(0);
+
+  // scopeEpoch bump retires pre-open binding
+  bridgeObj = makeBridge({ slotId: "slot-A" });
+  const preparedScope = ctrl.prepareConvertAccountToWatchOnly({ name: "DetachTarget", address: WATCH_ONLY_ADDR, network: "mainnet" });
+  scopeEpoch += 1;
+  let scopeRetired = false;
+  try {
+    await preparedScope.execute({ passcode: PASS, backupAcknowledged: true, signal: new AbortController().signal });
+  } catch (e) {
+    scopeRetired = String(e).includes("watch-only-conversion-retired");
+  }
+  expect(scopeRetired).toBe(true);
+});
+
+test("Batch2 R4 (B10/B20): Rust native proof origin matrix and HD index bounds", async () => {
+  const b = new FresnicaBridge();
+  const expectErr = (fn: () => unknown, code: string) => {
+    let msg = "";
+    try {
+      fn();
+    } catch (e) {
+      msg = String(e);
+    }
+    expect(msg).toContain(code);
+  };
+
+  // Generated: rejects empty proof, wrong word, duplicate pos, and "not-required"
+  for (const [label, state, proofJson, expectedCode] of [
+    ["GenEmptyProof", "confirmed", "", "mnemonic-backup-mismatch"],
+    ["GenWrongWord", "confirmed", JSON.stringify([[0, "not-a-word"], [1, "x"], [2, "y"]]), "mnemonic-backup-mismatch"],
+    ["GenDupPos", "confirmed", "dup", "mnemonic-backup-mismatch"],
+    ["GenNotReq", "not-required", "", "invalid-backup-state"],
+  ] as const) {
+    const gen = JSON.parse(b.prepareGeneratedMnemonic("testnet", "english", 128, "", 0, PASS)) as {
+      signer: { signerPublicKey: string; envelopeJson: string };
+      mnemonic: string;
+    };
+    await yieldMacrotask();
+    const words = gen.mnemonic.trim().split(/\s+/u);
+    const actualProof = proofJson === "dup"
+      ? JSON.stringify([[0, words[0]], [0, words[0]], [1, words[1]]])
+      : proofJson;
+    expectErr(
+      () => b.commitStagedWalletProvision("testnet", gen.signer.envelopeJson, gen.signer.signerPublicKey, label, state, "", "", actualProof),
+      expectedCode,
+    );
+  }
+
+  // Generated: accepts "deferred" without proof
+  const genDef = JSON.parse(b.prepareGeneratedMnemonic("testnet", "english", 128, "", 0, PASS)) as {
+    signer: { signerPublicKey: string; envelopeJson: string };
+  };
+  await yieldMacrotask();
+  const savedDef = JSON.parse(
+    b.commitStagedWalletProvision("testnet", genDef.signer.envelopeJson, genDef.signer.signerPublicKey, "GenDef", "deferred", "", "", ""),
+  ) as { address: string };
+  expect(savedDef.address).toBe(genDef.signer.signerPublicKey);
+
+  // Imported: rejects "" and "deferred" (unknown/invalid state for Imported origin)
+  for (const badState of ["", "deferred", "bogus"]) {
+    const imp = JSON.parse(b.prepareProtectedMnemonic("testnet", TEST_MNEMONIC, "", 0, "english", PASS)) as {
+      signerPublicKey: string;
+      envelopeJson: string;
+    };
+    await yieldMacrotask();
+    expectErr(
+      () => b.commitStagedWalletProvision("testnet", imp.envelopeJson, imp.signerPublicKey, "ImpBad", badState, "", "", ""),
+      "invalid-backup-state",
+    );
+  }
+
+  // B20: HD index bounds & empty sourceSignerId rejected
+  expect(parseAccountImportIndex("0")).toBe(0);
+  expect(parseAccountImportIndex("2147483647")).toBe(0x7fffffff);
+  expect(parseAccountImportIndex("2147483648")).toBeUndefined();
+  expect(parseAccountImportIndex("-1")).toBeUndefined();
+  expect(parseAccountImportIndex("abc")).toBeUndefined();
+  expect(
+    await deriveExistingWalletAsync({
+      sourceSignerId: "",
+      index: 0,
+      appPassphrase: PASS,
+      label: "NoSource",
+    }),
+  ).toBe(false);
 });

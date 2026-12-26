@@ -265,7 +265,7 @@ export function OnboardingScreen(props: {
                           <ListRow
                             title={c().accountLabel}
                             subtitle={c().signerPublicKey.slice(0, 8) + "…" + c().signerPublicKey.slice(-6)}
-                            selected={(hdSourceSignerId() || listHdSourceCandidates()[0]?.signerId) === c().signerId}
+                            selected={hdSourceSignerId() === c().signerId}
                             onPress={() => hdSourceSignerId.set(c().signerId)}
                           />
                         )}
@@ -291,11 +291,11 @@ export function OnboardingScreen(props: {
                 <FresnicaButton
                   label={t("onboarding.deriveExisting")}
                   icon="gitFork"
-                  disabled={listHdSourceCandidates().length === 0 || parseAccountImportIndex(hdIndexInput()) === undefined}
+                  disabled={!listHdSourceCandidates().some((c) => c.signerId === hdSourceSignerId()) || parseAccountImportIndex(hdIndexInput()) === undefined}
                   onPress={() => {
                     const idx = parseAccountImportIndex(hdIndexInput());
                     const candidates = listHdSourceCandidates();
-                    const pickedId = hdSourceSignerId() || candidates[0]?.signerId;
+                    const pickedId = hdSourceSignerId();
                     const picked = candidates.find((c) => c.signerId === pickedId);
                     const pickedWallet = picked
                       ? wallets().find((w) => w.network === network() && nshAccountId(w) === picked.signerId && w.protected && !w.hidden)

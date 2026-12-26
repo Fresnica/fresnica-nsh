@@ -118,9 +118,16 @@ struct MnemonicWalletDraft {
     protection_inventory: Vec<WalletRecord>,
 }
 
+enum StagedProvisionOrigin {
+    Generated { phrase: Zeroizing<String> },
+    Imported,
+    Derived,
+}
+
 struct StagedWalletProvision {
     seq: u64,
     network: String,
+    origin: StagedProvisionOrigin,
     record: WalletRecord,
     protection_inventory: Vec<WalletRecord>,
     source_name: Option<String>,
@@ -962,6 +969,7 @@ fn validate_mnemonic_import_options<'a>(
 fn insert_staged_provision(
     inner: &BridgeInner,
     network: &str,
+    origin: StagedProvisionOrigin,
     record: WalletRecord,
     protection_inventory: Vec<WalletRecord>,
     source: Option<(String, String, String)>,
@@ -992,6 +1000,7 @@ fn insert_staged_provision(
         StagedWalletProvision {
             seq,
             network: network.to_owned(),
+            origin,
             record,
             protection_inventory,
             source_name,
@@ -6095,7 +6104,7 @@ impl FresnicaBridge {
             passcode.as_str(),
         )?;
         let public_key = record.address.clone();
-        let handle = insert_staged_provision(&self.inner, &network, record, inventory, None)?;
+        let handle = insert_staged_provision(&self.inner, &network, StagedProvisionOrigin::Imported, record, inventory, None)?;
         Ok(json!({
             "signerPublicKey": public_key,
             "envelopeJson": handle,
@@ -6136,7 +6145,7 @@ impl FresnicaBridge {
             passcode.as_str(),
         )?;
         let public_key = record.address.clone();
-        let handle = insert_staged_provision(&self.inner, &network, record, inventory, None)?;
+        let handle = insert_staged_provision(&self.inner, &network, StagedProvisionOrigin::Imported, record, inventory, None)?;
         Ok(json!({
             "signerPublicKey": public_key,
             "envelopeJson": handle,
@@ -6185,7 +6194,7 @@ impl FresnicaBridge {
             passcode.as_str(),
         )?;
         let public_key = record.address.clone();
-        let handle = insert_staged_provision(&self.inner, &network, record, inventory, None)?;
+        let handle = insert_staged_provision(&self.inner, &network, StagedProvisionOrigin::Generated { phrase: Zeroizing::new(phrase.as_str().to_owned()) }, record, inventory, None)?;
         Ok(json!({
             "signer": {
                 "signerPublicKey": public_key,
@@ -6263,6 +6272,7 @@ impl FresnicaBridge {
         let handle = insert_staged_provision(
             &self.inner,
             &network,
+            StagedProvisionOrigin::Derived,
             derived,
             inventory,
             Some((source_name, source_address, actual_slot)),
@@ -6323,17 +6333,14 @@ impl FresnicaBridge {
         backup_state: String,
         upgrade_wallet_name: String,
         upgrade_expected_address: String,
+        proof_json: String,
     ) -> Result<String, String> {
         let _protection = self.inner.protection_gate.lock().map_err(|_| "protection-busy")?;
+        let proof_json = Zeroizing::new(proof_json);
         self.inner.lock_gate.ensure_unlocked()?;
         if !is_supported_network(&network) {
             return Err("unknown-network".to_owned());
         }
-        let backup_verified = match backup_state.trim() {
-            "confirmed" | "not-required" => true,
-            "pending" | "deferred" => false,
-            _ => return Err("invalid-backup-state".to_owned()),
-        };
         let mut staged = {
             let mut map = self
                 .inner
@@ -6346,6 +6353,39 @@ impl FresnicaBridge {
         if staged.network != network || staged.record.address != expected_address.trim() {
             return Err("staged-provision-mismatch".to_owned());
         }
+        let state = backup_state.trim();
+        let backup_verified = match &staged.origin {
+            StagedProvisionOrigin::Generated { phrase } => match state {
+                "confirmed" => {
+                    let parsed: Vec<(usize, String)> = serde_json::from_str(proof_json.as_str())
+                        .map_err(|_| "mnemonic-backup-mismatch".to_owned())?;
+                    let answers: Vec<_> = parsed
+                        .into_iter()
+                        .map(|(i, w)| (i, Zeroizing::new(w)))
+                        .collect();
+                    let words: Vec<_> = phrase.split_whitespace().collect();
+                    let positions: std::collections::HashSet<_> =
+                        answers.iter().map(|(i, _)| *i).collect();
+                    if answers.len() != 3
+                        || positions.len() != 3
+                        || !answers.iter().all(|(i, answer)| {
+                            words
+                                .get(*i)
+                                .is_some_and(|word| word.eq_ignore_ascii_case(answer.trim()))
+                        })
+                    {
+                        return Err("mnemonic-backup-mismatch".to_owned());
+                    }
+                    true
+                }
+                "deferred" | "pending" => false,
+                _ => return Err("invalid-backup-state".to_owned()),
+            },
+            StagedProvisionOrigin::Imported | StagedProvisionOrigin::Derived => match state {
+                "confirmed" | "not-required" => true,
+                _ => return Err("invalid-backup-state".to_owned()),
+            },
+        };
         let storage = WalletStorage::new(&self.inner.home)?;
         let existing = storage.list()?;
         if existing != staged.protection_inventory {
@@ -6420,6 +6460,36 @@ impl FresnicaBridge {
         self.inner.retire_review_scope(&mut reads);
         let _ = self.inner.protection_generation.fetch_add(1, Ordering::Relaxed);
         serde_json::to_string(&wallet_to_json_for_network(&saved, &network)).map_err(|e| e.to_string())
+    }
+
+    /// Drops all in-memory staged wallet provisions for `network` (or all networks if empty).
+    pub fn discard_staged_provisions(&self, network: String) -> Result<u32, String> {
+        let net = network.trim();
+        let mut map = self
+            .inner
+            .staged_provisions
+            .lock()
+            .map_err(|_| "staged-provision-unavailable".to_owned())?;
+        let before = map.len();
+        if net.is_empty() {
+            map.clear();
+        } else {
+            map.retain(|_, v| v.network != net);
+        }
+        Ok((before - map.len()) as u32)
+    }
+
+    /// Clears persisted Soroban contract-asset rows scoped to `(network, account_address)`.
+    pub fn clear_contract_assets_partition(
+        &self,
+        network: String,
+        account_address: String,
+    ) -> Result<u32, String> {
+        let count = self
+            .inner
+            .dapp_store
+            .clear_contract_assets_for_account(&network, &account_address)?;
+        Ok(count as u32)
     }
 }
 
@@ -8701,6 +8771,46 @@ mod tests {
         .unwrap();
         let zh_pk = zh_gen["signer"]["signerPublicKey"].as_str().unwrap().to_owned();
         let zh_handle = zh_gen["signer"]["envelopeJson"].as_str().unwrap().to_owned();
+        let zh_words: Vec<_> = zh_gen["mnemonic"].as_str().unwrap().split_whitespace().collect();
+        let zh_proof = serde_json::to_string(&vec![
+            (0usize, zh_words[0]),
+            (5usize, zh_words[5]),
+            (11usize, zh_words[11]),
+        ]).unwrap();
+        // Missing/wrong proof on generated "confirmed" MUST fail closed in Rust without writing!
+        let bad_gen: serde_json::Value = serde_json::from_str(
+            &b.prepare_generated_mnemonic("mainnet".to_owned(), "english".to_owned(), 128, "".to_owned(), 0, pass.clone()).unwrap()
+        ).unwrap();
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                bad_gen["signer"]["envelopeJson"].as_str().unwrap().to_owned(),
+                bad_gen["signer"]["signerPublicKey"].as_str().unwrap().to_owned(),
+                "ShouldFailProof".to_owned(),
+                "confirmed".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            ).unwrap_err(),
+            "mnemonic-backup-mismatch"
+        );
+        // "not-required" on generated draft MUST be rejected!
+        let bad_gen2: serde_json::Value = serde_json::from_str(
+            &b.prepare_generated_mnemonic("mainnet".to_owned(), "english".to_owned(), 128, "".to_owned(), 0, pass.clone()).unwrap()
+        ).unwrap();
+        assert_eq!(
+            b.commit_staged_wallet_provision(
+                "mainnet".to_owned(),
+                bad_gen2["signer"]["envelopeJson"].as_str().unwrap().to_owned(),
+                bad_gen2["signer"]["signerPublicKey"].as_str().unwrap().to_owned(),
+                "ShouldFailState".to_owned(),
+                "not-required".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+                "".to_owned(),
+            ).unwrap_err(),
+            "invalid-backup-state"
+        );
         let committed: serde_json::Value = serde_json::from_str(
             &b.commit_staged_wallet_provision(
                 "mainnet".to_owned(),
@@ -8710,6 +8820,7 @@ mod tests {
                 "confirmed".to_owned(),
                 "".to_owned(),
                 "".to_owned(),
+                zh_proof,
             )
             .unwrap(),
         )
@@ -8723,6 +8834,7 @@ mod tests {
                 zh_pk.clone(),
                 "Replay".to_owned(),
                 "confirmed".to_owned(),
+                "".to_owned(),
                 "".to_owned(),
                 "".to_owned(),
             )
@@ -8764,6 +8876,7 @@ mod tests {
                 "not-required".to_owned(),
                 "".to_owned(),
                 "".to_owned(),
+                "".to_owned(),
             )
             .unwrap(),
         )
@@ -8797,6 +8910,7 @@ mod tests {
                 "not-required".to_owned(),
                 "KeepLabel".to_owned(),
                 mnem_pk.clone(),
+                "".to_owned(),
             )
             .unwrap_err(),
             "protection-context-changed"
@@ -8823,6 +8937,7 @@ mod tests {
                 "not-required".to_owned(),
                 "KeepLabel".to_owned(),
                 mnem_pk.clone(),
+                "".to_owned(),
             )
             .unwrap(),
         )
@@ -8842,6 +8957,13 @@ mod tests {
         let sec_handle = sec_val["envelopeJson"].as_str().unwrap().to_owned();
         b.lock_session();
         let _ = b.unlock_session_with_passcode("mainnet".to_owned(), zh_name, pass.clone());
+        // Test discard_staged_provisions drops staged entries immediately
+        let disp: serde_json::Value = serde_json::from_str(
+            &b.prepare_generated_mnemonic("testnet".to_owned(), "english".to_owned(), 128, "".to_owned(), 0, pass.clone()).unwrap()
+        ).unwrap();
+        assert!(b.discard_staged_provisions("testnet".to_owned()).unwrap() >= 1);
+        assert_eq!(b.commit_staged_wallet_provision("testnet".to_owned(), disp["signer"]["envelopeJson"].as_str().unwrap().to_owned(), disp["signer"]["signerPublicKey"].as_str().unwrap().to_owned(), "X".to_owned(), "deferred".to_owned(), "".to_owned(), "".to_owned(), "".to_owned()).unwrap_err(), "staged-provision-not-found");
+        assert_eq!(b.clear_contract_assets_partition("testnet".to_owned(), "G".to_owned() + &"A".repeat(55)).unwrap(), 0);
         assert_eq!(
             b.commit_staged_wallet_provision(
                 "mainnet".to_owned(),
@@ -8849,6 +8971,7 @@ mod tests {
                 sec_pk,
                 "AfterLock".to_owned(),
                 "not-required".to_owned(),
+                "".to_owned(),
                 "".to_owned(),
                 "".to_owned(),
             )

@@ -318,6 +318,15 @@ const accountOps = createAccountOperationsController({
   reconcilePendingBiometricRevocations: () => reconcilePendingBiometricRevocations(),
   clearDeferredBackupFor: (walletName) => clearDeferredBackupFor(walletName),
   hasEnrolledBiometricSlot: (walletName) => credentialStore.isWalletBiometricEnrolled(walletName),
+  onClearMemoryPartitions: (partitions) => {
+    for (const p of partitions) {
+      if (p.networkId === network() && selectedWallet()?.address === p.accountAddress) {
+        if (p.kind === "balance") balanceSnapshot.set(null);
+        if (p.kind === "history") historyOwner.reset();
+        if (p.kind === "claimable") claimableBalances.set([]);
+      }
+    }
+  },
   onAccountRenamed: (updated) => {
     statusBanner.set(t("wallet.statusUpdatedLabel", { name: walletDisplayName(updated) }));
     logEvent("wallet", `Renamed wallet ${updated.name} -> ${updated.label ?? ""}`);
@@ -414,6 +423,7 @@ export function discardGeneratedMnemonicDraftSession(sessionId?: string): void {
   if (!cur) return;
   if (sessionId && cur.sessionId !== sessionId) return;
   generatedMnemonicDraftSession.set(null);
+  provisioningAdapter.discardStaged(cur.networkId);
 }
 
 export function canUpgradeWatchOnlyAccountFor(target?: WalletTarget | null): boolean {
@@ -540,6 +550,7 @@ export async function commitGeneratedMnemonicDraftAsync(
   language: NewMnemonicLanguage,
   count: NewMnemonicWordCount,
   backupState: "pending" | "confirmed" | "deferred",
+  proof: ReadonlyArray<readonly [number, string]> | null = null,
 ): Promise<boolean> {
   const cur = generatedMnemonicDraftSession();
   if (!cur || cur.sessionId !== sessionId) return false;
@@ -563,6 +574,7 @@ export async function commitGeneratedMnemonicDraftAsync(
       draft,
       backupState,
       assertCurrent,
+      proof,
     );
     generatedMnemonicDraftSession.set(null);
     const savedName = result.account.label || defaultWalletName("Wallet");
@@ -688,6 +700,7 @@ export const {
   findOrphanSigners,
   listHdSourceCandidates,
   canConvertToWatchOnly,
+  prepareConvertAccountToWatchOnly,
   convertAccountToWatchOnly,
 } = accountOps;
 

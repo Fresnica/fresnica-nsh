@@ -2594,6 +2594,10 @@
               "file": "src/core/accountParity.test.ts",
               "test": "Batch2 (C4): mutable repository genuinely drives moveAccount, renameAccount, setAccountHidden, and network scoping",
               "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/ref/__tests__/account/networkAccountContext.test.ts",
+              "test": "retains public identity, ID and metadata without mutating or cloning stored rows"
             }
           ]
         },
@@ -2634,9 +2638,10 @@
         },
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "58af772a70d39d23d6d75b669f18acf0f3b9e8c8",
-          "lines": "L4-L7",
+          "blobSha": "3e92ad529042e00f9020865daebb400f1e474f0d",
+          "lines": "L520-L577",
           "symbols": [
+            "deleteAccountChecked",
             "refDeleteLocalAccount"
           ]
         }
@@ -2657,12 +2662,17 @@
               "file": "src/core/accountSourceReuseParity.test.ts",
               "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live",
               "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountSourceReuseParity.test.ts",
+              "test": "Batch2 R4 (B06/B14/B24): real 4-partition cleanup, split rollback, and pre-open detach binding",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "accountOperations.ts::deleteAccountChecked invokes verbatim deleteLocalAccount; deferred recorders guarantee zero cache/dApp mutation if Rust remove_wallet_checked fails."
+          "note": "Real 4-partition cleanup (balance, history, claimable, contractAssets via store.clear_contract_assets_for_account), split rollback post-native call, dual-network dApp revoke, and cleanupPending recording."
         },
         "l4_ux_i18n": {
           "status": "PASS",
@@ -2905,9 +2915,10 @@
         },
         {
           "file": "src/state/accounts/nshProvisioningAdapter.ts",
-          "blobSha": "bb08087de2f98bc67f4455d17b1bdca0532a488a",
-          "lines": "L4-L11",
+          "blobSha": "b8f518a7cf72a813daa95263f14b1279d9dc032b",
+          "lines": "L5-L52",
           "symbols": [
+            "createNshProvisioningAdapter",
             "registerWatchOnlyAccount",
             "upgradeWatchOnlyAccount",
             "prepareGeneratedMnemonicDrafts",
@@ -2932,12 +2943,21 @@
               "file": "src/core/accountSourceReuseParity.test.ts",
               "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live",
               "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/ref/__tests__/account/generatedMnemonicDrafts.test.ts",
+              "test": "atomically commits only the selected envelope as usable when Verify later is chosen"
+            },
+            {
+              "file": "src/core/accountSourceReuseParity.test.ts",
+              "test": "Batch2 R4 (B10/B20): Rust native proof origin matrix and HD index bounds",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "Cached per-network repository preserves WeakMap ownership across prepare -> refresh -> commit; Rust enforces atomic single-use commit, protection inventory, and watch-only upgrade."
+          "note": "Rust StagedProvisionOrigin (Generated/Imported/Derived) enforces 3-word distinct case-insensitive proof on Generated+confirmed; unknown backupState fails closed."
         },
         "l4_ux_i18n": {
           "status": "PASS",
@@ -3135,11 +3155,11 @@
         },
         {
           "file": "src/state/accounts/accountOperations.ts",
-          "blobSha": "58af772a70d39d23d6d75b669f18acf0f3b9e8c8",
-          "lines": "L11-L15",
+          "blobSha": "3e92ad529042e00f9020865daebb400f1e474f0d",
+          "lines": "L289-L380",
           "symbols": [
-            "prepareWatchOnlyConversion",
-            "watchOnlyConversionSigner"
+            "prepareConvertAccountToWatchOnly",
+            "prepareWatchOnlyConversion"
           ]
         }
       ],
@@ -3159,12 +3179,17 @@
               "file": "src/core/accountSourceReuseParity.test.ts",
               "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live",
               "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/accountSourceReuseParity.test.ts",
+              "test": "Batch2 R4 (B06/B14/B24): real 4-partition cleanup, split rollback, and pre-open detach binding",
+              "kind": "consumer-output-dependence"
             }
           ]
         },
         "l3_integration": {
           "status": "PASS",
-          "note": "prepareWatchOnlyConversion runs under protectionMutex, stages revocation pre-commit, detaches in Rust preserving metadata, and reconciles biometrics post-mutex."
+          "note": "Pre-open binding captures accountId, slotId, scopeEpoch, and authGeneration before confirmation; single-shot rollback on native Err only; never rolls back post-native return."
         },
         "l4_ux_i18n": {
           "status": "PASS",
@@ -3190,7 +3215,7 @@
       "targets": [
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c7090e2958a28461551361b00f29873864afc849",
+          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
           "lines": "L1644-L6199",
           "symbols": [
             "begin_mnemonic_wallet_draft",
@@ -3211,8 +3236,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "a0b0a778b32b7b40e7a99f7827bffb8e63bcdd26",
-          "lines": "L447-L651",
+          "blobSha": "6db47d013ca1869e2a114e70157d1471c9f88032",
+          "lines": "L457-L661",
           "symbols": [
             "prepareGeneratedMnemonicDraftsAsync",
             "importExistingWalletAsync",
@@ -3305,7 +3330,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c7090e2958a28461551361b00f29873864afc849",
+          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
           "lines": "L4790-L6902",
           "symbols": [
             "verify_app_passphrase"
@@ -3479,8 +3504,8 @@
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "a0b0a778b32b7b40e7a99f7827bffb8e63bcdd26",
-          "lines": "L2268-L2357",
+          "blobSha": "6db47d013ca1869e2a114e70157d1471c9f88032",
+          "lines": "L2282-L2368",
           "symbols": [
             "canRevealRecoveryMaterial",
             "revealWalletBackupVerified",
@@ -3489,7 +3514,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
           "lines": "L174-L491",
           "symbols": [
             "handleReveal"
@@ -3497,7 +3522,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c7090e2958a28461551361b00f29873864afc849",
+          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -3943,7 +3968,7 @@
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "c7090e2958a28461551361b00f29873864afc849",
+          "blobSha": "8e7b0c6fef62dc6c16ef22c5430601579a7fac1a",
           "lines": "L1880-L6887",
           "symbols": [
             "reveal_wallet_backup",
@@ -8785,7 +8810,7 @@
       "targets": [
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
           "lines": "L85-L88",
           "symbols": [
             "AccountDetailsScreen"
@@ -8848,7 +8873,7 @@
         },
         {
           "file": "src/features/accounts/AccountPickerSheet.tsx",
-          "blobSha": "6b4aea8be83904324a9778c1c97ef051792b9bf5",
+          "blobSha": "ae145566a4494639408319bf023221f072198586",
           "lines": "L3-L7",
           "symbols": [
             "createStyles",
@@ -8899,8 +8924,8 @@
       "targets": [
         {
           "file": "src/features/accounts/AccountPickerSheet.tsx",
-          "blobSha": "6b4aea8be83904324a9778c1c97ef051792b9bf5",
-          "lines": "L5-L36",
+          "blobSha": "ae145566a4494639408319bf023221f072198586",
+          "lines": "L33-L75",
           "symbols": [
             "AccountPickerSheet",
             "computeAccountDisplayDisambiguation"
@@ -8909,7 +8934,15 @@
         {
           "file": "App.tsx",
           "blobSha": "89a811b1770c3d6373dd98351e01c532856fc3a9",
-          "lines": "L99-L102",
+          "lines": "L815-L830",
+          "symbols": [
+            "AccountPickerSheet"
+          ]
+        },
+        {
+          "file": "src/screens/DappScreen.tsx",
+          "blobSha": "798ee1314a4415b6b4e42a25479a8ac453404c64",
+          "lines": "L2092-L2107",
           "symbols": [
             "AccountPickerSheet"
           ]
@@ -8961,8 +8994,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
-          "lines": "L258-L261",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "lines": "L261-L323",
           "symbols": [
             "AccountsSettingsPage"
           ]
@@ -9014,7 +9047,7 @@
       "targets": [
         {
           "file": "src/screens/OnboardingScreen.tsx",
-          "blobSha": "abc1a8c72fb5de2a98b5afba0644d33412a0aa21",
+          "blobSha": "8fc2d4e2d23191e2d2cc2414599a4a3002487798",
           "lines": "L78-L81",
           "symbols": [
             "OnboardingScreen"
@@ -9022,7 +9055,7 @@
         },
         {
           "file": "src/screens/GeneratedWalletBackup.tsx",
-          "blobSha": "97726f2d88bd5ef292f96573793001aebbb92454",
+          "blobSha": "65088d51eee3556d035b28c58da7daa67289f25b",
           "lines": "L61-L64",
           "symbols": [
             "GeneratedWalletBackup"
@@ -9080,15 +9113,31 @@
         {
           "file": "src/features/accounts/CopyAddressButton.tsx",
           "blobSha": "7a435adda29042be9e0da6478ac0c971f6941f50",
-          "lines": "L11-L14",
+          "lines": "L1-L40",
           "symbols": [
             "CopyAddressButton"
           ]
         },
         {
-          "file": "src/ui/components.tsx",
-          "blobSha": "9950980f855757c04064f1574d748eba7d0b6846",
-          "lines": "L14-L17",
+          "file": "src/screens/AccountDetailsScreen.tsx",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "lines": "L355-L359",
+          "symbols": [
+            "CopyAddressButton"
+          ]
+        },
+        {
+          "file": "src/screens/OperationDetailsScreen.tsx",
+          "blobSha": "814010b2a67b54b8528c0ae7abe0d9d0dd69b1af",
+          "lines": "L23-L31",
+          "symbols": [
+            "CopyAddressButton"
+          ]
+        },
+        {
+          "file": "src/screens/SettingsScreen.tsx",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "lines": "L323-L329",
           "symbols": [
             "CopyAddressButton"
           ]
@@ -9137,31 +9186,31 @@
         {
           "file": "src/core/ref/features/accounts/PendingBackupBadge.tsx",
           "blobSha": "8b7406c0c648cffd90baf34a8d5eaeca8200afa3",
-          "lines": "L6-L9",
+          "lines": "L1-L15",
           "symbols": [
             "PendingBackupBadge"
           ]
         },
         {
-          "file": "src/features/accounts/AccountPickerSheet.tsx",
-          "blobSha": "6b4aea8be83904324a9778c1c97ef051792b9bf5",
-          "lines": "L6-L9",
-          "symbols": [
-            "PendingBackupBadge"
-          ]
-        },
-        {
-          "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
-          "lines": "L1-L4",
+          "file": "src/screens/HomeScreen.tsx",
+          "blobSha": "db705a0e8183aba88d780eac32fcd435022d4777",
+          "lines": "L413-L417",
           "symbols": [
             "PendingBackupBadge"
           ]
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
-          "lines": "L1-L4",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "lines": "L354-L358",
+          "symbols": [
+            "PendingBackupBadge"
+          ]
+        },
+        {
+          "file": "src/features/accounts/AccountPickerSheet.tsx",
+          "blobSha": "ae145566a4494639408319bf023221f072198586",
+          "lines": "L165-L169",
           "symbols": [
             "PendingBackupBadge"
           ]
@@ -9245,7 +9294,7 @@
       "targets": [
         {
           "file": "src/features/accounts/WatchOnlyConversionAction.tsx",
-          "blobSha": "83e65a0f32b62fde693ac1077f5c4f4fe0da7c2c",
+          "blobSha": "b0435eb8ec5aeb02d871082f7c220ad68a874e00",
           "lines": "L11-L14",
           "symbols": [
             "WatchOnlyConversionAction"
@@ -9253,7 +9302,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
           "lines": "L2-L5",
           "symbols": [
             "WatchOnlyConversionAction"
@@ -9358,7 +9407,7 @@
         },
         {
           "file": "src/state/accounts/nshProvisioningAdapter.ts",
-          "blobSha": "bb08087de2f98bc67f4455d17b1bdca0532a488a",
+          "blobSha": "b8f518a7cf72a813daa95263f14b1279d9dc032b",
           "lines": "L19-L22",
           "symbols": [
             "deriveExistingWalletAccount"
@@ -9381,6 +9430,10 @@
               "file": "src/core/accountSourceReuseParity.test.ts",
               "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live",
               "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/ref/__tests__/account/protectedProvisioningLifetime.test.ts",
+              "test": "holds the same owner through native-authorized HD derivation without an extra credential verification"
             }
           ]
         },
@@ -9412,7 +9465,7 @@
       "targets": [
         {
           "file": "src/core/ref/discreetAccountLabel.ts",
-          "blobSha": "9c3e57c81d998b050641cdc8b3dc08ad56caabee",
+          "blobSha": "a24d54045b889601ad8bddc4308c45808fbbeff0",
           "lines": "L1-L15",
           "symbols": [
             "discreetAccountLabel"
@@ -9420,8 +9473,8 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
-          "lines": "L10-L15",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "lines": "L516-L516",
           "symbols": [
             "discreetAccountLabel"
           ]
@@ -9489,7 +9542,7 @@
         {
           "file": "src/core/ref/features/accounts/importExistingWalletAccount.ts",
           "blobSha": "871f00e87c1c12368c174dda13a79891ae205be3",
-          "lines": "L7-L10",
+          "lines": "L8-L18",
           "symbols": [
             "authorizeExistingWalletProtection"
           ]
@@ -9511,6 +9564,10 @@
               "file": "src/core/accountSourceReuseParity.test.ts",
               "test": "Batch2 R3: 3-language x 12/24 mnemonic drafts, Regenerate, and all 6 verbatim orchestration modules live",
               "kind": "consumer-output-dependence"
+            },
+            {
+              "file": "src/core/ref/__tests__/account/existingWalletProtectionPolicy.test.ts",
+              "test": "blocks weak new passwords even with risk acceptance and requires acceptance for a short phrase"
             }
           ]
         },
@@ -9554,7 +9611,7 @@
         },
         {
           "file": "src/state/accounts/nshProvisioningAdapter.ts",
-          "blobSha": "bb08087de2f98bc67f4455d17b1bdca0532a488a",
+          "blobSha": "b8f518a7cf72a813daa95263f14b1279d9dc032b",
           "lines": "L14-L17",
           "symbols": [
             "importExistingWalletAccount"
@@ -9624,7 +9681,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
           "lines": "L1-L3",
           "symbols": [
             "createAccountStyles"
@@ -13912,7 +13969,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -13923,7 +13980,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
           "lines": "L31-L1174",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
@@ -14028,7 +14085,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
           "lines": "L174-L506",
           "symbols": [
             "handleReveal",
@@ -14038,7 +14095,7 @@
         },
         {
           "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
           "lines": "L6-L524",
           "symbols": [
             "MnemonicWordGrid",
@@ -14093,42 +14150,64 @@
       "refExports": [
         "createStyles"
       ],
-      "auditStatus": "RN_HOST_ONLY",
-      "portKind": "RN_HOST_ONLY",
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/screens/AccountDetailsScreen.tsx",
-          "blobSha": "2ea8f993d9bdad18972283bf7e0fbc80d1a9d417",
-          "lines": "L6-L524",
+          "file": "src/core/ref/features/security/RecoveryManagement/styles.ts",
+          "blobSha": "2b93f951f2fade5d7b851db77680f943013b3514",
+          "lines": "L4-L41",
           "symbols": [
-            "MnemonicWordGrid",
-            "closeRecovery"
+            "createStyles"
+          ]
+        },
+        {
+          "file": "src/screens/AccountDetailsScreen.tsx",
+          "blobSha": "7bef59424bacf737f2c5f5084ca4bde71efb67a7",
+          "lines": "L96-L99",
+          "symbols": [
+            "createRecoveryStyles"
+          ]
+        },
+        {
+          "file": "src/screens/SettingsScreen.tsx",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "lines": "L834-L837",
+          "symbols": [
+            "createRecoveryStyles"
           ]
         }
       ],
       "layers": {
         "l1_source": {
-          "status": "N/A",
-          "note": "41-line React Native StyleSheet.create for RecoveryMaterialScreen and ChangePassphraseScreen; NSH renders recovery cards and actions with inline appTheme() styles in AccountDetailsScreen.tsx and SettingsScreen.tsx."
+          "status": "PASS",
+          "note": "S13 RecoveryManagement/styles.ts adapted with 3 import edits only; L4-L41 body verbatim including minHeight 168 and Platform.select monospace font."
         },
         "l2_tests": {
-          "status": "N/A",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/batch1StyleParity.test.ts",
+              "test": "Batch1 R10 (S13/S14/S17): minimally-adapted upstream security styles resolve cleanly in light & dark modes",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "N/A",
-          "note": "Style-only RN host file."
+          "status": "PASS",
+          "note": "Live-consumed via useThemedStyles in AccountDetailsScreen.tsx and SettingsScreen.tsx."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Visual tokens and spacing preserved in NSH recovery sheets."
+          "note": "Verified light & dark themes plus Platform.select ios/default monospace font branch."
         },
         "l5_device": {
-          "status": "N/A",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Style-only RN host file."
+          "note": "Adapted style now live-rendered; physical Android visual verification pending."
         }
-      }
+      },
+      "rewriteJustification": "Only 3 import lines adapted from react-native/@ui to refHostAdapter/surfaceGroupStyles; style body verbatim."
     },
     {
       "ref": "src/features/security/SecuritySettingsScreen.styles.ts",
@@ -14138,41 +14217,56 @@
       "refExports": [
         "createStyles"
       ],
-      "auditStatus": "RN_HOST_ONLY",
-      "portKind": "RN_HOST_ONLY",
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
-          "lines": "L823-L828",
+          "file": "src/core/ref/features/security/SecuritySettingsScreen.styles.ts",
+          "blobSha": "0834893f4800fab70ce5b5a30778bf7f17c54850",
+          "lines": "L5-L18",
           "symbols": [
-            "SecuritySettingsPage"
+            "createStyles"
+          ]
+        },
+        {
+          "file": "src/screens/SettingsScreen.tsx",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
+          "lines": "L833-L836",
+          "symbols": [
+            "createSecurityStyles"
           ]
         }
       ],
       "layers": {
         "l1_source": {
-          "status": "N/A",
-          "note": "18-line React Native StyleSheet.create for SecuritySettingsScreen; NSH composes SettingsPageShell, GroupedCard, ListRow, and AppSwitchRow with @fresnica/ui-nsh theme styles inside SettingsScreen.tsx."
+          "status": "PASS",
+          "note": "S14 SecuritySettingsScreen.styles.ts adapted with 3 import edits only; hairlineWidth, dialogActions wrap, timeout, negativeStrong preserved."
         },
         "l2_tests": {
-          "status": "N/A",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/batch1StyleParity.test.ts",
+              "test": "Batch1 R10 (S13/S14/S17): minimally-adapted upstream security styles resolve cleanly in light & dark modes",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "N/A",
-          "note": "Style-only RN host file."
+          "status": "PASS",
+          "note": "Live-consumed via useThemedStyles(createSecurityStyles) and secStyles.error inside SecuritySettingsPage."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Matches grouped settings row styling in SecuritySettingsPage."
+          "note": "Verified light & dark tokens including hairlineWidth and negativeStrong."
         },
         "l5_device": {
-          "status": "N/A",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Style-only RN host file."
+          "note": "Adapted style now live-rendered; physical Android visual verification pending."
         }
-      }
+      },
+      "rewriteJustification": "Only 3 import lines adapted from react-native/@ui to refHostAdapter/surfaceGroupStyles; style body verbatim."
     },
     {
       "ref": "src/features/security/SecuritySettingsScreen.tsx",
@@ -14187,7 +14281,7 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
           "lines": "L39-L1200",
           "symbols": [
             "SecuritySettingsPage",
@@ -14313,7 +14407,7 @@
       "targets": [
         {
           "file": "src/ui/SessionUnlockScreen.tsx",
-          "blobSha": "4e5f808d01469febb4b7a0efe0e590e06d88f99b",
+          "blobSha": "63306e5d7638be19a5f25ceaf52bb510ea38a124",
           "lines": "L1-L106",
           "symbols": [
             "createSessionUnlockInteraction",
@@ -14381,50 +14475,60 @@
         "lockStyles",
         "createLockColors"
       ],
-      "auditStatus": "RN_HOST_ONLY",
-      "portKind": "RN_HOST_ONLY",
+      "auditStatus": "VERIFIED",
+      "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/ui/SessionUnlockScreen.tsx",
-          "blobSha": "4e5f808d01469febb4b7a0efe0e590e06d88f99b",
-          "lines": "L1-L105",
+          "file": "src/core/ref/features/security/SessionUnlockScreen/styles.ts",
+          "blobSha": "50f483fda23dff24c74ec402e1b2da0bf0df1d10",
+          "lines": "L4-L43",
           "symbols": [
-            "SessionUnlockScreen"
+            "createStyles",
+            "lockStyles",
+            "createLockColors"
           ]
         },
         {
-          "file": "src/core/ref/lockGlass.ts",
-          "blobSha": "dec88744c754fddbe3b6e152fd05f24c707b9c4a",
-          "lines": "L2-L21",
+          "file": "src/ui/SessionUnlockScreen.tsx",
+          "blobSha": "63306e5d7638be19a5f25ceaf52bb510ea38a124",
+          "lines": "L112-L130",
           "symbols": [
-            "lockGlass",
-            "lockMark"
+            "createLockColors",
+            "createUnlockStyles",
+            "lockStyles"
           ]
         }
       ],
       "layers": {
         "l1_source": {
-          "status": "N/A",
-          "note": "43-line React Native StyleSheet.create for SessionUnlockScreen; color palette tokens are preserved verbatim in src/core/ref/lockGlass.ts (lockGlass, lockMark) and applied via NSH inline styles in src/ui/SessionUnlockScreen.tsx."
+          "status": "PASS",
+          "note": "S17 SessionUnlockScreen/styles.ts adapted with 3 import edits only; StyleSheet.absoluteFill backdrop, minHeight 48, and lockGlass colors verbatim."
         },
         "l2_tests": {
-          "status": "N/A",
-          "refs": []
+          "status": "PASS",
+          "refs": [
+            {
+              "file": "src/core/batch1StyleParity.test.ts",
+              "test": "Batch1 R10 (S13/S14/S17): minimally-adapted upstream security styles resolve cleanly in light & dark modes",
+              "kind": "consumer-output-dependence"
+            }
+          ]
         },
         "l3_integration": {
-          "status": "N/A",
-          "note": "Style-only RN host file."
+          "status": "PASS",
+          "note": "Live-consumed in src/ui/SessionUnlockScreen.tsx via useThemedStyles(createUnlockStyles), lockStyles, and createLockColors."
         },
         "l4_ux_i18n": {
           "status": "PASS",
-          "note": "Verbatim lockGlass light/dark veil opacities and lockMark accent colors used."
+          "note": "Verified light & dark veil opacities, absoluteFill backdrop, and 48dp touch target."
         },
         "l5_device": {
-          "status": "N/A",
+          "status": "PENDING_HARDWARE",
           "apkSha256": "",
-          "note": "Style-only RN host file."
+          "note": "Adapted style now live-rendered; physical Android visual verification pending."
         }
-      }
+      },
+      "rewriteJustification": "Only 3 import lines adapted from react-native/@ui to refHostAdapter/lockGlass; createStyles, lockStyles, createLockColors verbatim."
     },
     {
       "ref": "src/features/security/sessionControls.ts",
@@ -14504,7 +14608,7 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "f2c308532ab8d18dc09ac10bc1676faa17e58482",
+          "blobSha": "35326afb034363f9e8489d3e270e59a15481e18f",
           "lines": "L3-L1096",
           "symbols": [
             "disableFlow",

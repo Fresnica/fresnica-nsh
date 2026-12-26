@@ -29,23 +29,26 @@
 - `src/capabilities/account/walletInvariants.ts` — `VERBATIM`
 - `src/features/accounts/discreetAccountLabel.ts` — `VERBATIM` if NSH bundler supports `@ui/*` & `@capabilities/*` aliases; otherwise `ADAPTED` (2-line import adjustment)
 
-### Approved Native-Boundary Exceptions (7 pre-approved)
-- `src/capabilities/account/provisionAccount.ts` — `PORTED` (Rust full atomic provisioning transactions)
-- `src/capabilities/account/deleteLocalAccount.ts` — `ADAPTED` (Rust atomic delete + staged revocation + post-commit cleanup pending)
-- `src/capabilities/account/watchOnlyConversion.ts` — `ADAPTED` (verbatim guards + Rust atomic detach preserving metadata + staged revocation)
-- `src/features/accounts/createExistingWalletAccount.ts` — `PORTED` (follows `provisionAccount.ts`)
-- `src/features/accounts/deriveExistingWalletAccount.ts` — `ADAPTED` (verbatim `stellarHdPath`/`listExistingWalletHdSourceCandidates` + Rust `derive_hd_wallet_checked`)
-- `src/features/accounts/existingWalletProtection.ts` — `PORTED` (re-export of Batch 1 `authorizeAccountProtection`)
-- `src/features/accounts/importExistingWalletAccount.ts` — `PORTED` (follows `provisionAccount.ts`)
+### Current Classifications (Round 4 — supersedes initial 7-exception / 2-RN_HOST_ONLY draft)
 
-### RN UI & Styles (10: 8 `PORTED` + 2 `RN_HOST_ONLY`)
-- `src/features/accounts/AccountDetailsScreen.tsx` — `PORTED`
-- `src/features/accounts/WatchOnlyConversionAction.tsx` — `PORTED`
-- `src/features/accounts/AccountsScreen.tsx` — `PORTED`
-- `src/features/accounts/AccountPickerSheet.tsx` — `PORTED`
-- `src/features/accounts/AddAccountScreen.tsx` — `PORTED`
-- `src/features/accounts/CopyAddressButton.tsx` — `PORTED`
-- `src/features/accounts/PendingBackupBadge.tsx` — `PORTED`
-- `src/features/accounts/WalletReadyScreen.tsx` — `PORTED`
-- `src/features/accounts/AccountPickerSheet.styles.ts` — `RN_HOST_ONLY`
-- `src/features/accounts/styles.ts` — `RN_HOST_ONLY`
+- **18 `VERBATIM` (3 pure-type + 15 value-exporting pure-TS)**:
+  - `AccountSignerRepository.ts`, `types.ts`, `signer/types.ts` (3 pure-type)
+  - `accountImportFormat.ts`, `accountOrder.ts`, `accountVisibility.ts`, `createNetworkAccountRepository.ts`, `isAccountReadOnly.ts`, `newMnemonicLength.ts`, `pendingMnemonicDraft.ts`, `renameAccount.ts`, `walletInvariants.ts` (9 core)
+  - `deleteLocalAccount.ts`, `provisionAccount.ts`, `watchOnlyConversion.ts`, `deriveExistingWalletAccount.ts`, `existingWalletProtection.ts`, `importExistingWalletAccount.ts` (6 live-wired orchestration modules over Rust atomic boundaries)
+- **4 `ADAPTED`** (import-only / minimal host adaptation; bodies preserved):
+  - `src/features/accounts/AccountPickerSheet.styles.ts` (2 import edits)
+  - `src/features/accounts/styles.ts` (3 import edits)
+  - `src/features/accounts/PendingBackupBadge.tsx` (host/theme/i18n imports only)
+  - `src/features/accounts/discreetAccountLabel.ts` (2 import edits; `Pick<AccountRecord, 'label' | 'address'>` restored)
+- **6 `PORTED`** (UI screens/components with NSH host bindings):
+  - `src/features/accounts/AccountDetailsScreen.tsx`
+  - `src/features/accounts/AccountPickerSheet.tsx`
+  - `src/features/accounts/AccountsScreen.tsx`
+  - `src/features/accounts/AddAccountScreen.tsx`
+  - `src/features/accounts/CopyAddressButton.tsx`
+  - `src/features/accounts/WatchOnlyConversionAction.tsx`
+- **2 `UPSTREAM_UNREACHABLE`** (`targets: []`, no fake routes):
+  - `src/features/accounts/WalletReadyScreen.tsx`
+  - `src/features/accounts/createExistingWalletAccount.ts`
+- **Shared dependency outside the 30-file count**:
+  - `X1`: `src/ui/components/Card/surfaceGroupStyles.ts` (adapted with 2 import edits; used by `AccountDetailsScreen.tsx`, `features/accounts/styles.ts`, `S13`, `S14`; tracked separately from the 30 Batch 2 files).

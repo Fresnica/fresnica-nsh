@@ -1,3 +1,5 @@
+> 1899493 的机器账本快照为 B2 共 30 行，18 VERBATIM（3 类型、15 值）、4 ADAPTED、6 PORTED、2 UPSTREAM_UNREACHABLE。28 VERIFIED 与 2 不可达是开发方账面状态。两份样式已改 ADAPTED 并列待真机，N/A 现为 3 类型和 2 原版无入口，25 待真机。四个样式/徽标原文已复核，公共 X1 单列。原编排存在值调用，适配器语义、六个界面正文与消费者证据仍需复验。R3 的 Rust 92/92 为开发方记录，未由 Planner 重跑。合约地址观察账户仍延期。无五层通过、发布或下一批许可。
+
 # Batch 2 Audit Report — Accounts & Signer Boundary
 
 - **Scope**: 30 reference files (`capabilities/account` 14 + `capabilities/signer` 1 + `features/accounts` 15)
@@ -158,3 +160,67 @@ Supported by `src/ui/refHostAdapter.ts` (`StyleSheet` typed with `NamedStyles`, 
 - **L5 hardware E2E**: `PENDING_HARDWARE` (not executed on physical Android device in this round).
 - **Batch 3 (`features/onboarding`)**: NOT started.
 - **Note on `vendor/fresnica/reference/rust-client/src/wallet.rs`**: `import_watch_record` remains unchanged and rejects `C...` watch-only addresses (`watch-only wallet requires a Classic G address`).
+
+---
+
+## Batch 2 Round 4 Rework (Planner v2 `Planner-B1-B2-1899493-v2`)
+
+Executed after Batch 1 Round 10 (`docs/AUDIT_BATCH_01_R10.md`: `S13`/`S14`/`S17` minimal style adaptation + 4-suite/53-case upstream B1 UI test map; no changes to protected signing/credential logic).
+
+### 1. §1 Native Proof, Storage Partitions & Pre-Open Binding
+- **B10 Rust-native 3-word proof validation (`ext/fresnica-native/src/bridge.rs`)**:
+  - Added `StagedProvisionOrigin { Generated { phrase: Zeroizing<String> }, Imported, Derived }` on `StagedWalletProvision`.
+  - Upgraded `commit_staged_wallet_provision` with 8th parameter `proof_json: String`: `Generated + "confirmed"` requires 3 distinct 0-indexed positions matching the generated phrase case-insensitively (`mnemonic-backup-mismatch`); `Generated` rejects `"not-required"` / `""` (`invalid-backup-state`); `Imported`/`Derived` accept `"confirmed"`/`"not-required"` and reject `""`/`"deferred"`/unknown (`invalid-backup-state`).
+  - `src/state/accounts/nshAccountRepository.ts` stops defaulting unknown `signer.backupState` to `"not-required"` (passes `""` to fail closed in Rust).
+  - `src/state/accounts/nshProvisioningAdapter.ts` passes transient `proofJson` (cleared in `finally`) and exposes `discardStaged(networkId?)`.
+- **B06 Exact 4-Partition Storage & Cleanup Map**:
+
+| Partition | Backing Store | Keying `(network, account)` | Cleared When | Re-read Behavior |
+|---|---|---|---|---|
+| `balance` | In-memory signal (`balanceSnapshot` in `src/state/wallet.ts`) + Rust `redb` `CACHE` ledger-v2 (`ledger-v2:{net}:{sha256(wallet_name)}:`) | `(networkId, accountAddress)` in TS `onClearMemoryPartitions`; `(network, sha256(wallet_name))` in Rust `clear_ledger_wallet` | On `deleteLocalAccount` decision (skipped if another account shares address) via `onClearMemoryPartitions` + native `clear_ledger_wallet` | Reset to `null`; re-fetched on next active refresh |
+| `history` | In-memory `historyOwner` (`src/state/wallet.ts`) + Rust `redb` `CACHE` (`cache:{net}:{wallet_name}:` / `ledger-v2:`) | `(networkId, accountAddress)` in TS `onClearMemoryPartitions`; `(network, wallet_name)` in Rust `clear_wallet_scope` / `clear_ledger_wallet` | On `deleteLocalAccount` decision (skipped if shared address) | `historyOwner.reset()`; reloads from Horizon on demand |
+| `claimable` | In-memory signal (`claimableBalances` in `src/state/wallet.ts`) | `(networkId, accountAddress)` in TS `onClearMemoryPartitions` | On `deleteLocalAccount` decision (skipped if shared address) | Reset to `[]`; re-fetched on next sync |
+| `contractAssets` | Rust `redb` `CONTRACT_ASSETS` table (`ext/fresnica-native/src/store.rs`) | `{net}\|{account_address}\|...` | On `deleteLocalAccount` decision (skipped if shared address) via `bridge.clearContractAssetsPartition(networkId, accountAddress)` → `store.clear_contract_assets_for_account` | Returns empty list until re-tracked |
+
+  - Both `deleteAccountChecked` and `prepareConvertAccountToWatchOnly` split the native Rust call from JSON parse / post-commit cleanup: once the native call returns, `stagedRevocation` is **never** rolled back, and cleanup errors record `cleanupPending`.
+- **B14 / B24 Pre-open Watch-Only Conversion Binding**:
+  - `accountOperations.ts::prepareConvertAccountToWatchOnly(target)` binds `accountId`, `walletName`, `address`, `expectedSlotId`, `initialScopeEpoch`, and `initialAuthGen` **before** `WatchOnlyConversionAction` opens its sheet; slot/scope/account drift retires the prepared handle without invoking native detach; single-shot `safeRollbackOnce()` guards pre-commit rollback.
+
+### 2. §2 Upstream-Aligned UI Fixes
+- **B27 (`src/core/ref/discreetAccountLabel.ts`)**: restored exact `Pick<AccountRecord, 'label' | 'address'>` signature with only 2 import edits.
+- **B21 (`CopyAddressButton`)**: `AccountDetailsScreen.tsx` passes `numberOfLines={0} appearance="interface-flow"`; `OperationDetailsScreen.tsx` passes `iconOnly` (identifier) and `kind="transaction-hash" iconOnly` (tx hash).
+- **B18 (`AccountPickerSheet`)**: removed extra `duplicateLabels` expansion so `computeAccountDisplayDisambiguation(wallets)` returns `ReadonlySet<string>` from verbatim `findReviewValueCollisions` ONLY; added `selectionEpoch` / `stillPresent` guard; replaced inline picker in `DappScreen.tsx` with shared `<AccountPickerSheet />`.
+- **B19 (`SettingsScreen.tsx`)**: copy button coexists with `acctStyles.sortControls` during sorting, using localized key and `movingId` busy guard.
+- **B22 (`HomeScreen.tsx`)**: mounted `<PendingBackupBadge />` on Home deferred-backup reminder; `AccountReuseFixture.tsx` tests all 6 `light`/`dark` × `en`/`zh`/`zh-TW` combinations.
+- **B20 (`OnboardingScreen.tsx`)**: removed auto-selection of `candidates[0]` in HD derivation (`hdSourceSignerId` starts `""`, submit disabled until explicit user selection). `App.test.tsx` Test 12 explicitly selects `"RootHD"`.
+
+### 3. `B2-tests.tsv` 18-Suite / 242-Case Coverage Table
+
+| Upstream Test Suite (`ref-mobile`) | Expanded Cases | NSH Status / Location | Notes |
+|---|---:|---|---|
+| `capabilities/account/__tests__/accountOrder.test.ts` | 5 | Migrated verbatim (`src/core/ref/__tests__/account/accountOrder.test.ts`) | 5/5 PASS |
+| `capabilities/account/__tests__/accountVisibility.test.ts` | 5 | Migrated verbatim (`src/core/ref/__tests__/account/accountVisibility.test.ts`) | 5/5 PASS |
+| `capabilities/account/__tests__/deleteLocalAccount.test.ts` | 15 | Migrated verbatim (`src/core/ref/__tests__/account/deleteLocalAccount.test.ts`) | 15/15 PASS + B06 live 4-partition test in `accountSourceReuseParity.test.ts` |
+| `capabilities/account/__tests__/generatedMnemonicDrafts.test.ts` | 19 | **Migrated verbatim R4** (`src/core/ref/__tests__/account/generatedMnemonicDrafts.test.ts`) | 19/19 PASS |
+| `capabilities/account/__tests__/networkAccountContext.test.ts` | 8 | **7/8 migrated R4** (`src/core/ref/__tests__/account/networkAccountContext.test.ts`); 1/8 deferred | Balance cache case (`loadBalanceSnapshot`/`BalanceCacheHydration`) deferred to Batch 3 |
+| `capabilities/account/__tests__/provisionAccount.test.ts` | 31 | Migrated verbatim (`src/core/ref/__tests__/account/provisionAccount.test.ts`) | 31/31 PASS |
+| `capabilities/account/__tests__/renameAccount.test.ts` | 4 | Migrated verbatim (`src/core/ref/__tests__/account/renameAccount.test.ts`) | 4/4 PASS |
+| `capabilities/account/__tests__/walletInvariants.test.ts` | 3 | Migrated verbatim (`src/core/ref/__tests__/account/walletInvariants.test.ts`) | 3/3 PASS |
+| `capabilities/account/__tests__/watchOnlyConversion.test.ts` | 16 | Migrated verbatim (`src/core/ref/__tests__/account/watchOnlyConversion.test.ts`) | 16/16 PASS + B14/B24 pre-open binding test |
+| `features/accounts/__tests__/deriveExistingWalletAccount.test.ts` | 13 | Migrated verbatim (`src/core/ref/__tests__/account/deriveExistingWalletAccount.test.ts`) | 13/13 PASS |
+| `features/accounts/__tests__/existingWalletProtectionPolicy.test.ts` | 2 | **Migrated verbatim R4** (`src/core/ref/__tests__/account/existingWalletProtectionPolicy.test.ts`) | 2/2 PASS |
+| `features/accounts/__tests__/importExistingWalletAccount.test.ts` | 10 | Migrated verbatim (`src/core/ref/__tests__/account/importExistingWalletAccount.test.ts`) | 10/10 PASS |
+| `features/accounts/__tests__/protectedProvisioningLifetime.test.ts` | 21 | **18/21 migrated R4** (`src/core/ref/__tests__/account/protectedProvisioningLifetime.test.ts`); 3/21 mapped to B25/Batch 3 | `createExistingWalletAccount` sub-cases mapped to `B25 UPSTREAM_UNREACHABLE`; `applicationSession` stale first-run wrapper deferred |
+| `features/accounts/__tests__/AccountPickerSheet.test.ts` | 18 | RN-mock UI suite; NSH equivalent in `AccountReuseFixture.tsx` + `accountSourceReuseParity.test.ts` | Collision 3-case matrix, discreet hide, 6-combo badge |
+| `features/accounts/__tests__/AccountsScreen.test.ts` | 15 | RN-mock UI suite; NSH equivalent in `accountParity.test.ts` + `SettingsScreen.tsx` | Copy+sort coexistence, `moveAccount` persistence |
+| `features/accounts/__tests__/AddAccountScreen.test.ts` | 19 | RN-mock UI suite; NSH equivalent in `App.test.tsx` + `accountSourceReuseParity.test.ts` | Explicit HD source (`RootHD`), 3-lang × 12/24, Regenerate |
+| `features/accounts/__tests__/CopyAddressButton.test.ts` | 26 | RN-mock UI suite; NSH equivalent in `AccountReuseFixture.tsx` + `accountSourceReuseParity.test.ts` | Busy guard, retry, no diagnostic leak, 3 forms |
+| `features/accounts/__tests__/createExistingWalletAccount.test.ts` | 12 | `B25 UPSTREAM_UNREACHABLE` | No production caller in upstream `ref-mobile` |
+| **Total** | **242** | **13 pure-TS suites migrated (133/137 cases run in NSH; 4 cases deferred/B25) + 4 RN UI suites mapped + 1 `B25` unreachable** | Exact counts verified from `B2-tests.tsv` |
+
+### 4. Explicit Non-Claims
+- `C...` contract-address watch-only accounts remain deferred (`vendor/fresnica/reference/rust-client/src/wallet.rs`).
+- `B23` (`WalletReadyScreen.tsx`) and `B25` (`createExistingWalletAccount.ts`) remain `UPSTREAM_UNREACHABLE` (`targets: []`).
+- `X1` (`ui/components/Card/surfaceGroupStyles.ts`) is tracked outside the 30 Batch 2 files.
+- **L5 physical Android hardware E2E**: `PENDING_HARDWARE` (no L5 PASS claim).
+- **Batch 3 (`features/onboarding`)**: NOT started.

@@ -3,6 +3,8 @@
 import { Image, Scroll, Text, View, cleanup, effect, lifecycle, signal } from "nsh";
 import { Button } from "nsh/base";
 import { lockGlass } from "../core/ref/lockGlass";
+import { createLockColors, createStyles as createUnlockStyles, lockStyles } from "../core/ref/features/security/SessionUnlockScreen/styles";
+import { useThemedStyles } from "./refHostAdapter";
 import { shouldOfferWalletPassphrase } from "../core/sessionBiometricFallback";
 import { t } from "../i18n";
 import {
@@ -107,26 +109,28 @@ export function SessionUnlockScreen(props: {
 }) {
   const unlock = props.interaction;
   const palette=()=>themeMode()==="dark"?lockGlass.dark:lockGlass.light;
+  const lockColors=()=>createLockColors(palette());
+  const unlockStyles=useThemedStyles(createUnlockStyles);
   return (
-    <View style={{
-      flex: 1,
-      backgroundColor: palette().background,
+    <View style={[lockStyles.root, lockColors().background, {
       paddingTop: "env(safe-area-inset-top)",
       paddingRight: "env(safe-area-inset-right)",
       paddingBottom: "env(safe-area-inset-bottom)",
       paddingLeft: "env(safe-area-inset-left)",
-    }}>
-      <Scroll style={{flex:1}} contentStyle={{flexGrow:1,paddingHorizontal:24,paddingTop:28,paddingBottom:64}}>
-        <View style={{ flexGrow:1,minHeight:160,alignItems:"center",justifyContent:"center",paddingBottom:108 }}>
+    }]}>
+      <Scroll style={{flex:1}} contentStyle={[lockStyles.content, {paddingHorizontal:24,paddingTop:28,paddingBottom:64}]}>
+        <View style={lockStyles.hero}>
           <Image src={FRESNICA_ACTIONS_MARK_URI} style={{width:86,height:86}} />
-          <Text style={{marginTop:-2,fontSize:25,lineHeight:33,fontWeight:"500",color:palette().text,textAlign:"center"}}>Fresnica</Text>
-          <Text style={{fontSize:13,lineHeight:20,marginTop:50,color:palette().subtitle,textAlign:"center"}}>{t("session.lockSubtitle")}</Text>
+          <Text style={[lockStyles.title, lockColors().primary]}>Fresnica</Text>
+          <Text style={[lockStyles.subtitle, lockColors().subtitle]}>{t("session.lockSubtitle")}</Text>
         </View>
         <If when={!unlock.passwordVisible()}>
-          <Button style={{minHeight:48,alignItems:"center",justifyContent:"center",paddingHorizontal:12,paddingVertical:8,opacity:unlock.busy()?0.65:1}}
-            accessibilityLabel={t(unlock.busy()?"session.unlocking":"session.unlock")} disabled={unlock.busy()} onPress={()=>{void unlock.requestUnlock();}}>
-            <Text style={{fontSize:16,lineHeight:24,fontWeight:"500",color:palette().text,textAlign:"center"}}>{t(unlock.busy()?"session.unlocking":"session.unlock")}</Text>
-          </Button>
+          <View style={lockStyles.actions}>
+            <Button style={[lockStyles.action, unlock.busy() ? lockStyles.actionFeedback : undefined]}
+              accessibilityLabel={t(unlock.busy()?"session.unlocking":"session.unlock")} disabled={unlock.busy()} onPress={()=>{void unlock.requestUnlock();}}>
+              <Text style={[lockStyles.actionLabel, lockColors().primary]}>{t(unlock.busy()?"session.unlocking":"session.unlock")}</Text>
+            </Button>
+          </View>
         </If>
       </Scroll>
       <BottomSheet
@@ -135,7 +139,7 @@ export function SessionUnlockScreen(props: {
         title={t("app.unlockPasscodeLabel")}
         onClose={unlock.closePassphrase}
       >
-        <View style={{ gap: 14 }}>
+        <View style={unlockStyles.modalContent}>
           <If when={!unlock.legacyMode()}>
           <FieldInput
             label={t("app.unlockPasscodeLabel")}

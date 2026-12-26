@@ -417,6 +417,7 @@ test("12. HD sub-account derivation via Account Details Sheet derives index=1 wa
   await app.press("Accounts");
   await app.press("Add account");
   await app.press("Derive from existing wallet");
+  await app.press("RootHD");
   await app.type("Wallet name", "SubHD1");
   await app.type("Current App Passphrase", "hdpass-9");
   await app.press("Derive from existing wallet");

@@ -327,6 +327,37 @@ impl DappStore {
         Ok(())
     }
 
+    /// Deletes all tracked contract-asset records for `(network, account_address)`.
+    pub fn clear_contract_assets_for_account(
+        &self,
+        network: &str,
+        account_address: &str,
+    ) -> Result<usize, String> {
+        let net = normalize_network(network)?;
+        let prefix = format!("{net}|{}|", account_address.trim());
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        let removed = {
+            let mut table = write_txn.open_table(CONTRACT_ASSETS).map_err(|e| e.to_string())?;
+            let keys: Vec<String> = table
+                .iter()
+                .map_err(|e| e.to_string())?
+                .filter_map(|item| {
+                    item.ok().and_then(|(k, _)| {
+                        let key = k.value();
+                        key.starts_with(&prefix).then(|| key.to_owned())
+                    })
+                })
+                .collect();
+            let count = keys.len();
+            for key in keys {
+                table.remove(key.as_str()).map_err(|e| e.to_string())?;
+            }
+            count
+        };
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(removed)
+    }
+
     pub fn list_contract_assets(
         &self,
         network: &str,

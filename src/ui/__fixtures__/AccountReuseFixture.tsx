@@ -24,11 +24,20 @@ export function AccountReuseFixture() {
     <View style={{ flex: 1, padding: 12, gap: 12 }}>
       <PendingBackupBadge />
 
+      <Button onPress={() => { void setThemeMode("dark"); void setLocale("en"); }}>
+        <Text>Mode EN Dark</Text>
+      </Button>
+      <Button onPress={() => { void setThemeMode("light"); void setLocale("zh"); }}>
+        <Text>Mode ZH Light</Text>
+      </Button>
       <Button onPress={() => { void setThemeMode("dark"); void setLocale("zh"); }}>
         <Text>Mode ZH Dark</Text>
       </Button>
       <Button onPress={() => { void setThemeMode("light"); void setLocale("zh-TW"); }}>
         <Text>Mode TW Light</Text>
+      </Button>
+      <Button onPress={() => { void setThemeMode("dark"); void setLocale("zh-TW"); }}>
+        <Text>Mode TW Dark</Text>
       </Button>
       <Button onPress={() => { void setThemeMode("light"); void setLocale("en"); }}>
         <Text>Mode EN Light</Text>

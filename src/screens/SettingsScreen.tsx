@@ -1,3 +1,5 @@
+import { createStyles as createSecurityStyles } from "../core/ref/features/security/SecuritySettingsScreen.styles";
+import { createStyles as createRecoveryStyles } from "../core/ref/features/security/RecoveryManagement/styles";
 import { createStyles as createAccountStyles } from "../core/ref/features/accounts/styles";
 import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
 import { useThemedStyles } from "../ui/refHostAdapter";
@@ -262,17 +264,14 @@ export function AccountsSettingsPage() {
   const sorting = signal(false);
   const sortError = signal(false);
   const shownList = () => (sorting() ? wallets() : visibleWallets());
-  const disambiguation = () => {
-    const list = shownList();
-    return computeAccountDisplayDisambiguation(list, list.map((w) => walletDisplayName(w)));
-  };
-  const isFullAddress = (w: import("../types").WalletSummary) => {
-    const d = disambiguation();
-    return d.addressCollisions.has(w.address) || d.duplicateLabels.has(walletDisplayName(w).trim());
-  };
+  const movingId = signal<string | null>(null);
+  const addressCollisions = () => computeAccountDisplayDisambiguation(shownList());
+  const isFullAddress = (w: import("../types").WalletSummary) => addressCollisions().has(w.address);
   const move = (w: import("../types").WalletSummary, direction: -1 | 1) => {
+    if (movingId() !== null) return;
+    movingId.set(walletIdentity(w));
     sortError.set(false);
-    try { moveWallet(w.name, w.address, direction); } catch { sortError.set(true); }
+    try { moveWallet(w.name, w.address, direction); } catch { sortError.set(true); } finally { movingId.set(null); }
   };
   const inspect = (w: import("../types").WalletSummary) => {
     inspectedWalletName.set({ name: w.name, address: w.address, network: w.network });
@@ -320,11 +319,16 @@ export function AccountsSettingsPage() {
                       </View>
                       <AppIcon name="chevronRight" size={16} color={appTheme().colors.textTertiary} strokeWidth={2} />
                     </Button>
-                    <If when={sorting()} else={<CopyAddressButton iconOnly address={w().address} label={`Copy ${walletDisplayName(w())}`} />}>
-                      <IconButton icon="chevronUp" accessibilityLabel={t("accounts.sort.moveUp")}
-                        disabled={!wallets()[0] || walletIdentity(wallets()[0]) === walletIdentity(w())} onPress={() => move(w(), -1)} />
-                      <IconButton icon="chevronDown" accessibilityLabel={t("accounts.sort.moveDown")}
-                        disabled={!wallets()[wallets().length-1] || walletIdentity(wallets()[wallets().length-1]) === walletIdentity(w())} onPress={() => move(w(), 1)} />
+                    <If when={!isWalletBackupDeferred(w())}>
+                      <CopyAddressButton iconOnly address={w().address} />
+                    </If>
+                    <If when={sorting()}>
+                      <View style={acctStyles.sortControls}>
+                        <IconButton icon="chevronUp" accessibilityLabel={t("accounts.sort.moveUp")}
+                          disabled={movingId() !== null || !wallets()[0] || walletIdentity(wallets()[0]) === walletIdentity(w())} onPress={() => move(w(), -1)} />
+                        <IconButton icon="chevronDown" accessibilityLabel={t("accounts.sort.moveDown")}
+                          disabled={movingId() !== null || !wallets()[wallets().length-1] || walletIdentity(wallets()[wallets().length-1]) === walletIdentity(w())} onPress={() => move(w(), 1)} />
+                      </View>
                     </If>
                   </View>
                 )}
@@ -826,6 +830,8 @@ export function AdvancedSettingsPage() {
 }
 
 export function SecuritySettingsPage() {
+  const secStyles = useThemedStyles(createSecurityStyles);
+  const recoveryStyles = useThemedStyles(createRecoveryStyles);
   const timeoutSheetOpen = signal(false);
   const captureConfirmOpen = signal(false);
   const reprotectOpen = signal(false);
@@ -1057,7 +1063,7 @@ export function SecuritySettingsPage() {
       </GroupedCard>
 
       <If when={(secErr() || pendingBiometricRevocations().length > 0 || (privacyShieldCaps().screenCaptureSupported && (!developerMode() || screenCaptureProtectionEnabled()) && !screenCaptureProtectionApplied())) && !reprotectOpen() && bioTxDraft() === null}>
-        <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>
+        <Text style={secStyles.error}>
           {secErr() ?? t("security.settings.error")}
         </Text>
       </If>
@@ -1153,7 +1159,7 @@ export function SecuritySettingsPage() {
             curPasscode.set(""); legacy.reset(); legacyMode.set(!legacyMode());
           }} />
         </If>
-        <If when={secErr()}>{(e) => <Text style={{ fontSize: 12, color: appTheme().colors.negative }}>{e()}</Text>}</If>
+        <If when={secErr()}>{(e) => <Text style={recoveryStyles.error}>{e()}</Text>}</If>
         <FresnicaButton
           label={t("common.save")}
           disabled={rotationBusy() || !newProtection.ready(false) || (legacyMode()

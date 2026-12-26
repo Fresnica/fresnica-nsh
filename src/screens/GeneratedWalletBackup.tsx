@@ -127,11 +127,16 @@ export function GeneratedWalletBackup(props: {
     try {
       const s = session();
       if (s) {
+        const proof =
+          !later && state.kind === "challenge"
+            ? state.positions.map((pos, idx) => [pos, answers()[idx] ?? ""] as const)
+            : null;
         const ok = await commitGeneratedMnemonicDraftAsync(
           s.sessionId,
           selectedLang(),
           selectedCount(),
           later ? "deferred" : "confirmed",
+          proof,
         );
         if (ok) {
           answers.set([]);

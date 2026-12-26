@@ -1,3 +1,4 @@
+import { AccountPickerSheet } from "../features/accounts/AccountPickerSheet";
 import {
   Clipboard,
   Image,
@@ -66,6 +67,7 @@ import {
   activatePrimaryTab,
   dappsStack,
   fexReturnTab,
+  homeStack,
   openDappInBrowser,
 } from "../state/navigation";
 import {
@@ -108,6 +110,9 @@ import {
   remoteDappIconsEnabled,
   revokeDapp,
   selectWallet,
+  setDiscreet,
+  isWalletBackupDeferred,
+  discreetMode,
   selectedWallet,
   shortAddress,
   signExternalXdr,
@@ -2083,34 +2088,26 @@ export function DappBrowserScreen(props: { onChromeChange: (value: DappBrowserCh
         </View>
       </BottomSheet>
 
-      {/* Account switcher sheet inside browser */}
-      <BottomSheet
+      {/* Shared upstream-aligned AccountPickerSheet inside browser */}
+      <AccountPickerSheet
         open={accountPickerOpen()}
-        title={t("dapps.switchAccount")}
+        wallets={visibleWallets()}
+        selectedWalletName={selectedWallet()?.name}
+        hideAddresses={discreetMode()}
+        isBackupPending={(w) => isWalletBackupDeferred(w)}
+        displayName={(w) => walletDisplayName(w)}
+        onToggleAddresses={() => void setDiscreet(!discreetMode())}
+        onAddAccount={() => {
+          accountPickerOpen.set(false);
+          activatePrimaryTab("home");
+          homeStack.push("add-account");
+        }}
+        onSelectWallet={(w) => {
+          selectWallet(w.name);
+          navigateBrowser("reload");
+        }}
         onClose={() => accountPickerOpen.set(false)}
-      >
-        <GroupedCard>
-          <Each of={visibleWallets()} key={(w) => w.name}>
-            {(w) => (
-              <ListRow
-                leading={<AccountAvatar address={w().address} size={34} />}
-                title={walletDisplayName(w())}
-                subtitle={shortAddress(w().address)}
-                trailing={
-                  selectedWallet()?.name === w().name ? (
-                    <AppIcon name="check" size={18} color={appTheme().colors.actionPrimary} />
-                  ) : undefined
-                }
-                onPress={() => {
-                  selectWallet(w().name);
-                  accountPickerOpen.set(false);
-                  navigateBrowser("reload");
-                }}
-              />
-            )}
-          </Each>
-        </GroupedCard>
-      </BottomSheet>
+      />
 
       {/* Official-style DappConnectSheet: Allow once / Allow always / Reject */}
       <BottomSheet

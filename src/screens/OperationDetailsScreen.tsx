@@ -128,9 +128,9 @@ export function OperationDetailsScreen() {
             </If>
             <GroupedCard>
               <Each of={rows()} key={row=>row.id}>
-                {row=><OpRow label={row().label} value={row().identifier?shortAddress(row().value):row().value} mono={row().identifier} trailing={row().identifier?<CopyAddressButton address={row().value} label={t("common.copy")}/>:undefined}/>}
+                {row=><OpRow label={row().label} value={row().identifier?shortAddress(row().value):row().value} mono={row().identifier} trailing={row().identifier?<CopyAddressButton address={row().value} iconOnly/>:undefined}/>}
               </Each>
-              <OpRow label={t("activity.txHash")} value={shortAddress(e().transactionHash)} mono={true} trailing={<CopyAddressButton address={e().transactionHash} label={t("activity.copyTxHash")}/>} last={true}/>
+              <OpRow label={t("activity.txHash")} value={shortAddress(e().transactionHash)} mono={true} trailing={<CopyAddressButton address={e().transactionHash} kind="transaction-hash" iconOnly/>} last={true}/>
             </GroupedCard>
             <Each of={warnings()} key={w=>w}>{warning=><Text style={{fontSize:13,color:appTheme().colors.textSecondary}}>{warning()}</Text>}</Each>
           </View>

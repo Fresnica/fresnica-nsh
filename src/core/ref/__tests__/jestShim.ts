@@ -388,6 +388,10 @@ function wrapExpect(actual: any, negated = false) {
           const val = await actual;
           wrapExpect(val, negated).toBeUndefined();
         },
+        toBeDefined: async () => {
+          const val = await actual;
+          wrapExpect(val, negated).toBeDefined();
+        },
         toBeNull: async () => {
           const val = await actual;
           wrapExpect(val, negated).toBeNull();

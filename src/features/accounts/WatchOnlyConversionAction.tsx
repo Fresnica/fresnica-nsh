@@ -2,8 +2,8 @@ import { Text, View, cleanup, effect, lifecycle, signal } from "nsh";
 import { t } from "../../i18n";
 import {
   appTheme,
-  convertAccountToWatchOnly,
   network,
+  prepareConvertAccountToWatchOnly,
   protectionErrorText,
 } from "../../state/wallet";
 import { AppSwitchRow, BottomSheet, FieldInput, FresnicaButton } from "../../ui/components";
@@ -21,6 +21,7 @@ export function WatchOnlyConversionAction(props: WatchOnlyConversionActionProps)
   const busy = signal(false);
   const error = signal<string | null>(null);
   let activeController: AbortController | null = null;
+  let prepared: ReturnType<typeof prepareConvertAccountToWatchOnly> | null = null;
   let initialNetwork = network();
   let initialWalletKey = `${props.wallet.network}:${props.wallet.name}:${props.wallet.address}`;
 
@@ -29,6 +30,7 @@ export function WatchOnlyConversionAction(props: WatchOnlyConversionActionProps)
       activeController.abort();
       activeController = null;
     }
+    prepared = null;
     open.set(false);
     backupAck.set(false);
     passcode.set("");
@@ -53,23 +55,30 @@ export function WatchOnlyConversionAction(props: WatchOnlyConversionActionProps)
   });
 
   const begin = () => {
+    error.set(null);
+    try {
+      // Bind exact account, slotId, scopeEpoch, and authGeneration BEFORE displaying confirmation sheet.
+      prepared = prepareConvertAccountToWatchOnly(props.wallet);
+    } catch (err) {
+      error.set(protectionErrorText(err));
+      return;
+    }
     initialNetwork = network();
     initialWalletKey = `${props.wallet.network}:${props.wallet.name}:${props.wallet.address}`;
     backupAck.set(false);
     passcode.set("");
-    error.set(null);
     open.set(true);
   };
 
   const confirm = async () => {
-    if (busy() || !backupAck() || !passcode()) return;
+    if (busy() || !backupAck() || !passcode() || !prepared) return;
+    const handle = prepared;
     error.set(null);
     busy.set(true);
     const controller = new AbortController();
     activeController = controller;
     try {
-      await convertAccountToWatchOnly({
-        target: props.wallet,
+      await handle.execute({
         passcode: passcode(),
         backupAcknowledged: backupAck(),
         signal: controller.signal,

@@ -23,6 +23,7 @@ export interface NshMutableAccountRepositoryDeps {
   readonly onWalletCommitted?: (wallet: WalletSummary, kind: "watch" | "create" | "upgrade") => void;
   readonly onDeleteAccount?: (accountId: string, wallet: WalletSummary) => void;
   readonly onRemoveUniqueAccountSigner?: (expected: WatchOnlySignerRemoval, wallet: WalletSummary) => void;
+  readonly consumeCommitProofJson?: () => string;
 }
 
 function accountIdentityKind(w: Pick<WalletSummary, "address">): AccountRecord["identityKind"] {
@@ -96,14 +97,16 @@ export function createNshMutableAccountRepository(deps: NshMutableAccountReposit
 
     createAccountWithSigner: ({ account, signer }) => {
       const net = deps.getNetwork();
+      const proofJson = deps.consumeCommitProofJson ? deps.consumeCommitProofJson() : "";
       const raw = deps.getBridge().commitStagedWalletProvision(
         net,
         signer.envelopeJson ?? "",
         account.address,
         account.label,
-        signer.backupState ?? "not-required",
+        signer.backupState ?? "",
         "",
         "",
+        proofJson,
       );
       const saved = JSON.parse(raw) as WalletSummary;
       deps.onWalletCommitted?.(saved, "create");
@@ -119,9 +122,10 @@ export function createNshMutableAccountRepository(deps: NshMutableAccountReposit
         signer.envelopeJson ?? "",
         target.address,
         "",
-        signer.backupState ?? "not-required",
+        signer.backupState ?? "",
         target.name,
         target.address,
+        "",
       );
       const saved = JSON.parse(raw) as WalletSummary;
       deps.onWalletCommitted?.(saved, "upgrade");

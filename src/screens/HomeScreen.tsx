@@ -1,3 +1,4 @@
+import { PendingBackupBadge } from "../core/ref/features/accounts/PendingBackupBadge";
 import { hasStructuredOfferReview, offerReviewRows } from "../core/offerReviewPresentation";
 import { Clipboard, Image, Scroll, Text, View, computed, signal } from "nsh";
 import { Button } from "nsh/base";
@@ -405,9 +406,12 @@ export function HomeScreen() {
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <AppIcon name="circleAlert" size={18} color={appTheme().colors.warning} />
                       <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
-                          {t("home.backupPendingTitle")}
-                        </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <Text style={{ fontSize: 14, fontWeight: "600", color: appTheme().colors.textPrimary }}>
+                            {t("home.backupPendingTitle")}
+                          </Text>
+                          <PendingBackupBadge />
+                        </View>
                         <Text style={{ fontSize: 12, color: appTheme().colors.textSecondary }}>
                           {t("home.backupPendingDesc")}
                         </Text>
