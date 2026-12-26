@@ -21,17 +21,29 @@ import type { SubmissionAccount, SubmissionJournalTransport } from "../core/subm
 import { decodeJournal, blockingSubmission, journalRow, type SubmissionJournalRow } from "../core/submission/journal";
 import type { LedgerObservation } from "../core/submission/startPostSubmitReadConvergence";
 import { assertNewProtectionPassphrase } from "../core/ref/newPassphrasePolicy";
-import { createProtectionMutex, DEFAULT_SECURITY_PREFERENCES, isAllowedAutoLockTimeoutSec, securityCodeError } from "../core/securityPolicy";
+import { isAllowedAutoLockTimeoutSec, securityCodeError } from "../core/securityPolicy";
+import {
+  createScreenCaptureController,
+  type ScreenCaptureWindowState,
+} from "./security/screenCapture";
+import {
+  createSessionSecurityController,
+  protectionErrorText,
+} from "./security/sessionSecurity";
+import {
+  createCredentialStoreController,
+  type LocalAuthLike,
+  type ReviewedBiometricAttempt,
+} from "./security/credentialStore";
 import { derivePathPaymentProtection, selectBestPathPaymentQuote } from "../core/ref/quotePolicy";
 import type { PathPaymentQuoteRequest, PathPaymentQuote } from "../core/ref/pathPaymentTypes";
 import type { StellarPaymentAsset } from "../core/ref/stellarTypes";
 import { activityRowsForScope, recordScopedSubmission, type ActivityScope, type ScopedSessionSubmission } from "../core/activityScope";
 import { FresnicaBridge, FresnicaQr } from "fresnica/native";
-import { clearSensitiveClipboard, copySensitiveText, getPrivacyShieldCapabilities, setScreenCaptureProtected } from "nsh-privacy-shield";
+import { clearSensitiveClipboard, copySensitiveText } from "nsh-privacy-shield";
 import { prefersActivityFexShortcut } from "../core/ref/generalPreferences";
 import { LocalAuth } from "nsh-biometrics";
-import { SecureStorage } from "nsh-secure-storage";
-import { rustBackend } from "nsh-secure-storage/rust";
+
 import { locale, t, type LocaleId } from "../i18n";
 import { appThemeOf, toNshTheme, type ThemeAccentId } from "../ui/theme";
 import {
@@ -52,14 +64,6 @@ import {
   projectNativeBalanceBreakdown,
   type NativeBalanceBreakdown,
 } from "../core/nativeBalanceBreakdown";
-import {
-  completeVerifiedSessionUnlock,
-  createSessionLockState,
-  markSessionLocked,
-  recordSessionBackground,
-  resumeSession,
-  type SessionLockState,
-} from "../core/sessionLockState";
 import { logEvent } from "./logger";
 import { activeTab, dappsStack, homeStack, settingsStack, resetAllStacks, activeDappUrl, addAssetSheetOpen } from "./navigation";
 
@@ -137,67 +141,126 @@ export function getBridge(): FresnicaBridge {
 
 const localAuth = new LocalAuth();
 const reviewedLocalAuth = new LocalAuth();
-type LocalAuthLike = Pick<LocalAuth, "isDeviceSupported" | "canCheckBiometrics" | "authenticate" | "stopAuthentication">;
-type SecureStoreLike = Pick<SecureStorage, "read" | "write" | "delete" | "containsKey">;
 let _localAuthOverride: LocalAuthLike | null = null;
-let _secureStoreOverride: SecureStoreLike | null = null;
-let _screenCaptureOverride: ((enabled: boolean) => boolean) | null = null;
-let _privacyCapsOverride: ReturnType<typeof getPrivacyShieldCapabilities> | null = null;
 let _prefsWriterOverride: ((payload: string) => void) | null = null;
 
 function activeLocalAuth(): LocalAuthLike {
   return _localAuthOverride ?? localAuth;
 }
-function readPrivacyShieldCaps() {
-  return _privacyCapsOverride ?? getPrivacyShieldCapabilities();
-}
-function applyNativeScreenCapture(enabled: boolean): boolean {
-  if (_screenCaptureOverride) return _screenCaptureOverride(enabled) === true;
-  return setScreenCaptureProtected(enabled) === true;
+function activeReviewedLocalAuth(): LocalAuthLike {
+  return _localAuthOverride ?? reviewedLocalAuth;
 }
 
-export function setSecureStoreForTest(store: SecureStoreLike | null): void {
-  _secureStoreOverride = store;
-}
 export function setLocalAuthForTest(auth: LocalAuthLike | null): void {
   _localAuthOverride = auth;
-}
-export function setScreenCaptureNativeAdapterForTest(
-  fn: ((enabled: boolean) => boolean) | null,
-  caps?: ReturnType<typeof getPrivacyShieldCapabilities> | null,
-): void {
-  _screenCaptureOverride = fn;
-  if (caps !== undefined) {
-    _privacyCapsOverride = caps;
-    privacyShieldCaps.set(readPrivacyShieldCaps());
-  }
 }
 export function setPrefsWriterForTest(fn: ((payload: string) => void) | null): void {
   _prefsWriterOverride = fn;
 }
 
-let _secureStore: SecureStorage | null = null;
-function getSecureStore(): SecureStoreLike {
-  if (_secureStoreOverride) return _secureStoreOverride;
-  if (!_secureStore) {
-    _secureStore = getBridge().persistent
-      ? new SecureStorage({ backend: rustBackend })
-      : SecureStorage.memory();
-  }
-  return _secureStore;
-}
+const screenCapture = createScreenCaptureController({
+  getDeveloperMode: () => developerMode(),
+  savePrefsStrict: () => savePrefsStrict(),
+  setErrorBanner: (msg) => errorBanner.set(msg),
+});
 
-function sysAuthKeyName(walletName: string): string {
-  return `fresnica:sysauth:v2:${walletName}`;
-}
+const sessionSecurity = createSessionSecurityController({
+  getBridge,
+  getOpenBridge: () => _bridge,
+  getLocalAuth: activeLocalAuth,
+  getWallets: () => wallets(),
+  getNetwork: () => network(),
+  getSelectedWallet: () => selectedWallet(),
+  getLifecycle: () => lifecycle(),
+  savePrefsStrict: () => savePrefsStrict(),
+  setErrorBanner: (msg) => errorBanner.set(msg),
+  logEvent,
+  onBeforeLock: () => {
+    retirePreparedAuthority();
+    scopeEpoch += 1;
+    retireLedgerReads();
+    discardBackupScreen();
+    dappGrants.set([]);
+  },
+  onUnlocked: () => reloadDappGrants(),
+  onLockStateChanged: () => queueMicrotask(syncLedgerReadLifecycle),
+  onAppBackground: () => {
+    retirePreparedAuthority();
+    retireLedgerReads();
+    discardBackupScreen();
+    clearSensitiveClipboardNow();
+  },
+  onBeforeResume: () => {
+    screenCapture.syncScreenCaptureWindowState();
+  },
+});
 
-function sysAuthReceiptName(walletName: string): string {
-  return `fresnica:sysauth-receipt:v1:${walletName}`;
-}
+const credentialStore = createCredentialStoreController({
+  getBridge,
+  getLocalAuth: activeLocalAuth,
+  getReviewedLocalAuth: activeReviewedLocalAuth,
+  getNetwork: () => network(),
+  getWallets: () => wallets(),
+  getSelectedWallet: () => selectedWallet(),
+  getAppLocked: () => appLocked(),
+  getLifecycle: () => lifecycle(),
+  getScopeEpoch: () => scopeEpoch,
+  requiresExistingAppPassphrase: () => sessionSecurity.requiresExistingAppPassphrase(),
+  protectedSignerVerificationIdentity: () => sessionSecurity.protectedSignerVerificationIdentity(),
+  writePrefsStrict: () => writePrefsStrict(),
+  setStatusBanner: (msg) => statusBanner.set(msg),
+  logEvent,
+});
 
-function legacySysAuthKeyName(net: NetworkId, walletName: string): string {
-  return `fresnica:sysauth:${net}:${walletName}`;
-}
+export type { ScreenCaptureWindowState };
+export { protectionErrorText };
+export const {
+  screenCaptureProtectionEnabled,
+  screenCaptureWindowState,
+  screenCaptureProtectionApplied,
+  privacyShieldCaps,
+  syncScreenCaptureWindowState,
+  setScreenCaptureProtection,
+  setScreenCaptureNativeAdapterForTest,
+} = screenCapture;
+export const {
+  appLockEnabled,
+  biometricAppUnlockEnabled,
+  autoLockTimeoutSec,
+  appLocked,
+  sessionLocked,
+  requiresExistingAppPassphrase,
+  protectedSignerVerificationIdentity,
+  canLockSession,
+  recordAppBackground,
+  resumeAppFromBackground,
+  shouldAutoLockOnResume,
+  setAppLockEnabled,
+  setAutoLockTimeoutSec,
+  setBiometricAppUnlockEnabled,
+  lockAppNow,
+  unlockAppWithPasscode,
+  unlockAppWithLegacyPasscodes,
+  unlockAppWithBiometrics,
+  stopSessionBiometrics,
+} = sessionSecurity;
+export const {
+  biometricTxSigningEnabled,
+  biometricsAvailable,
+  biometricEnrolledNames,
+  pendingBiometricRevocations,
+  setSecureStoreForTest,
+  refreshBiometricsCapability,
+  refreshBiometricEnrollments,
+  isWalletBiometricEnrolled,
+  canUseBiometricTxSigning,
+  isBiometricTxSigningUnavailable,
+  enrollWalletBiometrics,
+  revokeWalletBiometrics,
+  reconcilePendingBiometricRevocations,
+  setBiometricTxSigningEnabled,
+} = credentialStore;
+const withBiometricUnlockKey = credentialStore.withBiometricUnlockKey;
 
 const PREFS_KEY = "fresnica:prefs:v4";
 
@@ -208,11 +271,6 @@ export const accentTheme = signal<ThemeAccentId>("emerald");
 export const discreetMode = signal<boolean>(false);
 export const developerMode = signal<boolean>(false);
 export const mainnetWriteEnabled = signal<boolean>(true);
-export const appLockEnabled = signal<boolean>(false);
-export const biometricAppUnlockEnabled = signal<boolean>(true);
-export const appLocked = signal<boolean>(false);
-export const biometricsAvailable = signal<boolean>(false);
-export const biometricEnrolledNames = signal<string[]>([]);
 export const appTheme = computed(() => appThemeOf(themeMode(), accentTheme()));
 
 export const networkConfig = signal<NetworkConfigInfo | null>(null);
@@ -328,7 +386,7 @@ export const freshXlmQuote = computed<XlmQuote | null>(() => {
   return isQuoteFresh(q, fiatCurrency()) ? q : null;
 });
 
-export const biometricTxSigningEnabled = signal<boolean>(DEFAULT_SECURITY_PREFERENCES.biometricTransactionSigning);
+
 export const remoteDappIconsEnabled = signal<boolean>(true);
 export const externalTokenImagesEnabled = signal<boolean>(true);
 export const externalAccountAvatarsEnabled = signal<boolean>(false);
@@ -339,85 +397,7 @@ const favoriteDappsByNetwork=signal<DappFavorites>(emptyDappFavorites());
 export const favoriteDappEntries=computed(()=>favoriteDappsByNetwork()[network()]);
 export const favoriteDappUrls=computed(()=>favoriteDappEntries().map(row=>row.launchUrl));
 export const activityFexShortcut = signal<boolean | undefined>(undefined);
-export type ScreenCaptureWindowState = "protected" | "unprotected" | "unknown";
-export const screenCaptureProtectionEnabled = signal<boolean>(true);
-export const screenCaptureWindowState = signal<ScreenCaptureWindowState>("unknown");
-export const screenCaptureProtectionApplied = computed<boolean>(() => screenCaptureWindowState() === "protected");
-let pendingRevocationOpSeq = 0;
-let pendingRevocationOps = new Map<string, number>();
-export const pendingBiometricRevocations = signal<string[]>([]);
-function syncPendingRevocationsSignal(): void {
-  pendingBiometricRevocations.set(Array.from(pendingRevocationOps.keys()));
-}
-function loadPersistedPendingRevocations(names: readonly string[]): void {
-  pendingRevocationOps = new Map();
-  for (const name of names) {
-    if (typeof name === "string" && name.length > 0 && !pendingRevocationOps.has(name)) {
-      pendingRevocationOps.set(name, ++pendingRevocationOpSeq);
-    }
-  }
-  syncPendingRevocationsSignal();
-}
-function stagePendingRevocations(
-  targets: readonly string[],
-  extraStateCommit?: () => void,
-  extraStateRollback?: () => void,
-): Map<string, number> {
-  const clean = Array.from(new Set(targets.filter((n) => n.length > 0)));
-  const prevEntries = new Map<string, number | undefined>();
-  const staged = new Map<string, number>();
-  for (const name of clean) {
-    prevEntries.set(name, pendingRevocationOps.get(name));
-    const opId = ++pendingRevocationOpSeq;
-    pendingRevocationOps.set(name, opId);
-    staged.set(name, opId);
-  }
-  extraStateCommit?.();
-  syncPendingRevocationsSignal();
-  try {
-    writePrefsStrict();
-  } catch (err) {
-    extraStateRollback?.();
-    for (const [name, opId] of staged) {
-      if (pendingRevocationOps.get(name) === opId) {
-        const prev = prevEntries.get(name);
-        if (prev === undefined) pendingRevocationOps.delete(name);
-        else pendingRevocationOps.set(name, prev);
-      }
-    }
-    syncPendingRevocationsSignal();
-    throw err;
-  }
-  return staged;
-}
-function commitClearedRevocations(
-  ownedTokens: ReadonlyMap<string, number>,
-  extraStateCommit?: () => void,
-  extraStateRollback?: () => void,
-): void {
-  const removed: Array<[string, number]> = [];
-  for (const [name, opId] of ownedTokens) {
-    if (pendingRevocationOps.get(name) === opId) {
-      pendingRevocationOps.delete(name);
-      removed.push([name, opId]);
-    }
-  }
-  extraStateCommit?.();
-  syncPendingRevocationsSignal();
-  try {
-    writePrefsStrict();
-  } catch (err) {
-    extraStateRollback?.();
-    for (const [name, opId] of removed) {
-      if (!pendingRevocationOps.has(name)) {
-        pendingRevocationOps.set(name, opId);
-      }
-    }
-    syncPendingRevocationsSignal();
-    throw err;
-  }
-}
-export const privacyShieldCaps = signal(getPrivacyShieldCapabilities());
+
 export const showFexTab = computed(() => Boolean(selectedWallet()) && prefersActivityFexShortcut(locale(), activityFexShortcut()));
 
 /** Only expose network badges when Developer Mode is enabled or actively on Testnet. */
@@ -507,11 +487,9 @@ export const homeAssetFilters = signal<HomeAssetFilters>(defaultHomeAssetFilters
 const recentDappsByNetwork=signal<DappRecents>(emptyDappRecents());
 export const recentDappUrls=computed(()=>recentDappsByNetwork()[network()]);
 export const recentDappUnavailable=signal(false);
-export const autoLockTimeoutSec = signal<number>(30);
 export const deferredBackupWalletNames = signal<string[]>([]);
 let scopeEpoch = 0;
 export const walletSigningEpoch = () => scopeEpoch;
-let lockState: SessionLockState = { status: "unlocked" };
 
 // One ledger-read owner for all routes. The scope includes the public account
 // address, local name, network and selected node; it is not a screen-local key.
@@ -636,31 +614,7 @@ async function scopedLedgerRead<T>(resource:string,fn:(scope:LedgerScope)=>Promi
 }
 
 
-function syncLockState(next: SessionLockState): void {
-  lockState = next;
-  const locked = next.status === "locked";
-  if (appLocked() !== locked) {
-    if (locked) { retirePreparedAuthority();scopeEpoch++;retireLedgerReads();discardBackupScreen();dappGrants.set([]); }
-    appLocked.set(locked);
-    if (_bridge) {
-      try {
-        if (locked) {
-          _bridge.setAppLockEnabled(true);
-          _bridge.lockSession();
-        } else {
-          _bridge.unlockSessionWithBiometrics();
-        }
-      } catch {
-        // Ignore if bridge not yet opened during early boot
-      }
-    }
-    if(!locked)reloadDappGrants();
-    queueMicrotask(syncLedgerReadLifecycle);
-  }
-}
 
-/** Reactive alias exposing the app/Rust session-lock state. */
-export const sessionLocked = appLocked;
 
 // Expiry and ownership checks live with the platform clipboard.
 export function copySecretWithAutoClear(text: string): void {
@@ -671,41 +625,6 @@ export function clearSensitiveClipboardNow(): void {
   clearSensitiveClipboard();
 }
 
-function currentLockPolicy() {
-  return {
-    enabled: appLockEnabled() && wallets().some((w) => w.protected),
-    backgroundTimeoutMs: Math.max(0, autoLockTimeoutSec()) * 1000,
-  };
-}
-
-export function recordAppBackground(atMs: number = Date.now()): void {
-  retirePreparedAuthority();
-  retireLedgerReads();
-  discardBackupScreen();
-  clearSensitiveClipboardNow();
-  syncLockState(recordSessionBackground(lockState, atMs));
-}
-
-export function resumeAppFromBackground(atMs: number = Date.now()): void {
-  syncScreenCaptureWindowState();
-  if (lockState.status === "locked" || lockState.backgroundedAt === undefined) return;
-  const prevStatus = lockState.status;
-  const next = resumeSession(lockState, currentLockPolicy(), atMs);
-  syncLockState(next);
-  if (prevStatus === "unlocked" && next.status === "locked") {
-    logEvent("security", `App auto-locked after ${autoLockTimeoutSec()}s in background`);
-  }
-}
-
-/** Pure helper delegating to official `ref-mobile` `sessionLockState` reducer. */
-export function shouldAutoLockOnResume(
-  backgroundedAtMs: number | null,
-  nowMs: number = Date.now(),
-): boolean {
-  if (backgroundedAtMs === null) return false;
-  const started = recordSessionBackground({ status: "unlocked" }, backgroundedAtMs);
-  return resumeSession(started, currentLockPolicy(), nowMs).status === "locked";
-}
 
 export function formatDisplayAmount(raw: string | number, _maxDecimals = 7): string {
   return formatHomeAmount(raw, useSystemSeparators());
@@ -741,13 +660,6 @@ function discardBackupScreen(): void {
   backupScreenEpoch.set(backupScreenEpoch() + 1);
 }
 
-export function canUseBiometricTxSigning(walletName?: string): boolean {
-  const target = walletName ?? selectedWallet()?.name;
-  if (!target) return false;
-  if (!biometricTxSigningEnabled()) return false;
-  if (pendingBiometricRevocations().includes(target)) return false;
-  return isWalletBiometricEnrolled(target);
-}
 
 export function isWalletBackupDeferred(walletName?: string): boolean {
   const target = walletName ?? selectedWallet()?.name;
@@ -837,24 +749,6 @@ function writePrefsStrict(): void {
 }
 async function savePrefsStrict(): Promise<void> {
   writePrefsStrict();
-}
-export function syncScreenCaptureWindowState(
-  required = !developerMode() || screenCaptureProtectionEnabled(),
-): boolean {
-  const caps = readPrivacyShieldCaps();
-  privacyShieldCaps.set(caps);
-  if (!caps.screenCaptureSupported) {
-    screenCaptureWindowState.set("unknown");
-    return false;
-  }
-  const confirmed = applyNativeScreenCapture(required);
-  if (confirmed) {
-    screenCaptureWindowState.set(required ? "protected" : "unprotected");
-    return true;
-  }
-  // Never retain stale "protected" or guess window flags after any unconfirmed response.
-  screenCaptureWindowState.set("unknown");
-  return false;
 }
 
 export function refreshNetworkNodes(): void {
@@ -1211,9 +1105,9 @@ export async function bootstrapWallet(): Promise<void> {
         );
       }
       if (Array.isArray(parsed.pendingBiometricRevocations)) {
-        loadPersistedPendingRevocations(parsed.pendingBiometricRevocations);
+        credentialStore.loadPersistedPendingRevocations(parsed.pendingBiometricRevocations);
       } else {
-        loadPersistedPendingRevocations([]);
+        credentialStore.loadPersistedPendingRevocations([]);
       }
     }
   } catch {
@@ -1224,470 +1118,13 @@ export async function bootstrapWallet(): Promise<void> {
   refreshNetworkConfig();
   contacts.set(JSON.parse(b.listContacts()) as ContactRecord[]);
   reloadWalletScopedState();
-  syncLockState(createSessionLockState(currentLockPolicy()));
+  sessionSecurity.initLockStateForBoot();
   if(startupGeneration!==ledgerBootstrapGeneration)return;
   ledgerReady=true;
   void refreshBiometricsCapability();
   void reconcilePendingBiometricRevocations().catch(() => undefined).finally(() => refreshBiometricEnrollments());
   syncLedgerReadLifecycle();
   logEvent("boot", `Initialized ${network()} (persistent=${b.persistent})`);
-}
-
-export async function refreshBiometricsCapability(): Promise<void> {
-  try {
-    const supported = await localAuth.isDeviceSupported();
-    biometricsAvailable.set(supported);
-  } catch {
-    biometricsAvailable.set(false);
-  }
-}
-
-export async function refreshBiometricEnrollments(): Promise<void> {
-  const net = network();
-  const list = wallets();
-  const enrolled: string[] = [];
-  for (const w of list) {
-    if (!w.protected) continue;
-    try {
-      const store = getSecureStore();
-      const expected = getBridge().systemAuthSlotId(net, w.name);
-      const receipt = await store.read({ key: sysAuthReceiptName(w.name) });
-      // Legacy V2 entries have no receipt. Their envelope binding is checked
-      // after biometric authorization, never by releasing key material during
-      // a passive refresh. A known mismatched receipt is always invalid.
-      const valid = receipt === expected
-        ? await store.containsKey({ key: sysAuthKeyName(w.name) })
-        : (!receipt || receipt === `legacy-slot:${expected}`) && ((await store.containsKey({ key: sysAuthKeyName(w.name) })) ||
-          (await store.containsKey({ key: legacySysAuthKeyName(net, w.name) })) ||
-          (await store.containsKey({ key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name) })));
-      if (valid) enrolled.push(w.name);
-    } catch {
-      // Ignore secure storage unavailability in restricted contexts
-    }
-  }
-  if (network() === net && wallets() === list) biometricEnrolledNames.set(enrolled);
-}
-
-const protectionMutex = createProtectionMutex();
-
-async function deleteAndVerifyTargetKeys(target: string): Promise<boolean> {
-  const store = getSecureStore();
-  const keys = [
-    sysAuthReceiptName(target),
-    sysAuthKeyName(target),
-    legacySysAuthKeyName("testnet", target),
-    legacySysAuthKeyName("mainnet", target),
-  ];
-  let allGone = true;
-  for (const key of keys) {
-    try {
-      if (await store.containsKey({ key })) {
-        await store.delete({ key });
-      }
-      if (await store.containsKey({ key })) {
-        allGone = false;
-      }
-    } catch {
-      allGone = false;
-    }
-  }
-  return allGone;
-}
-
-async function enrollTargetsDurable(
-  targets: readonly WalletSummary[],
-  passcode: string,
-): Promise<void> {
-  const names = targets.map((w) => w.name);
-  const prevEnabled = biometricTxSigningEnabled();
-  // Write-ahead durable tentative intent BEFORE writing any SecureStorage key.
-  // Each target receives a monotonic opId; commit/rollback ONLY touches its own opIds.
-  const staged = stagePendingRevocations(names);
-
-  const store = getSecureStore();
-  const net = network();
-  const bridge = getBridge();
-  const written: string[] = [];
-  const compensate = async () => {
-    const clearedTokens = new Map<string, number>();
-    for (const name of written) {
-      const opId = staged.get(name);
-      if (opId !== undefined && (await deleteAndVerifyTargetKeys(name))) {
-        clearedTokens.set(name, opId);
-      }
-    }
-    if (clearedTokens.size > 0) {
-      try { commitClearedRevocations(clearedTokens); } catch { /* durable pending stays on disk */ }
-    }
-    await refreshBiometricEnrollments();
-  };
-
-  try {
-    for (const w of targets) {
-      const raw = bridge.prepareSystemAuthKey(net, w.name, passcode);
-      written.push(w.name);
-      await store.write({ key: sysAuthKeyName(w.name), value: raw });
-      await store.write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
-    }
-  } catch (err) {
-    await compensate();
-    throw err;
-  }
-
-  // If any target's opId was superseded concurrently (e.g., detached/removed/revoked mid-enroll),
-  // abort commit and compensate written credentials without clobbering the newer intent.
-  for (const [name, opId] of staged) {
-    if (pendingRevocationOps.get(name) !== opId) {
-      await compensate();
-      throw securityCodeError("authorization-context-changed");
-    }
-  }
-
-  try {
-    commitClearedRevocations(
-      staged,
-      () => biometricTxSigningEnabled.set(true),
-      () => biometricTxSigningEnabled.set(prevEnabled),
-    );
-  } catch (err) {
-    await compensate();
-    throw err;
-  }
-  await refreshBiometricEnrollments();
-}
-
-async function revokeTargetsDurableUnlocked(targets: readonly string[]): Promise<void> {
-  const cleanTargets = Array.from(new Set(targets.filter((n) => n.length > 0)));
-  if (!cleanTargets.length) return;
-  // Write-ahead durable revocation intent with per-target opIds BEFORE touching SecureStorage.
-  const staged = stagePendingRevocations(cleanTargets);
-
-  const confirmedTokens = new Map<string, number>();
-  const failed: string[] = [];
-  for (const [name, opId] of staged) {
-    if (await deleteAndVerifyTargetKeys(name)) {
-      confirmedTokens.set(name, opId);
-      logEvent("security", `Revoked system_auth key for ${name}`);
-    } else {
-      failed.push(name);
-    }
-  }
-
-  try {
-    // Commit ONLY our confirmed opIds; concurrent intents for other wallets (or newer opIds
-    // for the same wallet) remain untouched in pendingRevocationOps and disk prefs.
-    commitClearedRevocations(confirmedTokens);
-  } catch (err) {
-    await refreshBiometricEnrollments();
-    throw err;
-  }
-  await refreshBiometricEnrollments();
-  if (failed.length > 0) {
-    throw securityCodeError("system-auth-revoke-failed");
-  }
-}
-
-export async function enrollWalletBiometrics(passcode: string): Promise<void> {
-  return protectionMutex.runRegister(async () => {
-    const w = selectedWallet();
-    if (!w) throw new Error(t("wallet.errNoWallet"));
-    await enrollTargetsDurable([w], passcode);
-    statusBanner.set(t("wallet.statusBioEnabled", { name: w.name }));
-    logEvent("security", `Enrolled system_auth key in SecureStorage for ${w.name}`);
-  });
-}
-
-async function revokeWalletBiometricsUnlocked(target: string): Promise<void> {
-  await revokeTargetsDurableUnlocked([target]);
-}
-
-export async function revokeWalletBiometrics(walletName?: string): Promise<void> {
-  const target = walletName ?? selectedWallet()?.name;
-  if (!target) return;
-  return protectionMutex.runRegister(async () => {
-    await revokeTargetsDurableUnlocked([target]);
-  });
-}
-
-export async function reconcilePendingBiometricRevocations(): Promise<string[]> {
-  if (pendingRevocationOps.size === 0) return [];
-  return protectionMutex.runRegister(async () => {
-    const snapshot = new Map(pendingRevocationOps);
-    if (snapshot.size === 0) return [];
-    const confirmedTokens = new Map<string, number>();
-    for (const [name, opId] of snapshot) {
-      if (await deleteAndVerifyTargetKeys(name)) {
-        confirmedTokens.set(name, opId);
-        logEvent("security", `Reconciled system_auth revocation for ${name}`);
-      }
-    }
-    try {
-      // Only remove opIds that we confirmed AND that were not superseded during deletion.
-      commitClearedRevocations(confirmedTokens);
-    } catch (err) {
-      await refreshBiometricEnrollments();
-      throw err;
-    }
-    await refreshBiometricEnrollments();
-    return pendingBiometricRevocations();
-  });
-}
-
-export function isWalletBiometricEnrolled(walletName?: string): boolean {
-  const target = walletName ?? selectedWallet()?.name;
-  if (!target) return false;
-  return biometricEnrolledNames().includes(target);
-}
-
-export function isBiometricTxSigningUnavailable(): boolean {
-  if (!biometricTxSigningEnabled() || !requiresExistingAppPassphrase()) return false;
-  if (pendingBiometricRevocations().length > 0) return true;
-  const enrolled = biometricEnrolledNames();
-  return wallets().some((w) => w.protected && !enrolled.includes(w.name));
-}
-
-export function canLockSession(): boolean {
-  return appLockEnabled() && requiresExistingAppPassphrase();
-}
-
-export function protectedSignerVerificationIdentity(): string {
-  return wallets()
-    .filter(w => w.protected)
-    .map(w => `${w.name}:${w.address}`)
-    .sort()
-    .join("|");
-}
-
-export function stopSessionBiometrics(): void {
-  void activeLocalAuth().stopAuthentication().catch(() => undefined);
-}
-
-export async function unlockAppWithBiometrics(
-  isCurrent: () => boolean,
-): Promise<"unlocked" | "unavailable" | "dismissed"> {
-  if (!isCurrent()) return "dismissed";
-  if (!biometricAppUnlockEnabled() || !(await activeLocalAuth().canCheckBiometrics())) return "unavailable";
-  if (!isCurrent() || lifecycle() !== "active") return "dismissed";
-  const ok = await activeLocalAuth().authenticate({
-    localizedReason: t("wallet.bioUnlock"),
-    options: {
-      biometricOnly: true,
-      biometricStrength: "strong",
-      cancelTitle: t("common.cancel"),
-      negativeButton: t("common.cancel"),
-    },
-  });
-  if (!ok || !isCurrent()) return "dismissed";
-  syncLockState(completeVerifiedSessionUnlock());
-  logEvent("security", "Unlocked app via system biometrics");
-  return "unlocked";
-}
-
-let bioUnlockSettingBusy = false;
-export async function setBiometricAppUnlockEnabled(next: boolean): Promise<void> {
-  if (bioUnlockSettingBusy) throw securityCodeError("security-setting-busy");
-  if (appLocked() || lifecycle() !== "active") throw securityCodeError("security-setting-retired");
-  bioUnlockSettingBusy = true;
-  const prev = biometricAppUnlockEnabled();
-  try {
-    if (next && !prev) {
-      if (!(await activeLocalAuth().canCheckBiometrics())) {
-        throw securityCodeError("session-auth-unavailable");
-      }
-      const ok = await activeLocalAuth().authenticate({
-        localizedReason: t("security.settings.biometric"),
-        options: {
-          biometricOnly: true,
-          biometricStrength: "strong",
-          cancelTitle: t("common.cancel"),
-          negativeButton: t("common.cancel"),
-        },
-      });
-      if (!ok) {
-        throw securityCodeError("session-auth-cancelled");
-      }
-      if (appLocked() || lifecycle() !== "active") {
-        throw securityCodeError("security-setting-retired");
-      }
-    }
-    biometricAppUnlockEnabled.set(next);
-    try {
-      await savePrefsStrict();
-    } catch (err) {
-      biometricAppUnlockEnabled.set(prev);
-      throw err;
-    }
-  } finally {
-    bioUnlockSettingBusy = false;
-  }
-}
-
-export async function setBiometricTxSigningEnabled(next: boolean, passcode?: string): Promise<void> {
-  if (appLocked() || lifecycle() !== "active") {
-    throw securityCodeError("security-setting-retired");
-  }
-  const needsPass = requiresExistingAppPassphrase();
-  if (next && !needsPass) {
-    throw securityCodeError("protected-signer-required");
-  }
-  const beforeIdentity = protectedSignerVerificationIdentity();
-  if (needsPass) {
-    if (!passcode || !getBridge().verifyAppPassphrase(passcode)) {
-      throw securityCodeError("invalid-passcode");
-    }
-    if (appLocked() || lifecycle() !== "active") {
-      throw securityCodeError("security-setting-retired");
-    }
-    if (protectedSignerVerificationIdentity() !== beforeIdentity) {
-      throw securityCodeError("authorization-context-changed");
-    }
-  }
-  if (next) {
-    if (!(await activeLocalAuth().canCheckBiometrics())) {
-      throw securityCodeError("session-auth-unavailable");
-    }
-    const ok = await activeLocalAuth().authenticate({
-      localizedReason: t("settings.bioTxSigning"),
-      options: {
-        biometricOnly: true,
-        biometricStrength: "strong",
-        sensitiveTransaction: true,
-        cancelTitle: t("common.cancel"),
-        negativeButton: t("common.cancel"),
-      },
-    });
-    if (!ok) {
-      throw securityCodeError("user-cancel");
-    }
-    if (appLocked() || lifecycle() !== "active") {
-      throw securityCodeError("security-setting-retired");
-    }
-    if (protectedSignerVerificationIdentity() !== beforeIdentity) {
-      throw securityCodeError("authorization-context-changed");
-    }
-    const protectedList = wallets().filter(w => w.protected);
-    if (!protectedList.length || !passcode) {
-      throw securityCodeError("protected-signer-required");
-    }
-    await protectionMutex.runRegister(async () => {
-      await enrollTargetsDurable(protectedList, passcode);
-    });
-    logEvent("security", `Biometric tx signing -> true (${protectedList.length} signers enrolled)`);
-    return;
-  }
-
-  // Disable path: atomically persist feature-off + durable pending revocations FIRST,
-  // then execute verified deletion + durable clear through reconcilePendingBiometricRevocations().
-  const targets = Array.from(
-    new Set([
-      ...wallets().filter((w) => w.protected).map((w) => w.name),
-      ...biometricEnrolledNames(),
-      ...pendingBiometricRevocations(),
-    ]),
-  );
-  const prevEnabled = biometricTxSigningEnabled();
-  stagePendingRevocations(
-    targets,
-    () => biometricTxSigningEnabled.set(false),
-    () => biometricTxSigningEnabled.set(prevEnabled),
-  );
-
-  const remaining = await reconcilePendingBiometricRevocations();
-  if (remaining.length > 0) {
-    logEvent("security", `Biometric tx signing disabled; pending revocation remains for: ${remaining.join(", ")}`, "warn");
-    throw securityCodeError("system-auth-revoke-failed");
-  }
-  logEvent("security", "Biometric tx signing -> false (all credentials revoked and verified)");
-}
-
-interface ReviewedBiometricAttempt {
-  readonly signal: AbortSignal;
-  readonly isCurrent: () => boolean;
-}
-
-async function releaseBiometricUnlockKeyUnlocked(
-  reason: string,
-  reviewAttempt?: ReviewedBiometricAttempt,
-  strongBiometricsOnly = true,
-): Promise<{ walletName: string; unlockKeyB64: string }> {
-  const w = selectedWallet();
-  if (!w) throw new Error(t("wallet.errNoWallet"));
-  const net = network();
-  const epoch = scopeEpoch;
-  const ensureReviewCurrent = () => {
-    if (!canUseBiometricTxSigning(w.name)) {
-      throw new Error(t("wallet.errBioDisabled"));
-    }
-    if (epoch !== scopeEpoch || lifecycle() === "background" || appLocked() || network() !== net ||
-        selectedWallet()?.name !== w.name || selectedWallet()?.address !== w.address) {
-      throw new Error(t("wallet.errBioCancelled"));
-    }
-    if (reviewAttempt && (reviewAttempt.signal.aborted || !reviewAttempt.isCurrent())) {
-      throw new Error(t("wallet.errBioCancelled"));
-    }
-  };
-  ensureReviewCurrent();
-  const auth = _localAuthOverride ?? (reviewAttempt ? reviewedLocalAuth : localAuth);
-  const request = auth.authenticate({
-    localizedReason: reason,
-    options: reviewAttempt && strongBiometricsOnly
-      ? { biometricOnly: true, biometricStrength: "strong", sensitiveTransaction: true }
-      : { sensitiveTransaction: true },
-  });
-  const cancel = () => { void auth.stopAuthentication().catch(() => undefined); };
-  reviewAttempt?.signal.addEventListener("abort", cancel, { once: true });
-  let ok: boolean;
-  try {
-    ok = await request;
-  } finally {
-    reviewAttempt?.signal.removeEventListener("abort", cancel);
-  }
-  if (!ok) {
-    const error = new Error(t("wallet.errBioCancelled"));
-    if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_CANCELLED" });
-    throw error;
-  }
-  ensureReviewCurrent();
-  const store = getSecureStore();
-  let stored = await store.read({ key: sysAuthKeyName(w.name) });
-  if (!stored) {
-    stored = await store.read({ key: legacySysAuthKeyName(net, w.name) });
-  }
-  if (!stored) {
-    stored = await store.read({
-      key: legacySysAuthKeyName(net === "mainnet" ? "testnet" : "mainnet", w.name),
-    });
-  }
-  ensureReviewCurrent();
-  if (!stored) {
-    const error = new Error(t("wallet.errBioNotEnrolled"));
-    if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
-    throw error;
-  }
-  const { slotId, unlockKeyB64 } = JSON.parse(stored) as { slotId: string; unlockKeyB64: string };
-  if (slotId !== getBridge().systemAuthSlotId(net, w.name)) {
-    const error = new Error(t("wallet.errBioNotEnrolled"));
-    if (reviewAttempt) throw Object.assign(error, { code: "ERR_BIOMETRICS_NOT_ENROLLED" });
-    throw error;
-  }
-  // Only after user authorization and native envelope binding.
-  await store.write({ key: sysAuthKeyName(w.name), value: stored });
-  ensureReviewCurrent();
-  await store.write({ key: sysAuthReceiptName(w.name), value: slotId });
-  ensureReviewCurrent();
-  return { walletName: w.name, unlockKeyB64 };
-}
-
-async function withBiometricUnlockKey<T>(
-  reason: string,
-  operation: (ctx: { walletName: string; unlockKeyB64: string }) => Promise<T> | T,
-  reviewAttempt?: ReviewedBiometricAttempt,
-  strongBiometricsOnly = true,
-): Promise<T> {
-  return protectionMutex.runBiometricSign(async () => {
-    const ctx = await releaseBiometricUnlockKeyUnlocked(reason, reviewAttempt, strongBiometricsOnly);
-    return await operation(ctx);
-  });
 }
 
 export async function signSep53WithBiometrics(message: string, attempt: ReviewedBiometricAttempt): Promise<Sep53SignatureResult> {
@@ -1932,7 +1369,7 @@ export async function setDeveloperMode(next: boolean): Promise<void> {
   const prevDesired = screenCaptureProtectionEnabled();
   const prevRequired = !prevDev || prevDesired;
   if (!next) {
-    const caps = readPrivacyShieldCaps();
+    const caps = screenCapture.readCapabilities();
     privacyShieldCaps.set(caps);
     if (caps.screenCaptureSupported && !syncScreenCaptureWindowState(true)) {
       throw securityCodeError("screen-capture-protection-failed");
@@ -1945,7 +1382,7 @@ export async function setDeveloperMode(next: boolean): Promise<void> {
   } catch (err) {
     developerMode.set(prevDev);
     screenCaptureProtectionEnabled.set(prevDesired);
-    if (!next && readPrivacyShieldCaps().screenCaptureSupported) {
+    if (!next && screenCapture.readCapabilities().screenCaptureSupported) {
       // Never guess "protected" when rollback fails: syncScreenCaptureWindowState marks "unknown".
       syncScreenCaptureWindowState(prevRequired);
     }
@@ -2003,19 +1440,6 @@ export async function setHomeAssetFilters(patch: Partial<HomeAssetFilters>): Pro
   await savePrefs();
 }
 
-export async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
-  if (!isAllowedAutoLockTimeoutSec(seconds)) {
-    throw securityCodeError("invalid-security-preferences");
-  }
-  const prev = autoLockTimeoutSec();
-  autoLockTimeoutSec.set(seconds);
-  try {
-    await savePrefsStrict();
-  } catch (err) {
-    autoLockTimeoutSec.set(prev);
-    throw err;
-  }
-}
 
 // The original recent-history state machine owns validation, MRU ordering,
 // cap, and failure behavior. The prefs adapter rolls back a failed write.
@@ -2072,50 +1496,6 @@ export function setWalletHidden(name: string, hidden: boolean, target?: WalletTa
   return updated;
 }
 
-export async function setAppLockEnabled(next: boolean): Promise<void> {
-  const prev = appLockEnabled();
-  getBridge().setAppLockEnabled(next);
-  appLockEnabled.set(next);
-  try {
-    await savePrefsStrict();
-  } catch (err) {
-    appLockEnabled.set(prev);
-    try { getBridge().setAppLockEnabled(prev); } catch { /* best-effort rollback */ }
-    throw err;
-  }
-  if (!next) syncLockState(completeVerifiedSessionUnlock());
-  logEvent("security", `App Lock -> ${next}`);
-}
-
-export function lockAppNow(): void {
-  if (wallets().some((w) => w.protected)) {
-    syncLockState(markSessionLocked("manual"));
-    logEvent("security", "App locked manually");
-  } else {
-    errorBanner.set(t("wallet.errLockNoWallet"));
-  }
-}
-
-export function unlockAppWithPasscode(passcode: string): boolean {
-  try {
-    if (getBridge().unlockSessionWithPasscode(network(), selectedWallet()?.name ?? "", passcode)) {
-      syncLockState(completeVerifiedSessionUnlock());
-      logEvent("security", "Unlocked app with unified passphrase");
-      return true;
-    }
-  } catch { /* keep locked */ }
-  logEvent("security", "App unlock failed (invalid passphrase)", "warn");
-  return false;
-}
-export function unlockAppWithLegacyPasscodes(entries: readonly (readonly [string, string])[]): boolean {
-  try {
-    if (getBridge().unlockSessionWithLegacyPasscodes(JSON.stringify(entries))) {
-      syncLockState(completeVerifiedSessionUnlock());
-      return true;
-    }
-  } catch { /* keep locked */ }
-  return false;
-}
 
 export function setCustomEndpoints(horizonUrl: string, rpcUrl: string): NetworkConfigInfo {
   const before=ledgerScopeKey(currentLedgerScope());
@@ -2195,33 +1575,10 @@ export function addWatchOnlyWallet(addressInput: string, nameInput: string): boo
   }
 }
 
-export function requiresExistingAppPassphrase(): boolean {
-  return wallets().some(w => w.protected);
-}
 function assertProvisionPolicy(passcode: string, confirmation: string, risk: boolean): void {
   if (requiresExistingAppPassphrase()) return;
   assertNewProtectionPassphrase(passcode, risk);
   if (passcode !== confirmation) throw new Error(t("accounts.add.import.passphraseMismatch"));
-}
-export function protectionErrorText(error: unknown): string {
-  const message = String(error);
-  if (message.includes("app-passphrase-numeric-only")) return t("passphrase.policy.numeric-only");
-  if (message.includes("app-passphrase-predictable")) return t("passphrase.policy.predictable");
-  if (message.includes("app-passphrase-short-risk-required")) return t("passphrase.policy.shortRisk");
-  if (message.includes("app-passphrase-confirmation-mismatch") || message.includes("passphrase-confirmation-invalid"))
-    return t("accounts.add.import.passphraseMismatch");
-  if (message.includes("invalid-passcode")) return t("accounts.add.import.invalidPassphrase");
-  if (message.includes("developer-mode-required")) return t("wallet.errCaptureDevMode");
-  if (message.includes("screen-capture-protection-failed") || message.includes("system-auth-revoke-failed") ||
-      message.includes("security-setting-busy") || message.includes("security-setting-retired") ||
-      message.includes("authorization-context-changed") || message.includes("protected-signer-required"))
-    return t("security.settings.error");
-  if (message.includes("session-auth-unavailable") || message.includes("session-auth-cancelled") ||
-      message.includes("security-preferences-save-failed"))
-    return t("security.settings.preferenceError");
-  if (message.includes("protection-rotation-recovery-required")) return t("security.appPassphraseRecoveryRequired");
-  if (message.includes("protection-")) return t("recovery.changeError");
-  return error instanceof Error ? error.message : String(error);
 }
 
 export type NewMnemonicWordCount = "24" | "12";
@@ -2378,17 +1735,17 @@ export function attachWalletMnemonic(phrase: string, passcode: string, confirmat
 export function detachWalletSigner(passcode: string, target?: WalletTarget): WalletSummary {
   const w = managedWallet(target);
   if (!w) throw new Error(t("wallet.errNoWallet"));
-  const alreadyPending = pendingRevocationOps.has(w.name);
-  const stagedTokens = w.protected ? stagePendingRevocations([w.name]) : null;
-  const rollbackTokens = stagedTokens && !alreadyPending ? stagedTokens : null;
+  const stagedRevocation = w.protected
+    ? credentialStore.stageAccountMutationRevocation(w.name)
+    : null;
   let updated: WalletSummary;
   try {
     updated = JSON.parse(
       getBridge().detachWalletSigner(network(), w.name, passcode),
     ) as WalletSummary;
   } catch (err) {
-    if (rollbackTokens) {
-      try { commitClearedRevocations(rollbackTokens); } catch { /* leave durable pending intent if rollback fails */ }
+    if (stagedRevocation) {
+      credentialStore.rollbackAccountMutationRevocation(stagedRevocation);
     }
     throw err;
   }
@@ -2411,7 +1768,7 @@ async function changeProtection(
   current: string | readonly (readonly [string, string])[],
   next: string, confirmation: string, shortRiskAccepted: boolean,
 ): Promise<boolean> {
-  if (appLocked() || protectionMutex.isBusy() || protectionMutex.isAuthenticating()) {
+  if (appLocked() || credentialStore.isProtectionExclusiveBlocked()) {
     throw new Error(t("recovery.changeError"));
   }
   assertNewProtectionPassphrase(next, shortRiskAccepted);
@@ -2420,22 +1777,16 @@ async function changeProtection(
     throw new Error(t("recovery.changeError"));
   }
   const inventory = wallets().filter(w => w.protected);
-  const enrolled = inventory.filter(w => isWalletBiometricEnrolled(w.name));
+  const renewalLease = credentialStore.captureRotationRenewalLease(inventory);
   const net = network();
   const initialEpoch = scopeEpoch;
-  return protectionMutex.runExclusive(async () => {
+  return credentialStore.runProtectionExclusive(async () => {
     const bridge = getBridge();
     // Existing installs may have a biometric entry predating receipt metadata.
     // Record only the non-secret old slot before the native journal is committed.
     // A failed/cancelled rotation leaves the original slot intact; an interrupted
     // successful rotation makes the marker mismatch and requires re-enrollment.
-    const beforeStore = getSecureStore();
-    for (const w of enrolled) {
-      if (!await beforeStore.read({ key: sysAuthReceiptName(w.name) })) {
-        const oldSlot = bridge.systemAuthSlotId(net, w.name);
-        await beforeStore.write({ key: sysAuthReceiptName(w.name), value: `legacy-slot:${oldSlot}` });
-      }
-    }
+    await credentialStore.prepareLegacyReceiptsBeforeRotation(renewalLease, inventory, net);
     // The async storage step must not authorize a different session.
     if (network() !== net || scopeEpoch !== initialEpoch || lifecycle() !== "active" || appLocked() ||
         wallets().filter(w => w.protected).length !== inventory.length ||
@@ -2451,35 +1802,9 @@ async function changeProtection(
     const oldDraft = newWalletDraft()?.draftId;
     if (oldDraft) discardNewWalletDraft(oldDraft);
     const unchanged = (w: WalletSummary) => wallets().some(x => x.name === w.name && x.address === w.address && x.protected);
-    // Restore every enrolled signer only against its new envelope. Never
-    // leave old unlock keys advertised as usable if the renewal failed.
-    for (const w of enrolled) {
-      if (!unchanged(w)) continue;
-      let stagedRenew: Map<string, number> | null = null;
-      try {
-        stagedRenew = stagePendingRevocations([w.name]);
-        const raw = bridge.prepareSystemAuthKey(net, w.name, next);
-        const store = getSecureStore();
-        await store.write({ key: sysAuthKeyName(w.name), value: raw });
-        await store.write({ key: sysAuthReceiptName(w.name), value: JSON.parse(raw).slotId });
-        if (unchanged(w)) {
-          for (const old of ["testnet","mainnet"] as const) {
-            if (await store.containsKey({ key: legacySysAuthKeyName(old, w.name) })) {
-              await store.delete({ key: legacySysAuthKeyName(old, w.name) });
-            }
-          }
-          commitClearedRevocations(stagedRenew);
-        }
-      } catch {
-        if (stagedRenew) {
-          if (await deleteAndVerifyTargetKeys(w.name)) {
-            try { commitClearedRevocations(stagedRenew); } catch { /* durable pending stays on disk */ }
-          }
-        } else if (unchanged(w)) {
-          await revokeTargetsDurableUnlocked([w.name]).catch(() => undefined);
-        }
-      }
-    }
+    // Implicit renewal obeys the unified credentialLifecycle lease: explicit
+    // revocations and global disable ALWAYS dominate implicit renewal.
+    await credentialStore.renewEnrolledAfterRotation(renewalLease, inventory, net, next, unchanged);
     reloadWalletScopedState();
     await refreshBiometricEnrollments();
     statusBanner.set(t("security.appPassphraseChanged"));
@@ -2502,18 +1827,16 @@ export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "add
   const w = wallets().find((item) => item.name === expected.name && item.address === expected.address && item.network === network() && (!expected.network || expected.network === network()));
   if (!w) { errorBanner.set(t("accounts.delete.error")); return false; }
   errorBanner.set(null);
-  const alreadyPending = pendingRevocationOps.has(w.name);
-  let rollbackTokens: Map<string, number> | null = null;
+  let stagedRevocation: ReturnType<typeof credentialStore.stageAccountMutationRevocation> | null = null;
   try {
     const before=ledgerScopeKey(currentLedgerScope());
     if (w.protected) {
-      const staged = stagePendingRevocations([w.name]);
-      if (!alreadyPending) rollbackTokens = staged;
+      stagedRevocation = credentialStore.stageAccountMutationRevocation(w.name);
     }
     // Do not revoke authorization or discard reminders if native deletion is refused.
     if (!getBridge().removeWallet(network(), w.name, expected.address)) {
-      if (rollbackTokens) {
-        try { commitClearedRevocations(rollbackTokens); } catch { /* leave durable pending intent */ }
+      if (stagedRevocation) {
+        credentialStore.rollbackAccountMutationRevocation(stagedRevocation);
       }
       throw new Error(t("accounts.delete.error"));
     }
@@ -2536,8 +1859,8 @@ export function removeSelectedWallet(expected: Pick<WalletSummary, "name" | "add
     logEvent("wallet", `Removed wallet ${w.name}`);
     return true;
   } catch (err) {
-    if (rollbackTokens && wallets().some((x) => x.name === w.name && x.address === w.address)) {
-      try { commitClearedRevocations(rollbackTokens); } catch { /* preserve durable intent if rollback fails */ }
+    if (stagedRevocation && wallets().some((x) => x.name === w.name && x.address === w.address)) {
+      credentialStore.rollbackAccountMutationRevocation(stagedRevocation);
     }
     const code = String(err);
     errorBanner.set(t(code.includes("account-delete-requires-verified-backup") ? "accounts.backup.beforeDelete"
@@ -3657,35 +2980,6 @@ export async function clearRecentDappUrls(net:NetworkId=network()):Promise<void>
   mutateRecentDapp(net,owner=>owner.clear());
 }
 
-export async function setScreenCaptureProtection(enabled: boolean): Promise<void> {
-  if (!enabled && !developerMode()) {
-    errorBanner.set(t("wallet.errCaptureDevMode"));
-    throw securityCodeError("developer-mode-required");
-  }
-  const caps = readPrivacyShieldCaps();
-  privacyShieldCaps.set(caps);
-  const prevDesired = screenCaptureProtectionEnabled();
-  const prevRequired = !developerMode() || prevDesired;
-  const required = enabled || !developerMode();
-  if (caps.screenCaptureSupported && !syncScreenCaptureWindowState(required)) {
-    throw securityCodeError("screen-capture-protection-failed");
-  }
-  if (!enabled && !developerMode()) {
-    if (caps.screenCaptureSupported) syncScreenCaptureWindowState(true);
-    throw securityCodeError("developer-mode-required");
-  }
-  screenCaptureProtectionEnabled.set(enabled);
-  try {
-    await savePrefsStrict();
-  } catch (err) {
-    screenCaptureProtectionEnabled.set(prevDesired);
-    if (caps.screenCaptureSupported) {
-      // Never guess "protected" or "required" on rollback failure: syncScreenCaptureWindowState marks "unknown".
-      syncScreenCaptureWindowState(prevRequired);
-    }
-    throw err;
-  }
-}
 
 
 // ---------------------------------------------------------------------------

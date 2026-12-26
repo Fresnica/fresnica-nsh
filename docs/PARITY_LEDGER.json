@@ -2900,17 +2900,24 @@
         {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
-          "lines": "L41-L52",
+          "lines": "L40-L45",
           "symbols": [
             "authorize_provision"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2198-L2205",
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "lines": "L122-L127",
           "symbols": [
-            "requiresExistingAppPassphrase",
+            "requiresExistingAppPassphrase"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
+          "lines": "L1577-L1582",
+          "symbols": [
             "assertProvisionPolicy"
           ]
         }
@@ -2966,7 +2973,7 @@
         {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
-          "lines": "L31-L39",
+          "lines": "L30-L35",
           "symbols": [
             "verify_all"
           ]
@@ -2974,17 +2981,25 @@
         {
           "file": "ext/fresnica-native/src/bridge.rs",
           "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L4789-L4796",
+          "lines": "L4789-L4794",
           "symbols": [
             "verify_app_passphrase"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1525-L1550",
+          "file": "src/state/security/credentialStore.ts",
+          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
+          "lines": "L303-L333",
           "symbols": [
             "setBiometricTxSigningEnabled",
+            "matchesAuthSnapshot"
+          ]
+        },
+        {
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "lines": "L126-L131",
+          "symbols": [
             "protectedSignerVerificationIdentity"
           ]
         }
@@ -3008,6 +3023,10 @@
             {
               "file": "App.test.tsx",
               "test": "18. Security Settings rotates App Passphrase, gates Biometric Transaction Signing with passphrase, and signs SEP-53 with new passphrase"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: revocation during explicit biometric prompt aborts enable; fresh explicit re-enroll succeeds"
             }
           ]
         },
@@ -3112,7 +3131,7 @@
         {
           "file": "ext/fresnica-native/src/bridge.rs",
           "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L1880-L1990",
+          "lines": "L157-L1923",
           "symbols": [
             "reveal_wallet_backup",
             "reprotect_wallet_passcode",
@@ -3121,9 +3140,31 @@
           ]
         },
         {
+          "file": "src/core/credentialLifecycle.ts",
+          "blobSha": "3275b8622e7c97de8ecc2b13f7e73cc2d0f0a3c0",
+          "lines": "L228-L305",
+          "symbols": [
+            "captureRenewalLease",
+            "canRenewTarget",
+            "stageImplicitRenewal",
+            "commitImplicitRenewal",
+            "abortImplicitRenewal"
+          ]
+        },
+        {
+          "file": "src/state/security/credentialStore.ts",
+          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
+          "lines": "L515-L548",
+          "symbols": [
+            "captureRotationRenewalLease",
+            "prepareLegacyReceiptsBeforeRotation",
+            "renewEnrolledAfterRotation"
+          ]
+        },
+        {
           "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2402-L2505",
+          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
+          "lines": "L1758-L1802",
           "symbols": [
             "revealWalletBackup",
             "changeProtection",
@@ -3163,6 +3204,26 @@
             {
               "file": "App.test.tsx",
               "test": "4. Account Details Sheet menus reveal backup, reprotect passcode, and detach signer"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle: single-wallet revocation excludes revoked wallet from renewal lease while sibling stays eligible"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle: concurrent single-wallet revocation mid-renewal prevents commitImplicitRenewal and preserves revocation"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: single-wallet durable revocation survives reprotectWalletPasscode while healthy sibling renews"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: global-disable cleanup intent survives unrelated passphrase rotation"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
             }
           ]
         },
@@ -3200,7 +3261,7 @@
         {
           "file": "src/core/securityPolicy.ts",
           "blobSha": "f2f502883bf8fcb32cb44579cb9d14ea50825c99",
-          "lines": "L1-L20",
+          "lines": "L1-L21",
           "symbols": [
             "ALLOWED_AUTO_LOCK_TIMEOUT_SEC",
             "DEFAULT_SECURITY_PREFERENCES",
@@ -3210,7 +3271,7 @@
         {
           "file": "ext/nsh-privacy-shield/android/java/nsh/privacy/PrivacyShieldHelper.java",
           "blobSha": "b3c5bca7b541303c72f682423bec460a856c3268",
-          "lines": "L20-L120",
+          "lines": "L19-L70",
           "symbols": [
             "FLAG_LOCK",
             "flagGeneration",
@@ -3221,72 +3282,49 @@
         {
           "file": "ext/nsh-privacy-shield/src/platform/android.rs",
           "blobSha": "71345328cae7803534c10b56f7e8335a07d442f9",
-          "lines": "L212-L234",
+          "lines": "L211-L234",
           "symbols": [
             "set_screen_capture_protected",
             "screen-capture-protection-unconfirmed"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L689-L698",
+          "file": "src/state/security/screenCapture.ts",
+          "blobSha": "05686ae42a56d3eb3d23a747b95a30517b7ce1f2",
+          "lines": "L18-L57",
+          "symbols": [
+            "screenCaptureWindowState",
+            "syncScreenCaptureWindowState",
+            "setScreenCaptureProtection"
+          ]
+        },
+        {
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "lines": "L104-L200",
           "symbols": [
             "resumeAppFromBackground",
-            "syncScreenCaptureWindowState"
+            "setAppLockEnabled",
+            "setAutoLockTimeoutSec",
+            "setBiometricAppUnlockEnabled"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L830-L858",
+          "file": "src/state/security/credentialStore.ts",
+          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
+          "lines": "L303-L308",
           "symbols": [
-            "writePrefsStrict",
-            "savePrefsStrict",
-            "syncScreenCaptureWindowState"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1487-L1606",
-          "symbols": [
-            "setBiometricAppUnlockEnabled",
             "setBiometricTxSigningEnabled"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1930-L1960",
+          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
+          "lines": "L162-L1371",
           "symbols": [
             "setDeveloperMode",
-            "syncScreenCaptureWindowState"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2006-L2020",
-          "symbols": [
-            "setAutoLockTimeoutSec"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2075-L2089",
-          "symbols": [
-            "setAppLockEnabled"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L3660-L3695",
-          "symbols": [
-            "setScreenCaptureProtection",
-            "syncScreenCaptureWindowState"
+            "writePrefsStrict",
+            "savePrefsStrict"
           ]
         }
       ],
@@ -3365,26 +3403,26 @@
       "portKind": "ADAPTED",
       "targets": [
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L350-L420",
+          "file": "src/core/credentialLifecycle.ts",
+          "blobSha": "3275b8622e7c97de8ecc2b13f7e73cc2d0f0a3c0",
+          "lines": "L63-L410",
           "symbols": [
-            "stagePendingRevocations",
-            "commitClearedRevocations"
+            "createCredentialLifecycle",
+            "isAuthorized",
+            "stageRevocation",
+            "commitDeleted",
+            "rollbackUnusedRevocation",
+            "stageImplicitRenewal",
+            "commitImplicitRenewal",
+            "beginExplicitEnroll",
+            "commitExplicitEnroll",
+            "abortExplicitEnroll"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L744-L751",
-          "symbols": [
-            "canUseBiometricTxSigning"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1245-L1448",
+          "file": "src/state/security/credentialStore.ts",
+          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
+          "lines": "L129-L496",
           "symbols": [
             "refreshBiometricEnrollments",
             "enrollTargetsDurable",
@@ -3393,32 +3431,25 @@
             "revokeWalletBiometrics",
             "reconcilePendingBiometricRevocations",
             "isWalletBiometricEnrolled",
-            "isBiometricTxSigningUnavailable"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1525-L1694",
-          "symbols": [
-            "setBiometricTxSigningEnabled",
-            "releaseBiometricUnlockKeyUnlocked",
+            "isBiometricTxSigningUnavailable",
+            "canUseBiometricTxSigning",
             "withBiometricUnlockKey"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2378-L2401",
+          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
+          "lines": "L1734-L1830",
           "symbols": [
             "detachWalletSigner",
-            "stagePendingRevocations"
+            "stageAccountMutationRevocation",
+            "removeSelectedWallet"
           ]
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
           "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L2204-L2248",
+          "lines": "L2203-L2208",
           "symbols": [
             "prepare_system_auth_key"
           ]
@@ -3463,6 +3494,26 @@
             {
               "file": "src/ui/TransactionAuthorization.test.ts",
               "test": "transaction review respects the caller's narrower biometric eligibility even when enrolled"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle: single-wallet revocation excludes revoked wallet from renewal lease while sibling stays eligible"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle: concurrent single-wallet revocation mid-renewal prevents commitImplicitRenewal and preserves revocation"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: single-wallet durable revocation survives reprotectWalletPasscode while healthy sibling renews"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: global-disable cleanup intent survives unrelated passphrase rotation"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
             }
           ]
         },
@@ -3498,7 +3549,7 @@
         {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
-          "lines": "L31-L39",
+          "lines": "L30-L35",
           "symbols": [
             "verify_all"
           ]
@@ -3506,35 +3557,21 @@
         {
           "file": "ext/fresnica-native/src/bridge.rs",
           "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L4789-L4816",
+          "lines": "L4789-L4802",
           "symbols": [
             "verify_app_passphrase",
             "unlock_session_with_passcode"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1453-L1460",
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "lines": "L122-L267",
           "symbols": [
-            "protectedSignerVerificationIdentity"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2099-L2118",
-          "symbols": [
+            "requiresExistingAppPassphrase",
+            "protectedSignerVerificationIdentity",
             "unlockAppWithPasscode",
             "unlockAppWithLegacyPasscodes"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2198-L2201",
-          "symbols": [
-            "requiresExistingAppPassphrase"
           ]
         }
       ],
@@ -3595,44 +3632,48 @@
         {
           "file": "src/core/securityPolicy.ts",
           "blobSha": "f2f502883bf8fcb32cb44579cb9d14ea50825c99",
-          "lines": "L35-L80",
+          "lines": "L34-L39",
           "symbols": [
             "createProtectionMutex"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1388-L1435",
+          "file": "src/core/credentialLifecycle.ts",
+          "blobSha": "3275b8622e7c97de8ecc2b13f7e73cc2d0f0a3c0",
+          "lines": "L228-L282",
+          "symbols": [
+            "captureRenewalLease",
+            "canRenewTarget",
+            "stageImplicitRenewal",
+            "commitImplicitRenewal"
+          ]
+        },
+        {
+          "file": "src/state/security/credentialStore.ts",
+          "blobSha": "cc7196d5b4e4c9f2f8ec4da87ce9ad84b803b907",
+          "lines": "L70-L516",
           "symbols": [
             "protectionMutex",
             "enrollWalletBiometrics",
             "revokeWalletBiometrics",
-            "reconcilePendingBiometricRevocations"
+            "reconcilePendingBiometricRevocations",
+            "withBiometricUnlockKey",
+            "runProtectionExclusive"
           ]
         },
         {
           "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1608-L1694",
-          "symbols": [
-            "releaseBiometricUnlockKeyUnlocked",
-            "withBiometricUnlockKey"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2410-L2488",
+          "blobSha": "8ae5071183f0c2e26ca3325257530656c2360fd3",
+          "lines": "L1766-L1787",
           "symbols": [
             "changeProtection",
-            "runExclusive"
+            "runProtectionExclusive"
           ]
         },
         {
           "file": "ext/fresnica-native/src/bridge.rs",
           "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L375-L440",
+          "lines": "L157-L163",
           "symbols": [
             "protection_gate",
             "protection_generation"
@@ -3662,6 +3703,26 @@
             {
               "file": "ext/fresnica-native/src/bridge.rs",
               "test": "old_review_generation_cannot_be_committed_after_protection_rotation"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle: single-wallet revocation excludes revoked wallet from renewal lease while sibling stays eligible"
+            },
+            {
+              "file": "src/core/credentialLifecycle.test.ts",
+              "test": "CredentialLifecycle: concurrent single-wallet revocation mid-renewal prevents commitImplicitRenewal and preserves revocation"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: single-wallet durable revocation survives reprotectWalletPasscode while healthy sibling renews"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: global-disable cleanup intent survives unrelated passphrase rotation"
+            },
+            {
+              "file": "src/core/credentialRotationParity.test.ts",
+              "test": "Batch1 R5: concurrent global disable staged during passphrase rotation is never superseded by renewal"
             }
           ]
         },
@@ -13477,7 +13538,7 @@
         {
           "file": "src/screens/SettingsScreen.tsx",
           "blobSha": "3b0e279042edaccbbb3cd076ec09ab4b07abd202",
-          "lines": "L814-L1165",
+          "lines": "L29-L833",
           "symbols": [
             "SecuritySettingsPage",
             "signingUnavailable",
@@ -13492,9 +13553,9 @@
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2206-L2227",
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "lines": "L20-L25",
           "symbols": [
             "protectionErrorText"
           ]
@@ -13699,18 +13760,11 @@
       "portKind": "RN_HOST_ONLY",
       "targets": [
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L1449-L1452",
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "e0dede4b5a57e6f338b01a62ea43d540fe4d1372",
+          "lines": "L104-L240",
           "symbols": [
-            "canLockSession"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "762dbd011a6af002807655247292d30c52efad85",
-          "lines": "L2075-L2098",
-          "symbols": [
+            "canLockSession",
             "setAppLockEnabled",
             "lockAppNow"
           ]

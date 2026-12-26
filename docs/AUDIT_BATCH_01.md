@@ -52,3 +52,22 @@ CARGO_NET_OFFLINE=true nsh test App.test.tsx
 
 ## 3. L5 Device / Hardware Status (Honest)
 All 13 non-`N/A` Batch 1 entries remain explicitly `l5_device: "PENDING_HARDWARE"` pending a same-commit Android APK build + real Android window/screenshot/recreation + physical Class-3 biometric device pass.
+
+## Round 5 Remediation (Unified Credential Lifecycle + Security Domain Split)
+
+- **Root Cause Fixed (Round 4 P1 — 3 failing rotation tests)**:
+  - Previously, `src/state/wallet.ts` overloaded a single `pendingRevocationOps` map for both explicit revocations and temporary implicit-renewal write-ahead markers, and `changeProtection` selected renewal targets from physical keystore presence (`isWalletBiometricEnrolled`) rather than authorization state.
+  - Replaced with a single unified state machine in `src/core/credentialLifecycle.ts` enforcing 5 precedence invariants:
+    - **I1 (Single authorization truth)**: `isAuthorized(name, physicallyEnrolled)` requires `globalEnabled && physicallyEnrolled && !disposals.has(name)`.
+    - **I2 (Revocation / global disable dominates implicit renewal)**: typed `PendingDisposalKind` (`"revocation" | "tentative-enroll" | "tentative-renew"`), monotonic `authGeneration`, and per-wallet `walletRevocationGen`. `stageImplicitRenewal` refuses to run (returns `null`, zero `opId` mutation) if revoked or globally disabled before or during rotation; `commitImplicitRenewal` refuses to clear any superseded `"revocation"` record.
+    - **I3 (Explicit enrollment requires fresh generation)**: `setBiometricTxSigningEnabled(true, ...)` snapshots `authGeneration` and per-wallet `walletRevocationGen` before the biometric prompt and rejects `"authorization-context-changed"` if revoked mid-prompt; `abortExplicitEnroll` escalates undeleted written keys and preserves `priorRevoked` entries.
+    - **I4 (Lossless revocation & cross-wallet isolation)**: `stageRevocation` / `commitDeleted` / `rollbackUnusedRevocation` are keyed by monotonic `opId` and `alreadyRevoked`, preventing failed account mutations from clearing pre-existing or concurrent revocations.
+    - **I5 (Fail-closed cold start)**: `app_prefs.pendingBiometricRevocations` keeps backward-compatible `string[]` schema and reloads every persisted entry as `kind: "revocation"`.
+- **Modular Split Out of `src/state/wallet.ts`** (3878 → 3172 lines, -706 lines, zero circular imports, 100% backward-compatible re-exports):
+  - `src/core/credentialLifecycle.ts` — pure state machine & invariants.
+  - `src/core/credentialLifecycle.test.ts` — 9 deterministic matrix unit tests.
+  - `src/core/credentialRotationParity.test.ts` — 4 isolated end-to-end Round 4/5 regression tests (avoids QuickJS 2000ms single-tick Argon2id budget exhaustion).
+  - `src/state/security/screenCapture.ts` — screen capture window state & native adapter controller.
+  - `src/state/security/sessionSecurity.ts` — app lock, auto-lock, session unlock, and `protectionErrorText`.
+  - `src/state/security/credentialStore.ts` — SecureStorage, biometric enrollment/revocation, signing gate, rotation renewal lease, and account-mutation revocation helpers.
+- **L5 Device Status**: All 13 non-`N/A` Batch 1 entries remain honestly `PENDING_HARDWARE` pending same-commit APK + physical Android verification.
