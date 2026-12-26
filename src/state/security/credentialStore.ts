@@ -15,8 +15,18 @@ import {
   DEFAULT_SECURITY_PREFERENCES,
   securityCodeError,
 } from "../../core/securityPolicy";
+import { authorizeSensitiveSetting } from "../../core/ref/capabilities/application-security/authorizeSensitiveSetting";
+import { signerInventory } from "../../core/ref/capabilities/application-security/recoveryManagement";
+import {
+  getSystemAuthStatus as refGetSystemAuthStatus,
+  reviewedSignerEnrollments,
+} from "../../core/ref/capabilities/application-security/systemAuth";
 import { t } from "../../i18n";
 import type { NetworkId, WalletSummary } from "../../types";
+import {
+  createNshAccountSignerRepository,
+  createNshSecuritySdkPort,
+} from "./nshSecurityPorts";
 
 export type LocalAuthLike = Pick<
   LocalAuth,
@@ -77,7 +87,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
   let _secureStoreOverride: SecureStoreLike | null = null;
 
   const biometricTxSigningEnabled = signal<boolean>(
-    DEFAULT_SECURITY_PREFERENCES.biometricTransactionSigning,
+    DEFAULT_SECURITY_PREFERENCES.biometricTransactionSigning === true,
   );
   const biometricsAvailable = signal<boolean>(false);
   const biometricEnrolledNames = signal<string[]>([]);
@@ -85,6 +95,18 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
   const lifecycleRevision = signal<number>(0);
 
   const protectionMutex = createProtectionMutex();
+  const nshRepo = createNshAccountSignerRepository({
+    getWallets: deps.getWallets,
+    getNetwork: deps.getNetwork,
+  });
+  const nshSdk = createNshSecuritySdkPort({
+    getBridge: deps.getBridge,
+    getNetwork: deps.getNetwork,
+    getWallets: deps.getWallets,
+    getLocalAuth: deps.getLocalAuth,
+    getBiometricTxSigningEnabled: () => biometricTxSigningEnabled(),
+    isWalletEnrolled: (walletName) => isWalletBiometricEnrolled(walletName),
+  });
   const lifecycle = createCredentialLifecycle({
     getGlobalEnabled: () => biometricTxSigningEnabled(),
     setGlobalEnabled: (enabled) => biometricTxSigningEnabled.set(enabled),
@@ -351,22 +373,38 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     const beforeAuthGen = lifecycle.getAuthGeneration();
     const beforeRevGens = lifecycle.snapshotWalletRevocationGens(beforeProtectedNames);
 
-    if (needsPass) {
-      if (!passcode || !deps.getBridge().verifyAppPassphrase(passcode)) {
-        throw securityCodeError("invalid-passcode");
-      }
-      if (deps.getAppLocked() || deps.getLifecycle() !== "active") {
-        throw securityCodeError("security-setting-retired");
-      }
-      if (
-        deps.protectedSignerVerificationIdentity() !== beforeIdentity ||
-        !lifecycle.matchesAuthSnapshot(beforeAuthGen, beforeRevGens)
-      ) {
-        throw securityCodeError("authorization-context-changed");
-      }
-    }
-
     if (next) {
+      // Enable path uses verbatim ref-mobile authorizeSensitiveSetting + reviewedSignerEnrollments.
+      if (needsPass) {
+        const authAbort = new AbortController();
+        // Rust verifyAppPassphrase already verifies ALL protected wallets (verify_all).
+        // Scope a single-call memo keyed by (passphrase, signerInventory) so verbatim
+        // verifyExistingAppPassphrase runs O(N) Argon2id derivations instead of O(N²).
+        // The memo is discarded immediately after this call returns.
+        let batchResult: { pass: string; inventory: string; ok: boolean } | null = null;
+        const scopedSdk = {
+          ...nshSdk,
+          async verifyProtectedSignerPassphrase(input: Parameters<typeof nshSdk.verifyProtectedSignerPassphrase>[0]) {
+            const inv = signerInventory(nshRepo.listSigners());
+            if (batchResult && batchResult.pass === input.appPassphrase && batchResult.inventory === inv) {
+              return batchResult.ok;
+            }
+            const ok = await nshSdk.verifyProtectedSignerPassphrase(input);
+            batchResult = { pass: input.appPassphrase, inventory: inv, ok };
+            return ok;
+          },
+        };
+        await authorizeSensitiveSetting({ sdk: scopedSdk, repository: nshRepo }, passcode ?? "", authAbort.signal);
+        if (deps.getAppLocked() || deps.getLifecycle() !== "active") {
+          throw securityCodeError("security-setting-retired");
+        }
+        if (
+          deps.protectedSignerVerificationIdentity() !== beforeIdentity ||
+          !lifecycle.matchesAuthSnapshot(beforeAuthGen, beforeRevGens)
+        ) {
+          throw securityCodeError("authorization-context-changed");
+        }
+      }
       if (!(await deps.getLocalAuth().canCheckBiometrics())) {
         throw securityCodeError("session-auth-unavailable");
       }
@@ -392,7 +430,11 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
       ) {
         throw securityCodeError("authorization-context-changed");
       }
-      const protectedList = deps.getWallets().filter((w) => w.protected);
+      const enrollments = reviewedSignerEnrollments(nshRepo);
+      const enrolledKeys = new Set(enrollments.map((e) => e.expectedSignerPublicKey));
+      const protectedList = deps
+        .getWallets()
+        .filter((w) => w.protected && enrolledKeys.has(w.address));
       if (!protectedList.length || !passcode) {
         throw securityCodeError("protected-signer-required");
       }
@@ -413,6 +455,23 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
         `Biometric tx signing -> true (${protectedList.length} signers enrolled)`,
       );
       return;
+    }
+
+    // Disable path keeps synchronous passphrase verification right before durable global disable
+    // so zero extra microtask yields appear before revocation commits to disk.
+    if (needsPass) {
+      if (!passcode || !deps.getBridge().verifyAppPassphrase(passcode)) {
+        throw securityCodeError("invalid-passcode");
+      }
+      if (deps.getAppLocked() || deps.getLifecycle() !== "active") {
+        throw securityCodeError("security-setting-retired");
+      }
+      if (
+        deps.protectedSignerVerificationIdentity() !== beforeIdentity ||
+        !lifecycle.matchesAuthSnapshot(beforeAuthGen, beforeRevGens)
+      ) {
+        throw securityCodeError("authorization-context-changed");
+      }
     }
 
     // Disable path: atomically persist feature-off + authGeneration bump + durable pending revocations
@@ -686,6 +745,7 @@ export function createCredentialStoreController(deps: CredentialStoreControllerD
     pendingBiometricRevocations,
     setSecureStoreForTest,
     loadPersistedPendingRevocations,
+    getSystemAuthStatus: () => refGetSystemAuthStatus({ sdk: nshSdk, repository: nshRepo }),
     refreshBiometricsCapability,
     refreshBiometricEnrollments,
     isWalletBiometricEnrolled,

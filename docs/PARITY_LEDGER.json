@@ -2895,8 +2895,33 @@
         "authorizeAccountProtection"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "VERBATIM",
       "targets": [
+        {
+          "file": "src/core/ref/capabilities/application-security/authorizeAccountProtection.ts",
+          "blobSha": "89cbc16a36db5baea148de0654206dc679d27091",
+          "lines": "L8-L13",
+          "symbols": [
+            "authorizeAccountProtection"
+          ]
+        },
+        {
+          "file": "src/state/security/nshSecurityPorts.ts",
+          "blobSha": "b9b215db450ceaf29cf2ebf805adcbc9edf17cfa",
+          "lines": "L62-L119",
+          "symbols": [
+            "createNshAccountSignerRepository",
+            "createNshSecuritySdkPort"
+          ]
+        },
+        {
+          "file": "src/state/wallet.ts",
+          "blobSha": "6626e4262516a5c897a1e5c29ea8a891ec1e3548",
+          "lines": "L270-L275",
+          "symbols": [
+            "authorizeAccountProtectionAsync"
+          ]
+        },
         {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
@@ -2904,28 +2929,12 @@
           "symbols": [
             "authorize_provision"
           ]
-        },
-        {
-          "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
-          "lines": "L122-L127",
-          "symbols": [
-            "requiresExistingAppPassphrase"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
-          "lines": "L1583-L1588",
-          "symbols": [
-            "assertProvisionPolicy"
-          ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "authorizeAccountProtection branches between verifying existing unified app passphrase when protected accounts exist vs enforcing new-passphrase policy on first account; ported to Rust app_protection::authorize_provision plus TS preflight assertProvisionPolicy."
+          "note": "Byte-for-byte VERBATIM authorizeAccountProtection.ts wired through thin NSH ports (nshSecurityPorts.ts -> authorizeAccountProtectionAsync) alongside Rust app_protection::authorize_provision preflight."
         },
         "l2_tests": {
           "status": "PASS",
@@ -2941,6 +2950,14 @@
             {
               "file": "App.test.tsx",
               "test": "3. creates a wallet, rejects wrong passcode, and signs SEP-53 via Markets"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/verifyExistingAppPassphrase.test.ts",
+              "test": "does not require verification when no protected software signer exists"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/newPassphrasePolicy.test.ts",
+              "test": "recommends at least 15 Unicode scalar values"
             }
           ]
         },
@@ -2968,14 +2985,32 @@
         "authorizeSensitiveSetting"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "VERBATIM",
       "targets": [
         {
-          "file": "ext/fresnica-native/src/app_protection.rs",
-          "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
-          "lines": "L30-L35",
+          "file": "src/core/ref/capabilities/application-security/authorizeSensitiveSetting.ts",
+          "blobSha": "23956bcdc89bd6e6323153811f5f0142861bb748",
+          "lines": "L6-L11",
           "symbols": [
-            "verify_all"
+            "authorizeSensitiveSetting"
+          ]
+        },
+        {
+          "file": "src/state/security/nshSecurityPorts.ts",
+          "blobSha": "b9b215db450ceaf29cf2ebf805adcbc9edf17cfa",
+          "lines": "L62-L119",
+          "symbols": [
+            "createNshAccountSignerRepository",
+            "createNshSecuritySdkPort"
+          ]
+        },
+        {
+          "file": "src/state/security/credentialStore.ts",
+          "blobSha": "fceccff9ae48d7ac92b01efa0f16c2737834a420",
+          "lines": "L17-L364",
+          "symbols": [
+            "setBiometricTxSigningEnabled",
+            "authorizeSensitiveSetting"
           ]
         },
         {
@@ -2985,29 +3020,12 @@
           "symbols": [
             "verify_app_passphrase"
           ]
-        },
-        {
-          "file": "src/state/security/credentialStore.ts",
-          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
-          "lines": "L337-L367",
-          "symbols": [
-            "setBiometricTxSigningEnabled",
-            "matchesAuthSnapshot"
-          ]
-        },
-        {
-          "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
-          "lines": "L126-L131",
-          "symbols": [
-            "protectedSignerVerificationIdentity"
-          ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "authorizeSensitiveSetting verifies the current app passphrase across all protected wallets without mutating session lock state and rejects inventory drift; ported to read-only Rust verify_app_passphrase (never unlocks lock_gate) plus TS foreground/unlocked/identity checks in setBiometricTxSigningEnabled."
+          "note": "Byte-for-byte VERBATIM authorizeSensitiveSetting.ts executed directly on biometric transaction signing enable via NSH repository/SDK port adapters."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3027,6 +3045,14 @@
             {
               "file": "src/core/credentialRotationParity.test.ts",
               "test": "Batch1 R5: revocation during explicit biometric prompt aborts enable; fresh explicit re-enroll succeeds"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/authorizeSensitiveSetting.test.ts",
+              "test": "uses only verification, rejects an incorrect credential and accepts a fresh retry"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/authorizeSensitiveSetting.test.ts",
+              "test": "rejects cancellation and a changed signer inventory after native verification"
             }
           ]
         },
@@ -3060,7 +3086,7 @@
       "portKind": "VERBATIM",
       "targets": [
         {
-          "file": "src/core/ref/newPassphrasePolicy.ts",
+          "file": "src/core/ref/capabilities/application-security/newPassphrasePolicy.ts",
           "blobSha": "e5d65517ecc97abefa6e577df27f83ade9960cf7",
           "lines": "L1-L67",
           "symbols": [
@@ -3081,7 +3107,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Byte-for-byte verbatim copy of ref-mobile newPassphrasePolicy.ts (67 lines, identical blob SHA) mirrored in Rust app_protection::assert_new_passphrase and validated against shared new-passphrase-vectors.json."
+          "note": "Canonical byte-for-byte VERBATIM newPassphrasePolicy.ts mirrored by Rust app_protection::assert_new_passphrase; legacy src/core/ref/newPassphrasePolicy.ts is a 1-line re-export."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3093,6 +3119,14 @@
             {
               "file": "ext/fresnica-native/src/app_protection.rs",
               "test": "original_policy_vectors"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/newPassphrasePolicy.test.ts",
+              "test": "recommends at least 15 Unicode scalar values"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/newPassphrasePolicy.test.ts",
+              "test": "counts Unicode code points rather than UTF-16 code units"
             }
           ]
         },
@@ -3126,36 +3160,35 @@
         "changeWalletPassphrase"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "VERBATIM",
       "targets": [
         {
-          "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L157-L1923",
+          "file": "src/core/ref/capabilities/application-security/recoveryManagement.ts",
+          "blobSha": "b745855863dbe3abdb2e4de092365f68113810a1",
+          "lines": "L27-L80",
           "symbols": [
-            "reveal_wallet_backup",
-            "reprotect_wallet_passcode",
-            "protection_gate",
-            "mnemonicPassphrase"
+            "signerInventory",
+            "recoverySigners",
+            "revealRecoveryMaterial",
+            "changeWalletPassphrase"
           ]
         },
         {
-          "file": "src/core/credentialLifecycle.ts",
-          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
-          "lines": "L239-L330",
+          "file": "src/state/wallet.ts",
+          "blobSha": "6626e4262516a5c897a1e5c29ea8a891ec1e3548",
+          "lines": "L26-L1901",
           "symbols": [
-            "captureRenewalLease",
-            "canRenewTarget",
-            "stageImplicitRenewal",
-            "commitImplicitRenewal",
-            "abortImplicitRenewal",
-            "markUnpersistedRevocation"
+            "eligibleRecoverySigners",
+            "signerInventory",
+            "changeProtection",
+            "reprotectWalletPasscodeWithOutcome",
+            "migrateLegacyAppPassphraseWithOutcome"
           ]
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
-          "lines": "L566-L599",
+          "blobSha": "fceccff9ae48d7ac92b01efa0f16c2737834a420",
+          "lines": "L625-L658",
           "symbols": [
             "captureRotationRenewalLease",
             "prepareLegacyReceiptsBeforeRotation",
@@ -3163,25 +3196,19 @@
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
-          "lines": "L1764-L1858",
+          "file": "ext/fresnica-native/src/bridge.rs",
+          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
+          "lines": "L1879-L1923",
           "symbols": [
-            "PassphraseRotationResult",
-            "lastPassphraseRotationResult",
-            "revealWalletBackup",
-            "changeProtection",
-            "reprotectWalletPasscodeWithOutcome",
-            "reprotectWalletPasscode",
-            "migrateLegacyAppPassphraseWithOutcome",
-            "migrateLegacyAppPassphrase"
+            "reveal_wallet_backup",
+            "reprotect_wallet_passcode"
           ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported recovery reveal (under protection_gate, including optional BIP-39 mnemonicPassphrase) and atomic inventory-wide passphrase rotation to Rust bridge + TS changeProtection wrapped in protectionMutex.runExclusive with same-passphrase rejection and verified biometric slot renewal."
+          "note": "Byte-for-byte VERBATIM recoveryManagement.ts wired via signerInventory in changeProtection and recoverySigners in eligibleRecoverySigners; native journal and SecureStorage post-commit renewal outcome handled by Rust + credentialStore."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3257,6 +3284,18 @@
             {
               "file": "src/core/credentialHandoffParity.test.ts",
               "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/recoveryManagement.test.ts",
+              "test": "reveals only the attached exact signer through fresh SDK authentication"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/recoveryManagement.test.ts",
+              "test": "retains the new passphrase after post-commit registration fails and tries other previously enrolled signers"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/recoveryManagement.test.ts",
+              "test": "bounds stalled %s and refuses late renewal"
             }
           ]
         },
@@ -3289,36 +3328,36 @@
         "SecuritySettings"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "ADAPTED",
+      "portKind": "VERBATIM",
       "targets": [
         {
-          "file": "src/core/securityPolicy.ts",
-          "blobSha": "f2f502883bf8fcb32cb44579cb9d14ea50825c99",
-          "lines": "L1-L21",
+          "file": "src/core/ref/capabilities/application-security/securitySettings.ts",
+          "blobSha": "e64b740e287370b9ae9d9c73c9d00951f8987fdf",
+          "lines": "L14-L51",
           "symbols": [
-            "ALLOWED_AUTO_LOCK_TIMEOUT_SEC",
             "DEFAULT_SECURITY_PREFERENCES",
+            "validateSecurityPreferences",
+            "createSecuritySettings"
+          ]
+        },
+        {
+          "file": "src/core/securityPolicy.ts",
+          "blobSha": "8cadc4f286a47f0feba12bf6cddfbc7ad5c776d0",
+          "lines": "L8-L23",
+          "symbols": [
+            "DEFAULT_SECURITY_PREFERENCES",
+            "validateSecurityPreferences",
             "isAllowedAutoLockTimeoutSec"
           ]
         },
         {
-          "file": "ext/nsh-privacy-shield/android/java/nsh/privacy/PrivacyShieldHelper.java",
-          "blobSha": "b3c5bca7b541303c72f682423bec460a856c3268",
-          "lines": "L19-L70",
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "77a09591476d31b0e0ca115c8ca158517c69024a",
+          "lines": "L4-L266",
           "symbols": [
-            "FLAG_LOCK",
-            "flagGeneration",
-            "applyFlagSecureLocked",
-            "setScreenCaptureProtected"
-          ]
-        },
-        {
-          "file": "ext/nsh-privacy-shield/src/platform/android.rs",
-          "blobSha": "71345328cae7803534c10b56f7e8335a07d442f9",
-          "lines": "L211-L234",
-          "symbols": [
-            "set_screen_capture_protected",
-            "screen-capture-protection-unconfirmed"
+            "createSecuritySettings",
+            "setAutoLockTimeoutSec",
+            "setBiometricAppUnlockEnabled"
           ]
         },
         {
@@ -3332,39 +3371,21 @@
           ]
         },
         {
-          "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
-          "lines": "L104-L205",
+          "file": "ext/nsh-privacy-shield/android/java/nsh/privacy/PrivacyShieldHelper.java",
+          "blobSha": "b3c5bca7b541303c72f682423bec460a856c3268",
+          "lines": "L19-L70",
           "symbols": [
-            "resumeAppFromBackground",
-            "setAppLockEnabled",
-            "setAutoLockTimeoutSec",
-            "setBiometricAppUnlockEnabled"
-          ]
-        },
-        {
-          "file": "src/state/security/credentialStore.ts",
-          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
-          "lines": "L337-L342",
-          "symbols": [
-            "setBiometricTxSigningEnabled"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
-          "lines": "L162-L1377",
-          "symbols": [
-            "setDeveloperMode",
-            "writePrefsStrict",
-            "savePrefsStrict"
+            "FLAG_LOCK",
+            "flagGeneration",
+            "applyFlagSecureLocked",
+            "setScreenCaptureProtected"
           ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Unified 3-state window confirmation (protected/unprotected/unknown) backed by synchronized generation-cancelled Android FLAG_SECURE readback plus root resumeAppFromBackground re-sync; non-swallowing writePrefsStrict/savePrefsStrict across capture, timeout, app-lock, dev-mode, and biometric settings; localized error codes."
+          "note": "Byte-for-byte VERBATIM securitySettings.ts owns DEFAULT_SECURITY_PREFERENCES, validateSecurityPreferences, and biometricUnlock updatePreference via NSH SessionAuthenticationPort; screenCapture.ts preserves fail-closed Android FLAG_SECURE confirmation."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3396,6 +3417,18 @@
             {
               "file": "App.test.tsx",
               "test": "20. Background lifecycle shows privacy cover and respects grace period on resume"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/securitySettings.test.ts",
+              "test": "verifies a fresh passphrase on every protected change and never publishes a failed save"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/securitySettings.test.ts",
+              "test": "accepts only bounded lock durations and safe shape"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/securitySettings.test.ts",
+              "test": "uses the system prompt, never a wallet passphrase, when biometric unlock is turned back on"
             }
           ]
         },
@@ -3433,56 +3466,42 @@
         "disableSystemAuth"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "ADAPTED",
+      "portKind": "VERBATIM",
       "targets": [
         {
-          "file": "src/core/credentialLifecycle.ts",
-          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
-          "lines": "L12-L470",
+          "file": "src/core/ref/capabilities/application-security/systemAuth.ts",
+          "blobSha": "8aeceed4c8ad61689f3d9cf454b4efa8c3d81974",
+          "lines": "L25-L202",
           "symbols": [
-            "createCredentialLifecycle",
-            "isAuthorized",
-            "stageRevocation",
-            "commitDeleted",
-            "rollbackUnusedRevocation",
-            "previousDisposals",
-            "stageImplicitRenewal",
-            "commitImplicitRenewal",
-            "markUnpersistedRevocation",
-            "beginExplicitEnroll",
-            "commitExplicitEnroll",
-            "abortExplicitEnroll"
+            "getSystemAuthStatus",
+            "reviewedSignerEnrollments",
+            "enrollReviewedSigning",
+            "disableSystemAuth"
           ]
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
-          "lines": "L31-L543",
+          "blobSha": "fceccff9ae48d7ac92b01efa0f16c2737834a420",
+          "lines": "L20-L602",
           "symbols": [
-            "BiometricUnlockContext",
-            "RotationRenewalOutcome",
-            "refreshBiometricEnrollments",
-            "enrollTargetsDurable",
-            "revokeTargetsDurableUnlocked",
-            "enrollWalletBiometrics",
-            "revokeWalletBiometrics",
-            "reconcilePendingBiometricRevocations",
-            "isWalletBiometricEnrolled",
-            "isBiometricTxSigningUnavailable",
+            "getSystemAuthStatus",
+            "reviewedSignerEnrollments",
             "canUseBiometricTxSigning",
-            "lifecycleRevision",
-            "assertAuthorized",
+            "isBiometricTxSigningUnavailable",
             "withBiometricUnlockKey"
           ]
         },
         {
-          "file": "src/state/wallet.ts",
-          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
-          "lines": "L1740-L1874",
+          "file": "src/core/credentialLifecycle.ts",
+          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
+          "lines": "L67-L330",
           "symbols": [
-            "detachWalletSigner",
-            "stageAccountMutationRevocation",
-            "removeSelectedWallet"
+            "createCredentialLifecycle",
+            "stageRevocation",
+            "rollbackUnusedRevocation",
+            "stageImplicitRenewal",
+            "commitImplicitRenewal",
+            "abortImplicitRenewal"
           ]
         },
         {
@@ -3497,7 +3516,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Unified opId-keyed durable credential lifecycle and single authorization truth: canUseBiometricTxSigning and unconditional releaseBiometricUnlockKeyUnlocked (with or without reviewAttempt) reject any pending-revocation credential; stagePendingRevocations and commitClearedRevocations clear ONLY caller-owned opIds so concurrent remove/detach/enroll never clobber another wallet's durable pending revocation."
+          "note": "Byte-for-byte VERBATIM systemAuth.ts provides getSystemAuthStatus and reviewedSignerEnrollments via NSH port adapters; credentialLifecycle.ts layers durable SecureStorage disposal queue where OS lacks Keystore Domain atomic wipe."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3581,6 +3600,14 @@
             {
               "file": "src/core/credentialHandoffParity.test.ts",
               "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/systemAuth.test.ts",
+              "test": "only a guarded native first enrollment can initialize the domain: %s"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/systemAuth.test.ts",
+              "test": "does not grant consent if the account inventory changes during a native batch"
             }
           ]
         },
@@ -3611,8 +3638,29 @@
         "protectedSignerVerificationIdentity"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "VERBATIM",
       "targets": [
+        {
+          "file": "src/core/ref/capabilities/application-security/verifyExistingAppPassphrase.ts",
+          "blobSha": "110c96b364974e0e944d6a1e4901ff4721696202",
+          "lines": "L13-L81",
+          "symbols": [
+            "requiresExistingAppPassphrase",
+            "verifyExistingAppPassphrase",
+            "protectedSignerVerificationIdentity"
+          ]
+        },
+        {
+          "file": "src/state/security/sessionSecurity.ts",
+          "blobSha": "77a09591476d31b0e0ca115c8ca158517c69024a",
+          "lines": "L9-L313",
+          "symbols": [
+            "refRequiresExistingAppPassphrase",
+            "refProtectedSignerVerificationIdentity",
+            "unlockAppWithPasscode",
+            "unlockAppWithLegacyPasscodes"
+          ]
+        },
         {
           "file": "ext/fresnica-native/src/app_protection.rs",
           "blobSha": "cd56e0aba3501b82f9f2dc88642fa1f4ccb7553e",
@@ -3620,32 +3668,12 @@
           "symbols": [
             "verify_all"
           ]
-        },
-        {
-          "file": "ext/fresnica-native/src/bridge.rs",
-          "blobSha": "0d4c6b0933d3293e740d48ee92e2437953c4cf52",
-          "lines": "L4789-L4802",
-          "symbols": [
-            "verify_app_passphrase",
-            "unlock_session_with_passcode"
-          ]
-        },
-        {
-          "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
-          "lines": "L122-L272",
-          "symbols": [
-            "requiresExistingAppPassphrase",
-            "protectedSignerVerificationIdentity",
-            "unlockAppWithPasscode",
-            "unlockAppWithLegacyPasscodes"
-          ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported requiresExistingAppPassphrase, protectedSignerVerificationIdentity, and inventory-wide passphrase verification to Rust app_protection::verify_all (both read-only verify_app_passphrase and session unlock_session_with_passcode) plus TS helpers."
+          "note": "Byte-for-byte VERBATIM verifyExistingAppPassphrase.ts drives requiresExistingAppPassphrase and protectedSignerVerificationIdentity directly over NshAccountSignerRepository."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3665,6 +3693,14 @@
             {
               "file": "App.test.tsx",
               "test": "13. App Lock gate blocks UI and unlocks with wallet passcode"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/verifyExistingAppPassphrase.test.ts",
+              "test": "verifies every unique public-key/envelope pair"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/verifyExistingAppPassphrase.test.ts",
+              "test": "fails closed when a protected signer is missing its envelope"
             }
           ]
         },
@@ -3694,49 +3730,33 @@
         "createWholeTransactionProtectionGate"
       ],
       "auditStatus": "VERIFIED",
-      "portKind": "PORTED",
+      "portKind": "VERBATIM",
       "targets": [
         {
-          "file": "src/core/securityPolicy.ts",
-          "blobSha": "f2f502883bf8fcb32cb44579cb9d14ea50825c99",
-          "lines": "L34-L39",
+          "file": "src/core/ref/capabilities/application-security/wholeTransactionProtectionGate.ts",
+          "blobSha": "c45f02cbcd9c164657fb3fa63cbdabc4831c3ba8",
+          "lines": "L17-L22",
           "symbols": [
-            "createProtectionMutex"
+            "createWholeTransactionProtectionGate"
           ]
         },
         {
-          "file": "src/core/credentialLifecycle.ts",
-          "blobSha": "d96ae70665f1d8d5e0a2e70ed178ea8f40e6e98c",
-          "lines": "L239-L293",
+          "file": "src/core/securityPolicy.ts",
+          "blobSha": "8cadc4f286a47f0feba12bf6cddfbc7ad5c776d0",
+          "lines": "L11-L52",
           "symbols": [
-            "captureRenewalLease",
-            "canRenewTarget",
-            "stageImplicitRenewal",
-            "commitImplicitRenewal"
+            "createProtectionMutex",
+            "createWholeTransactionProtectionGate"
           ]
         },
         {
           "file": "src/state/security/credentialStore.ts",
-          "blobSha": "75126f3c813215995460c347abdb53c96a01ea0c",
-          "lines": "L31-L567",
+          "blobSha": "fceccff9ae48d7ac92b01efa0f16c2737834a420",
+          "lines": "L45-L602",
           "symbols": [
-            "BiometricUnlockContext",
             "protectionMutex",
-            "enrollWalletBiometrics",
-            "revokeWalletBiometrics",
-            "reconcilePendingBiometricRevocations",
-            "assertAuthorized",
             "withBiometricUnlockKey",
-            "runProtectionExclusive"
-          ]
-        },
-        {
-          "file": "src/state/wallet.ts",
-          "blobSha": "fb8211e71ea7e28cd704c6d24f3471924b143588",
-          "lines": "L1780-L1802",
-          "symbols": [
-            "changeProtection",
-            "runProtectionExclusive"
+            "assertAuthorized"
           ]
         },
         {
@@ -3752,7 +3772,7 @@
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Ported whole-transaction protection mutual exclusion: TS createProtectionMutex.runExclusive wraps changeProtection, runRegister wraps enroll/revoke/reconcile, and runBiometricSign (via withBiometricUnlockKey) stays held through the entire biometric prompt + signing/submission operation; Rust protection_gate/protection_generation rejects stale pre-rotation reviews."
+          "note": "Byte-for-byte VERBATIM wholeTransactionProtectionGate.ts backs createProtectionMutex directly (zero hand-rewritten mutex state); credentialStore adds synchronous final assertAuthorized handoff before native bridge signing."
         },
         "l2_tests": {
           "status": "PASS",
@@ -3820,6 +3840,14 @@
             {
               "file": "src/core/credentialHandoffParity.test.ts",
               "test": "Batch1 R6 (P2): reactive computed authorization and unavailable signals update immediately when revocation begins"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/wholeTransactionProtectionGate.test.ts",
+              "test": "holds the lease until an exact native whole-transaction attempt settles across bound runtimes"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/wholeTransactionProtectionGate.test.ts",
+              "test": "blocks overlapping work after a registration deadline until the native write settles"
             }
           ]
         },
@@ -13388,8 +13416,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
-          "lines": "L21-L1136",
+          "blobSha": "4e47a6d118ae87a3f5095e8357d395a8fb585553",
+          "lines": "L30-L1162",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
             "migrateLegacyAppPassphraseWithOutcome",
@@ -13400,8 +13428,8 @@
         },
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
-          "lines": "L21-L1136",
+          "blobSha": "4e47a6d118ae87a3f5095e8357d395a8fb585553",
+          "lines": "L30-L1162",
           "symbols": [
             "reprotectWalletPasscodeWithOutcome",
             "migrateLegacyAppPassphraseWithOutcome",
@@ -13498,8 +13526,8 @@
       "targets": [
         {
           "file": "src/core/securityPolicy.ts",
-          "blobSha": "f2f502883bf8fcb32cb44579cb9d14ea50825c99",
-          "lines": "L2-L7",
+          "blobSha": "8cadc4f286a47f0feba12bf6cddfbc7ad5c776d0",
+          "lines": "L3-L8",
           "symbols": [
             "recoveryExportText"
           ]
@@ -13621,8 +13649,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
-          "lines": "L813-L818",
+          "blobSha": "4e47a6d118ae87a3f5095e8357d395a8fb585553",
+          "lines": "L822-L827",
           "symbols": [
             "SecuritySettingsPage"
           ]
@@ -13665,8 +13693,8 @@
       "targets": [
         {
           "file": "src/screens/SettingsScreen.tsx",
-          "blobSha": "cc4bbe6428fb16ab3e154d3f8434c13a6601fd84",
-          "lines": "L29-L833",
+          "blobSha": "4e47a6d118ae87a3f5095e8357d395a8fb585553",
+          "lines": "L38-L843",
           "symbols": [
             "SecuritySettingsPage",
             "signingUnavailable",
@@ -13682,8 +13710,8 @@
         },
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
-          "lines": "L20-L25",
+          "blobSha": "77a09591476d31b0e0ca115c8ca158517c69024a",
+          "lines": "L34-L39",
           "symbols": [
             "protectionErrorText"
           ]
@@ -13917,8 +13945,8 @@
       "targets": [
         {
           "file": "src/state/security/sessionSecurity.ts",
-          "blobSha": "e491c20157f8be61a4f2893096615807768f0d74",
-          "lines": "L104-L245",
+          "blobSha": "77a09591476d31b0e0ca115c8ca158517c69024a",
+          "lines": "L167-L286",
           "symbols": [
             "canLockSession",
             "setAppLockEnabled",
@@ -13979,12 +14007,25 @@
             "failSystemAuthDisable",
             "completeSystemAuthDisable"
           ]
+        },
+        {
+          "file": "src/screens/SettingsScreen.tsx",
+          "blobSha": "4e47a6d118ae87a3f5095e8357d395a8fb585553",
+          "lines": "L2-L835",
+          "symbols": [
+            "disableFlow",
+            "requestSystemAuthDisable",
+            "cancelSystemAuthDisable",
+            "beginSystemAuthDisable",
+            "failSystemAuthDisable",
+            "completeSystemAuthDisable"
+          ]
         }
       ],
       "layers": {
         "l1_source": {
           "status": "PASS",
-          "note": "Byte-for-byte verbatim copy of ref-mobile systemAuthDisableFlow.ts (37 lines, all 7 exports identical; standalone state machine matching ref-mobile where it is tested directly without UI callers)."
+          "note": "Byte-for-byte VERBATIM systemAuthDisableFlow.ts now wired into SecuritySettingsPage disable confirmation flow in SettingsScreen.tsx (eliminated prior dead copy)."
         },
         "l2_tests": {
           "status": "PASS",
@@ -13992,6 +14033,10 @@
             {
               "file": "src/core/securityParity.test.ts",
               "test": "Batch1: verbatim systemAuthDisableFlow state machine enforces confirmation before disabling"
+            },
+            {
+              "file": "src/core/ref/__tests__/application-security/systemAuthDisableFlow.test.ts",
+              "test": "requires an explicit confirmation before entering the disabling state"
             }
           ]
         },

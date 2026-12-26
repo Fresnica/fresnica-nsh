@@ -1,21 +1,31 @@
-// Adapted from ref-mobile:
-// - src/capabilities/application-security/securitySettings.ts (DEFAULT_SECURITY_PREFERENCES, validateSecurityPreferences)
+// Thin NSH facade backed directly by verbatim ref-mobile pure-TS modules:
+// - src/core/ref/capabilities/application-security/securitySettings.ts
+// - src/core/ref/capabilities/application-security/wholeTransactionProtectionGate.ts
 // - src/features/security/RecoveryManagement/RecoveryMaterialScreen.tsx (recoveryExportText)
-// - src/capabilities/application-security/wholeTransactionProtectionGate.ts (mutual exclusion gate)
 import type { RevealedBackup } from "../types";
+import type { AccountSignerRepository } from "./ref/capabilities/account/AccountSignerRepository";
+import type { FresnicaSdkPort } from "./ref/capabilities/ports/FresnicaSdkPort";
+import {
+  DEFAULT_SECURITY_PREFERENCES,
+  validateSecurityPreferences,
+} from "./ref/capabilities/application-security/securitySettings";
+import { createWholeTransactionProtectionGate } from "./ref/capabilities/application-security/wholeTransactionProtectionGate";
+
+export { DEFAULT_SECURITY_PREFERENCES, validateSecurityPreferences };
 
 export const ALLOWED_AUTO_LOCK_TIMEOUT_SEC = [0, 30, 60, 300] as const;
 export type AllowedAutoLockTimeoutSec = (typeof ALLOWED_AUTO_LOCK_TIMEOUT_SEC)[number];
 
-export const DEFAULT_SECURITY_PREFERENCES = Object.freeze({
-  biometricUnlock: true,
-  biometricTransactionSigning: false,
-  backgroundTimeoutMs: 30_000 as 0 | 30_000 | 60_000 | 300_000,
-  screenCaptureProtection: true,
-});
-
 export function isAllowedAutoLockTimeoutSec(seconds: number): seconds is AllowedAutoLockTimeoutSec {
-  return (ALLOWED_AUTO_LOCK_TIMEOUT_SEC as readonly number[]).includes(seconds);
+  try {
+    validateSecurityPreferences({
+      ...DEFAULT_SECURITY_PREFERENCES,
+      backgroundTimeoutMs: seconds * 1000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Exact ref-mobile RecoveryMaterialScreen.recoveryExportText formatting. */
@@ -31,49 +41,91 @@ export function recoveryExportText(material: RevealedBackup): string {
     .join("\n");
 }
 
-/** Mutual exclusion gate mirroring ref-mobile createWholeTransactionProtectionGate. */
+/**
+ * Mutual exclusion gate backed directly by verbatim ref-mobile
+ * createWholeTransactionProtectionGate() (zero hand-rewritten mutex logic).
+ */
 export function createProtectionMutex() {
-  let rotating = false;
-  let signing = 0;
-  let registering = false;
-  let authenticating = false;
+  const gate = createWholeTransactionProtectionGate();
+  let pendingWork: (() => Promise<unknown>) | null = null;
+  let busyCount = 0;
+  let authCount = 0;
+
+  const gateRepo: Pick<AccountSignerRepository, "listSigners"> = {
+    listSigners: () => [
+      {
+        id: "nsh-device-gate",
+        publicKey: "nsh-device-gate",
+        kind: "protected-software",
+        envelopeJson: "nsh-device-gate",
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+      },
+    ],
+  };
+
+  const gateSdk = {
+    signMessageWithSystemAuth: async () => {
+      const work = pendingWork;
+      pendingWork = null;
+      if (!work) return "";
+      await work();
+      return "";
+    },
+  } as unknown as FresnicaSdkPort;
+
+  const bound = gate.bind(gateSdk, gateRepo);
 
   return {
-    isBusy: () => rotating || registering || signing !== 0,
-    isAuthenticating: () => authenticating,
+    isBusy: () => busyCount > 0,
+    isAuthenticating: () => authCount > 0,
     async runExclusive<T>(work: () => Promise<T>): Promise<T> {
-      if (rotating || registering || signing !== 0 || authenticating) {
-        throw new Error("protection-busy");
-      }
-      rotating = true;
-      try {
-        return await work();
-      } finally {
-        rotating = false;
-      }
+      return gate.runExclusive(async () => {
+        busyCount += 1;
+        try {
+          return await work();
+        } finally {
+          busyCount -= 1;
+        }
+      });
     },
     async runRegister<T>(work: () => Promise<T>): Promise<T> {
-      if (rotating || registering || signing !== 0) {
-        throw new Error("protection-busy");
-      }
-      registering = true;
-      try {
-        return await work();
-      } finally {
-        registering = false;
-      }
+      return gate.runExclusive(async () => {
+        busyCount += 1;
+        try {
+          return await work();
+        } finally {
+          busyCount -= 1;
+        }
+      });
     },
     async runBiometricSign<T>(work: () => Promise<T>): Promise<T> {
-      if (authenticating) throw new Error("authentication-in-progress");
-      if (rotating || registering) throw new Error("protection-busy");
-      authenticating = true;
-      signing += 1;
+      let result!: T;
+      let hasResult = false;
+      const runSlot = async () => {
+        busyCount += 1;
+        authCount += 1;
+        try {
+          result = await work();
+          hasResult = true;
+        } finally {
+          authCount -= 1;
+          busyCount -= 1;
+        }
+      };
+      pendingWork = runSlot;
       try {
-        return await work();
+        await bound.signMessageWithSystemAuth({
+          envelopeJson: "nsh-device-gate",
+          expectedSignerPublicKey: "nsh-device-gate",
+          message: "",
+          reason: "",
+        });
       } finally {
-        signing -= 1;
-        authenticating = false;
+        if (pendingWork === runSlot) pendingWork = null;
       }
+      if (!hasResult) throw new Error("protection-busy");
+      return result;
     },
   };
 }

@@ -1,4 +1,13 @@
 import { NetworkSwitchSheet } from "../ui/NetworkSwitchSheet";
+import {
+  beginSystemAuthDisable,
+  cancelSystemAuthDisable,
+  completeSystemAuthDisable,
+  failSystemAuthDisable,
+  requestSystemAuthDisable,
+  SYSTEM_AUTH_DISABLE_IDLE,
+  type SystemAuthDisableFlowState,
+} from "../core/ref/systemAuthDisableFlow";
 import { AppPassphraseFields, LegacyPassphraseFields, createAppPassphraseFields, createLegacyPassphraseFields } from "../ui/AppPassphraseFields";
 import { WALLET_CONNECT_ENABLED } from "../core/walletConnectPolicy";
 import { disconnectWcSession, loadWcSessions, pairWalletConnectUri, wcConnecting, wcRelayState, wcSessions } from "../state/walletConnect";
@@ -819,6 +828,7 @@ export function SecuritySettingsPage() {
   const bioTxDraft = signal<boolean | null>(null);
   const bioTxPasscode = signal("");
   const bioTxBusy = signal(false);
+  const disableFlow = signal<SystemAuthDisableFlowState>(SYSTEM_AUTH_DISABLE_IDLE);
   const curPasscode = signal("");
   const newProtection = createAppPassphraseFields();
   const legacy = createLegacyPassphraseFields();
@@ -828,7 +838,13 @@ export function SecuritySettingsPage() {
   const protectedWallets = () => wallets().filter(w => w.protected);
   const signingUnavailable = () => isBiometricTxSigningUnavailable();
   const clearRotation = () => { curPasscode.set(""); newProtection.reset(); legacy.reset(); legacyMode.set(false); };
-  const clearBioTx = () => { bioTxPasscode.set(""); bioTxDraft.set(null); };
+  const clearBioTx = () => {
+    const flow = disableFlow();
+    if (flow.kind === "confirming") disableFlow.set(cancelSystemAuthDisable(flow));
+    else if (flow.kind === "disabling") return;
+    bioTxPasscode.set("");
+    bioTxDraft.set(null);
+  };
   cleanup(() => { clearRotation(); clearBioTx(); });
   effect(() => {
     const state = lifecycle();
@@ -934,6 +950,8 @@ export function SecuritySettingsPage() {
                 secErr.set(null);
                 if (protectedWallets().length > 0) {
                   bioTxPasscode.set("");
+                  if (!checked) disableFlow.set(requestSystemAuthDisable(SYSTEM_AUTH_DISABLE_IDLE));
+                  else disableFlow.set(SYSTEM_AUTH_DISABLE_IDLE);
                   bioTxDraft.set(checked);
                 } else if (!checked) {
                   void setBiometricTxSigningEnabled(false).catch((err) => secErr.set(protectionErrorText(err)));
@@ -1053,11 +1071,19 @@ export function SecuritySettingsPage() {
             if (target === null || bioTxBusy() || !bioTxPasscode()) return;
             secErr.set(null);
             bioTxBusy.set(true);
+            if (target === false) {
+              disableFlow.set(beginSystemAuthDisable(disableFlow()));
+            }
             try {
               await setBiometricTxSigningEnabled(target, bioTxPasscode());
-              clearBioTx();
+              if (target === false) disableFlow.set(completeSystemAuthDisable());
+              bioTxPasscode.set("");
+              bioTxDraft.set(null);
             } catch (err) {
               bioTxPasscode.set("");
+              if (target === false) {
+                disableFlow.set(failSystemAuthDisable(protectionErrorText(err)));
+              }
               if (!(err && typeof err === "object" && "code" in err && err.code === "user-cancel")) {
                 secErr.set(protectionErrorText(err));
               }

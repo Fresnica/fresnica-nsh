@@ -4,12 +4,37 @@ import {
   afterEach,
   beforeAll,
   beforeEach,
-  describe,
+  describe as nshDescribe,
   expect as nshExpect,
   test as nshTest,
 } from "nsh/test";
 
-export { afterAll, afterEach, beforeAll, beforeEach, describe };
+export { afterAll, afterEach, beforeAll, beforeEach };
+
+function formatDescribeTitle(template: string, row: unknown): string {
+  if (row && typeof row === "object" && !Array.isArray(row)) {
+    return template.replace(/\$([A-Za-z_$][A-Za-z0-9_$]*)/g, (_, key) =>
+      String((row as Record<string, unknown>)[key]),
+    );
+  }
+  return formatTitle(template, row);
+}
+
+export const describe = Object.assign(
+  (name: string, fn: () => void) => nshDescribe(name, fn),
+  {
+    each(rows: readonly any[]) {
+      return (title: string, fn: (...args: any[]) => void) => {
+        for (const row of rows) {
+          nshDescribe(formatDescribeTitle(title, row), () => {
+            if (Array.isArray(row)) fn(...row);
+            else fn(row);
+          });
+        }
+      };
+    },
+  },
+);
 
 // Ensure performance.now exists for spyOn(performance, "now") inside QuickJS/nsh test
 const g = globalThis as { performance?: { now: () => number } };
@@ -150,8 +175,97 @@ function createMockFn<R = any, A extends any[] = any[]>(
   return mockFn;
 }
 
+let _realSetTimeout: typeof setTimeout | null = null;
+let _realClearTimeout: typeof clearTimeout | null = null;
+let _fakeNow = 0;
+let _nextTimerId = 1;
+const _fakeTimers = new Map<number, { fireAt: number; fn: () => void }>();
+
+function useFakeTimers() {
+  if (_realSetTimeout) return jest;
+  _realSetTimeout = globalThis.setTimeout;
+  _realClearTimeout = globalThis.clearTimeout;
+  _fakeNow = 0;
+  _fakeTimers.clear();
+  (globalThis as any).setTimeout = (fn: (...args: any[]) => void, ms = 0, ...args: any[]) => {
+    const id = _nextTimerId++;
+    _fakeTimers.set(id, { fireAt: _fakeNow + Math.max(0, ms), fn: () => fn(...args) });
+    return id;
+  };
+  (globalThis as any).clearTimeout = (id: any) => {
+    _fakeTimers.delete(id);
+  };
+  return jest;
+}
+
+function useRealTimers() {
+  if (!_realSetTimeout) return jest;
+  (globalThis as any).setTimeout = _realSetTimeout;
+  (globalThis as any).clearTimeout = _realClearTimeout;
+  _realSetTimeout = null;
+  _realClearTimeout = null;
+  _fakeTimers.clear();
+  return jest;
+}
+
+function advanceTimersByTime(ms: number) {
+  const target = _fakeNow + Math.max(0, ms);
+  while (true) {
+    let nextId: number | null = null;
+    let nextAt = Infinity;
+    for (const [id, t] of _fakeTimers) {
+      if (t.fireAt <= target && t.fireAt < nextAt) {
+        nextId = id;
+        nextAt = t.fireAt;
+      }
+    }
+    if (nextId === null) break;
+    const entry = _fakeTimers.get(nextId)!;
+    _fakeTimers.delete(nextId);
+    _fakeNow = entry.fireAt;
+    entry.fn();
+  }
+  _fakeNow = target;
+  return jest;
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 16; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+async function advanceTimersByTimeAsync(ms: number) {
+  const target = _fakeNow + Math.max(0, ms);
+  await flushMicrotasks();
+  while (true) {
+    let nextId: number | null = null;
+    let nextAt = Infinity;
+    for (const [id, t] of _fakeTimers) {
+      if (t.fireAt <= target && t.fireAt < nextAt) {
+        nextId = id;
+        nextAt = t.fireAt;
+      }
+    }
+    if (nextId === null) break;
+    const entry = _fakeTimers.get(nextId)!;
+    _fakeTimers.delete(nextId);
+    _fakeNow = entry.fireAt;
+    entry.fn();
+    await flushMicrotasks();
+  }
+  _fakeNow = target;
+  await flushMicrotasks();
+  return jest;
+}
+
 export const jest = {
   fn: createMockFn,
+  useFakeTimers,
+  useRealTimers,
+  advanceTimersByTime,
+  advanceTimersByTimeAsync,
+  getTimerCount: () => _fakeTimers.size,
   spyOn<T extends Record<string, any>, K extends keyof T>(
     target: T,
     prop: K,
@@ -203,7 +317,23 @@ export const jest = {
   },
 };
 
+const OBJECT_CONTAINING = Symbol("objectContaining");
+const EXPECT_ANY = Symbol("expectAny");
+
 function deepEqual(a: any, b: any): boolean {
+  if (b && typeof b === "object" && b[OBJECT_CONTAINING]) {
+    const partial = b.expected;
+    if (!a || typeof a !== "object") return false;
+    return Object.keys(partial).every((k) => Object.prototype.hasOwnProperty.call(a, k) && deepEqual(a[k], partial[k]));
+  }
+  if (b && typeof b === "object" && b[EXPECT_ANY]) {
+    const ctor = b.ctor;
+    if (ctor === String) return typeof a === "string" || a instanceof String;
+    if (ctor === Number) return typeof a === "number" || a instanceof Number;
+    if (ctor === Boolean) return typeof a === "boolean" || a instanceof Boolean;
+    if (ctor === Function) return typeof a === "function";
+    return a instanceof ctor;
+  }
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
@@ -243,10 +373,65 @@ function wrapExpect(actual: any, negated = false) {
       return wrapExpect(actual, !negated);
     },
     get resolves() {
-      return base.resolves;
+      return {
+        toBe: async (expected: unknown) => {
+          const val = await actual;
+          wrapExpect(val, negated).toBe(expected);
+        },
+        toBeUndefined: async () => {
+          const val = await actual;
+          wrapExpect(val, negated).toBeUndefined();
+        },
+        toBeNull: async () => {
+          const val = await actual;
+          wrapExpect(val, negated).toBeNull();
+        },
+        toEqual: async (expected: unknown) => {
+          const val = await actual;
+          wrapExpect(val, negated).toEqual(expected);
+        },
+        toMatchObject: async (subset: unknown) => {
+          const val = await actual;
+          wrapExpect(val, negated).toMatchObject(subset);
+        },
+      };
     },
     get rejects() {
-      return base.rejects;
+      const expectRejected = async () => {
+        try {
+          await actual;
+        } catch (err) {
+          return err;
+        }
+        throw new Error("Expected promise to reject, but it resolved");
+      };
+      return {
+        toBe: async (expected: unknown) => {
+          const err = await expectRejected();
+          if (!Object.is(err, expected)) {
+            throw new Error(`Expected rejection to be ${String(expected)}, got ${String(err)}`);
+          }
+        },
+        toEqual: async (expected: unknown) => {
+          const err = await expectRejected();
+          if (!deepEqual(err, expected)) {
+            throw new Error(`Expected rejection to equal ${JSON.stringify(expected)}, got ${String(err)}`);
+          }
+        },
+        toMatchObject: async (subset: unknown) => {
+          const err = await expectRejected();
+          base.rejects.toMatchObject?.(subset);
+          if (!subset || typeof subset !== "object" || !err || typeof err !== "object") {
+            throw new Error(`Expected rejection object matching ${JSON.stringify(subset)}, got ${String(err)}`);
+          }
+          for (const [k, v] of Object.entries(subset as Record<string, unknown>)) {
+            if (!deepEqual((err as any)[k], v)) {
+              throw new Error(`Expected rejection.${k} to equal ${JSON.stringify(v)}, got ${JSON.stringify((err as any)[k])}`);
+            }
+          }
+        },
+        toThrow: async (expected?: any) => base.rejects.toThrow(expected),
+      };
     },
     toBe: (expected: unknown) => base.toBe(expected),
     toEqual: (expected: unknown) => base.toEqual(expected),
@@ -274,6 +459,24 @@ function wrapExpect(actual: any, negated = false) {
       const count = actual?.mock?.calls?.length ?? 0;
       assertFlag(count === n, `Expected mock to have been called ${n} times, got ${count}`);
     },
+    toHaveBeenLastCalledWith: (...expectedArgs: any[]) => {
+      const calls: any[][] = actual?.mock?.calls ?? [];
+      const last = calls.length > 0 ? calls[calls.length - 1] : undefined;
+      const matched = calls.length > 0 && deepEqual(last, expectedArgs);
+      assertFlag(
+        matched,
+        `Expected last call ${negated ? "not " : ""}to match ${JSON.stringify(expectedArgs)}, got ${JSON.stringify(last)}`,
+      );
+    },
+    toHaveBeenNthCalledWith: (n: number, ...expectedArgs: any[]) => {
+      const calls: any[][] = actual?.mock?.calls ?? [];
+      const nth = n >= 1 && n <= calls.length ? calls[n - 1] : undefined;
+      const matched = n >= 1 && n <= calls.length && deepEqual(nth, expectedArgs);
+      assertFlag(
+        matched,
+        `Expected call #${n} ${negated ? "not " : ""}to match ${JSON.stringify(expectedArgs)}, got ${JSON.stringify(nth)}`,
+      );
+    },
     toHaveBeenCalledWith: (...expectedArgs: any[]) => {
       const calls: any[][] = actual?.mock?.calls ?? [];
       const matched = calls.some((c) => deepEqual(c, expectedArgs));
@@ -294,6 +497,21 @@ function wrapExpect(actual: any, negated = false) {
   };
 }
 
-export function expect(actual: any) {
-  return wrapExpect(actual, false);
+export const expect = Object.assign(
+  function expect(actual: any) {
+    return wrapExpect(actual, false);
+  },
+  {
+    objectContaining(expected: Record<string, any>) {
+      return { [OBJECT_CONTAINING]: true, expected };
+    },
+    any(ctor: any) {
+      return { [EXPECT_ANY]: true, ctor };
+    },
+  },
+);
+
+export namespace jest {
+  export type Mock<R = any, A extends any[] = any[]> = MockFn<(...args: A) => R>;
+  export type Mocked<T> = { [K in keyof T]: T[K] extends (...args: any[]) => any ? MockFn<T[K]> : T[K] };
 }

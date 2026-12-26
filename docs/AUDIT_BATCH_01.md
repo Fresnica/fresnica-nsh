@@ -81,3 +81,22 @@ All 13 non-`N/A` Batch 1 entries remain explicitly `l5_device: "PENDING_HARDWARE
 - **Double-Fault App Lock Hardening**: `setAppLockEnabled` in `src/state/security/sessionSecurity.ts` persists preferences strictly before mutating native `lock_gate`, rolling back prefs if the native call throws.
 - **Tests**: Added 3 Round 6 unit tests in `src/core/credentialLifecycle.test.ts` (12 total) and 4 isolated end-to-end tests in `src/core/credentialHandoffParity.test.ts`.
 - **L5 Device Status**: All 13 non-`N/A` Batch 1 entries remain honestly `PENDING_HARDWARE` pending same-commit APK + physical Android verification.
+
+## Round 7 (Verbatim Reuse Cleanup & Machine-Enforced Anti-Rewrite Rules)
+
+- **21 Verbatim Pure-TS Files Copied Byte-for-Byte** (`blobSha === refBlobSha`):
+  - All 8 `capabilities/application-security/*.ts` files + their 12 pure-TS port/type closure dependencies + `InMemoryAccountSignerRepository.ts` copied unchanged into `src/core/ref/`.
+  - `src/core/ref/newPassphrasePolicy.ts` converted to a 1-line re-export of canonical `src/core/ref/capabilities/application-security/newPassphrasePolicy.ts`.
+  - `src/core/ref/systemAuthDisableFlow.ts` verified byte-for-byte identical and wired into `SecuritySettingsPage` (eliminated dead copy).
+- **Thin NSH Port Adapters (`src/state/security/nshSecurityPorts.ts`)**:
+  - `createNshAccountSignerRepository`, `createNshSecuritySdkPort`, and `createNshSessionAuthenticationPort` connect verbatim `ref-mobile` orchestrators directly to `FresnicaBridge` / `LocalAuth` / reactive `WalletSummary[]`.
+- **Hand-Rewritten Duplicates Removed & Wired to Verbatim Code**:
+  - `src/core/securityPolicy.ts`: removed hand-written `DEFAULT_SECURITY_PREFERENCES`, timeout allowlist logic, and mutex implementation — now backed directly by verbatim `securitySettings.ts` and `wholeTransactionProtectionGate.ts`.
+  - `src/state/security/sessionSecurity.ts`: delegates `requiresExistingAppPassphrase`, `protectedSignerVerificationIdentity`, and `setBiometricAppUnlockEnabled` directly to verbatim `verifyExistingAppPassphrase.ts` and `createSecuritySettings`.
+  - `src/state/security/credentialStore.ts`: delegates enable-path verification and protected signer enumeration to verbatim `authorizeSensitiveSetting.ts` and `systemAuth.ts` (`reviewedSignerEnrollments` / `getSystemAuthStatus`), keeping `credentialLifecycle.ts` invariants (I1–I5) and Round 6 fixes intact.
+  - `src/state/wallet.ts`: exposes `authorizeAccountProtectionAsync` (verbatim `authorizeAccountProtection.ts`), `eligibleRecoverySigners` (verbatim `recoverySigners`), and uses verbatim `signerInventory` in `changeProtection`.
+  - `src/screens/SettingsScreen.tsx`: drives biometric disable confirmation flow with verbatim `systemAuthDisableFlow.ts`.
+- **All 8 Official `ref-mobile` Batch 1 Test Suites Migrated** into `src/core/ref/__tests__/application-security/` (**119/119 upstream tests passed** via extended `jestShim.ts`).
+- **Machine-Enforced Anti-Rewrite Gates (`scripts/check_parity_ledger.py`, `AGENTS.md`, `docs/REPLICATION_STANDARD.md`)**:
+  - Enforces `blobSha === refBlobSha` for pure-TS `VERBATIM` entries (or requires >=40-char `rewriteJustification`), reports `REWRITE_EXCEPTIONS=0`, and rejects any `VERBATIM` file not statically reachable from non-test runtime code (`DEAD COPY`).
+- **L5 Device Status**: All 13 non-`N/A` Batch 1 entries remain honestly `PENDING_HARDWARE` pending same-commit APK + physical Android verification.

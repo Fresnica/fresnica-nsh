@@ -1,7 +1,21 @@
 import { signal } from "nsh";
 import type { FresnicaBridge } from "fresnica/native";
 import type { LocalAuth } from "nsh-biometrics";
+import {
+  createSecuritySettings,
+  DEFAULT_SECURITY_PREFERENCES,
+  validateSecurityPreferences,
+} from "../../core/ref/capabilities/application-security/securitySettings";
+import {
+  protectedSignerVerificationIdentity as refProtectedSignerVerificationIdentity,
+  requiresExistingAppPassphrase as refRequiresExistingAppPassphrase,
+} from "../../core/ref/capabilities/application-security/verifyExistingAppPassphrase";
 import { isAllowedAutoLockTimeoutSec, securityCodeError } from "../../core/securityPolicy";
+import {
+  createNshAccountSignerRepository,
+  createNshSecuritySdkPort,
+  createNshSessionAuthenticationPort,
+} from "./nshSecurityPorts";
 import {
   completeVerifiedSessionUnlock,
   createSessionLockState,
@@ -64,6 +78,7 @@ export interface SessionSecurityControllerDeps {
   readonly getSelectedWallet: () => WalletSummary | null;
   readonly getLifecycle: () => string;
   readonly savePrefsStrict: () => Promise<void>;
+  readonly writePrefsStrict?: () => void;
   readonly setErrorBanner: (msg: string | null) => void;
   readonly logEvent: (category: string, message: string, level?: "info" | "warn" | "error") => void;
   readonly onBeforeLock: () => void;
@@ -81,7 +96,55 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   const sessionLocked = appLocked;
 
   let lockState: SessionLockState = { status: "unlocked" };
-  let bioUnlockSettingBusy = false;
+
+  const nshRepo = createNshAccountSignerRepository({
+    getWallets: deps.getWallets,
+    getNetwork: deps.getNetwork,
+  });
+  const nshSdk = createNshSecuritySdkPort({
+    getBridge: deps.getBridge,
+    getNetwork: deps.getNetwork,
+    getWallets: deps.getWallets,
+    getLocalAuth: deps.getLocalAuth,
+  });
+  const deviceAuthPort = createNshSessionAuthenticationPort(deps.getLocalAuth);
+
+  let settingsBusy = false;
+  const makeSecuritySettings = () =>
+    createSecuritySettings({
+      sdk: nshSdk,
+      repository: nshRepo,
+      store: {
+        load: () => ({
+          ...DEFAULT_SECURITY_PREFERENCES,
+          biometricUnlock: biometricAppUnlockEnabled(),
+          backgroundTimeoutMs: (isAllowedAutoLockTimeoutSec(autoLockTimeoutSec())
+            ? autoLockTimeoutSec() * 1000
+            : DEFAULT_SECURITY_PREFERENCES.backgroundTimeoutMs) as 0 | 30000 | 60000 | 300000,
+          screenCaptureProtection: true,
+        }),
+        save: (nextPrefs) => {
+          const prevBio = biometricAppUnlockEnabled();
+          const prevTimeout = autoLockTimeoutSec();
+          biometricAppUnlockEnabled.set(nextPrefs.biometricUnlock);
+          autoLockTimeoutSec.set(Math.round(nextPrefs.backgroundTimeoutMs / 1000));
+          try {
+            if (deps.writePrefsStrict) deps.writePrefsStrict();
+            else throw securityCodeError("security-preferences-save-failed");
+          } catch (err) {
+            biometricAppUnlockEnabled.set(prevBio);
+            autoLockTimeoutSec.set(prevTimeout);
+            throw err;
+          }
+        },
+      },
+      assertOpen: () => {},
+      getAccess: () => ({ foreground: deps.getLifecycle() === "active", locked: appLocked() }),
+      developerMode: () => false,
+      applyScreenProtection: async () => {},
+      deviceAuth: deviceAuthPort,
+    });
+  let securitySettings = makeSecuritySettings();
 
   function currentLockPolicy() {
     return {
@@ -117,20 +180,16 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   }
 
   function initLockStateForBoot(): void {
+    securitySettings = makeSecuritySettings();
     syncLockState(createSessionLockState(currentLockPolicy()));
   }
 
   function requiresExistingAppPassphrase(): boolean {
-    return deps.getWallets().some((w) => w.protected);
+    return refRequiresExistingAppPassphrase(nshRepo);
   }
 
   function protectedSignerVerificationIdentity(): string {
-    return deps
-      .getWallets()
-      .filter((w) => w.protected)
-      .map((w) => `${w.name}:${w.address}`)
-      .sort()
-      .join("|");
+    return refProtectedSignerVerificationIdentity(nshRepo);
   }
 
   function canLockSession(): boolean {
@@ -185,9 +244,11 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   }
 
   async function setAutoLockTimeoutSec(seconds: number): Promise<void> {
-    if (!isAllowedAutoLockTimeoutSec(seconds)) {
-      throw securityCodeError("invalid-security-preferences");
-    }
+    validateSecurityPreferences({
+      ...DEFAULT_SECURITY_PREFERENCES,
+      biometricUnlock: biometricAppUnlockEnabled(),
+      backgroundTimeoutMs: seconds * 1000,
+    });
     const prev = autoLockTimeoutSec();
     autoLockTimeoutSec.set(seconds);
     try {
@@ -199,42 +260,22 @@ export function createSessionSecurityController(deps: SessionSecurityControllerD
   }
 
   async function setBiometricAppUnlockEnabled(next: boolean): Promise<void> {
-    if (bioUnlockSettingBusy) throw securityCodeError("security-setting-busy");
-    if (appLocked() || deps.getLifecycle() !== "active") {
-      throw securityCodeError("security-setting-retired");
+    // Keep snapshot coherent with direct signal mutations when idle, while preserving
+    // verbatim securitySettings.ts busy/retired/auth/save semantics.
+    if (!settingsBusy && securitySettings.getSnapshot().biometricUnlock !== biometricAppUnlockEnabled()) {
+      securitySettings = makeSecuritySettings();
     }
-    bioUnlockSettingBusy = true;
-    const prev = biometricAppUnlockEnabled();
+    const controller = new AbortController();
+    settingsBusy = true;
     try {
-      if (next && !prev) {
-        if (!(await deps.getLocalAuth().canCheckBiometrics())) {
-          throw securityCodeError("session-auth-unavailable");
-        }
-        const ok = await deps.getLocalAuth().authenticate({
-          localizedReason: t("security.settings.biometric"),
-          options: {
-            biometricOnly: true,
-            biometricStrength: "strong",
-            cancelTitle: t("common.cancel"),
-            negativeButton: t("common.cancel"),
-          },
-        });
-        if (!ok) {
-          throw securityCodeError("session-auth-cancelled");
-        }
-        if (appLocked() || deps.getLifecycle() !== "active") {
-          throw securityCodeError("security-setting-retired");
-        }
-      }
-      biometricAppUnlockEnabled.set(next);
-      try {
-        await deps.savePrefsStrict();
-      } catch (err) {
-        biometricAppUnlockEnabled.set(prev);
-        throw err;
-      }
+      await securitySettings.updatePreference(
+        { biometricUnlock: next },
+        controller.signal,
+        { reason: t("security.settings.biometric"), cancelLabel: t("common.cancel") },
+      );
     } finally {
-      bioUnlockSettingBusy = false;
+      settingsBusy = false;
+      controller.abort();
     }
   }
 

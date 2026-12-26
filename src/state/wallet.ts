@@ -20,7 +20,17 @@ import { nodeReadError } from "../core/ledgerRead/nativeAccountEffects";
 import type { SubmissionAccount, SubmissionJournalTransport } from "../core/submission/bindSubmissionRecovery";
 import { decodeJournal, blockingSubmission, journalRow, type SubmissionJournalRow } from "../core/submission/journal";
 import type { LedgerObservation } from "../core/submission/startPostSubmitReadConvergence";
-import { assertNewProtectionPassphrase } from "../core/ref/newPassphrasePolicy";
+import { authorizeAccountProtection } from "../core/ref/capabilities/application-security/authorizeAccountProtection";
+import { assertNewProtectionPassphrase } from "../core/ref/capabilities/application-security/newPassphrasePolicy";
+import {
+  recoverySigners,
+  signerInventory,
+} from "../core/ref/capabilities/application-security/recoveryManagement";
+import {
+  createNshAccountSignerRepository,
+  createNshSecuritySdkPort,
+  nshAccountId,
+} from "./security/nshSecurityPorts";
 import { isAllowedAutoLockTimeoutSec, securityCodeError } from "../core/securityPolicy";
 import {
   createScreenCaptureController,
@@ -173,6 +183,7 @@ const sessionSecurity = createSessionSecurityController({
   getSelectedWallet: () => selectedWallet(),
   getLifecycle: () => lifecycle(),
   savePrefsStrict: () => savePrefsStrict(),
+  writePrefsStrict: () => writePrefsStrict(),
   setErrorBanner: (msg) => errorBanner.set(msg),
   logEvent,
   onBeforeLock: () => {
@@ -244,12 +255,44 @@ export const {
   unlockAppWithBiometrics,
   stopSessionBiometrics,
 } = sessionSecurity;
+const nshSecurityRepo = createNshAccountSignerRepository({
+  getWallets: () => wallets(),
+  getNetwork: () => network(),
+});
+const nshSecuritySdk = createNshSecuritySdkPort({
+  getBridge,
+  getNetwork: () => network(),
+  getWallets: () => wallets(),
+  getLocalAuth: activeLocalAuth,
+  getBiometricTxSigningEnabled: () => biometricTxSigningEnabled(),
+  isWalletEnrolled: (walletName) => isWalletBiometricEnrolled(walletName),
+});
+
+export function authorizeAccountProtectionAsync(
+  appPassphrase: string,
+  confirmAppPassphrase?: string,
+  shortPassphraseRiskAccepted = false,
+): Promise<void> {
+  return authorizeAccountProtection(
+    { sdk: nshSecuritySdk, repository: nshSecurityRepo },
+    appPassphrase,
+    confirmAppPassphrase,
+    shortPassphraseRiskAccepted,
+  );
+}
+
+export function eligibleRecoverySigners(target?: WalletTarget) {
+  const w = managedWallet(target);
+  return recoverySigners(nshSecurityRepo, nshAccountId(w));
+}
+
 export const {
   biometricTxSigningEnabled,
   biometricsAvailable,
   biometricEnrolledNames,
   pendingBiometricRevocations,
   setSecureStoreForTest,
+  getSystemAuthStatus,
   refreshBiometricsCapability,
   refreshBiometricEnrollments,
   isWalletBiometricEnrolled,
@@ -1792,6 +1835,7 @@ async function changeProtection(
     throw new Error(t("recovery.changeError"));
   }
   const inventory = wallets().filter(w => w.protected);
+  const expectedInventory = signerInventory(nshSecurityRepo.listSigners());
   const renewalLease = credentialStore.captureRotationRenewalLease(inventory);
   const net = network();
   const initialEpoch = scopeEpoch;
@@ -1804,8 +1848,7 @@ async function changeProtection(
     await credentialStore.prepareLegacyReceiptsBeforeRotation(renewalLease, inventory, net);
     // The async storage step must not authorize a different session.
     if (network() !== net || scopeEpoch !== initialEpoch || lifecycle() !== "active" || appLocked() ||
-        wallets().filter(w => w.protected).length !== inventory.length ||
-        inventory.some(w => !wallets().some(x => x.name === w.name && x.address === w.address && x.protected))) {
+        signerInventory(nshSecurityRepo.listSigners()) !== expectedInventory) {
       throw new Error(t("recovery.changeError"));
     }
     const ok = typeof current === "string"

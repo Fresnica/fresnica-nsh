@@ -125,6 +125,110 @@ def reset_ledger(ref_root: Path) -> int:
     return 0
 
 
+RN_PREFIXES = (
+    "react", "react-native", "expo", "@react-navigation", "@expo", "@shopify",
+    "fresnica-ui-native", "lucide-react-native", "@gorhom", "react-i18next",
+)
+NATIVE_HINTS = (
+    "expo-", "react-native-", "keystore", "biometric", "secure-store", "camera",
+    "webview", "clipboard", "haptics", "mmkv", "sqlite", "realm", "fresnica-core",
+)
+IMPORT_SPEC_RE = re.compile(r"""(?:from|import)\s+["']([^"']+)["']""")
+
+
+def is_pure_ts_ref_file(ref_path: Path) -> bool:
+    if not ref_path.is_file():
+        return False
+    text = ref_path.read_text(encoding="utf-8", errors="replace")
+    for spec in IMPORT_SPEC_RE.findall(text):
+        if spec.startswith("."):
+            continue
+        if any(spec == p or spec.startswith(p + "/") or spec.startswith(p + "-") for p in RN_PREFIXES):
+            return False
+        if any(k in spec for k in NATIVE_HINTS):
+            return False
+    return True
+
+
+def _resolve_ts_import(importer: Path, spec: str) -> str | None:
+    if not spec.startswith("."):
+        return None
+    base = (importer.parent / spec).resolve()
+    candidates = [
+        base,
+        base.with_suffix(".ts"),
+        base.with_suffix(".tsx"),
+        base / "index.ts",
+        base / "index.tsx",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                return str(cand.relative_to(APP))
+            except ValueError:
+                return None
+    return None
+
+
+def collect_runtime_imported_files() -> set[str]:
+    """Static import graph of all non-test runtime files under App.tsx and src/."""
+    def is_non_test(p: Path) -> bool:
+        parts = set(p.parts)
+        if "__tests__" in parts or "__fixtures__" in parts or "node_modules" in parts or ".nsh" in parts:
+            return False
+        if p.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
+            return False
+        return True
+
+    roots: list[Path] = []
+    app_entry = APP / "App.tsx"
+    if app_entry.is_file():
+        roots.append(app_entry)
+    for p in (APP / "src").rglob("*"):
+        if p.is_file() and p.suffix in (".ts", ".tsx") and is_non_test(p):
+            roots.append(p)
+
+    # Map every non-test runtime file to files it imports directly
+    imported_by: dict[str, set[str]] = {}
+    for p in roots:
+        rel = str(p.relative_to(APP))
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for spec in IMPORT_SPEC_RE.findall(text):
+            resolved = _resolve_ts_import(p, spec)
+            if resolved and resolved != rel:
+                imported_by.setdefault(resolved, set()).add(rel)
+
+    # Compute reachability from non-ref runtime files (or App.tsx) so dead files inside
+    # src/core/ref/ that only reference each other do not count as runtime-used.
+    live_roots = [
+        str(p.relative_to(APP))
+        for p in roots
+        if not str(p.relative_to(APP)).startswith("src/core/ref/")
+    ]
+    edges: dict[str, set[str]] = {}
+    for p in roots:
+        rel = str(p.relative_to(APP))
+        text = p.read_text(encoding="utf-8", errors="replace")
+        outs = set()
+        for spec in IMPORT_SPEC_RE.findall(text):
+            resolved = _resolve_ts_import(p, spec)
+            if resolved and resolved != rel:
+                outs.add(resolved)
+        edges[rel] = outs
+
+    reachable: set[str] = set()
+    stack = list(live_roots)
+    while stack:
+        cur = stack.pop()
+        if cur in reachable:
+            continue
+        reachable.add(cur)
+        for nxt in edges.get(cur, ()):
+            if nxt not in reachable:
+                stack.append(nxt)
+    return reachable
+
+
 def validate_target_item(ref: str, t: dict, errors: list[str], stale: list[str]) -> None:
     if not isinstance(t, dict):
         errors.append(f"{ref}: target entry must be object")
@@ -190,6 +294,8 @@ def validate(args: argparse.Namespace) -> int:
     counts: Counter[str] = Counter()
     verified_notes: Counter[str] = Counter()
     rn_notes: Counter[str] = Counter()
+    runtime_reachable = collect_runtime_imported_files()
+    rewrite_exceptions = 0
 
     for e in entries:
         ref = e.get("ref", "")
@@ -298,6 +404,27 @@ def validate(args: argparse.Namespace) -> int:
                 errors.append(f"{ref}: RN_HOST_ONLY requires concrete targets or replacement field")
             for t in targets:
                 validate_target_item(ref, t, errors, stale)
+            if ast == "VERIFIED" and is_pure_ts_ref_file(ref_file):
+                if pk == "VERBATIM":
+                    verbatim_targets = [t for t in targets if t.get("blobSha") == e.get("refBlobSha")]
+                    if not verbatim_targets:
+                        errors.append(
+                            f"{ref}: pure-TS VERBATIM requires at least one target with blobSha == refBlobSha ({e.get('refBlobSha')})"
+                        )
+                    elif not any(t.get("file", "") in runtime_reachable for t in verbatim_targets):
+                        errors.append(
+                            f"DEAD COPY: {ref} VERBATIM target(s) {[t.get('file') for t in verbatim_targets]} "
+                            f"are never statically imported by non-test runtime code"
+                        )
+                else:
+                    just = str(e.get("rewriteJustification", "")).strip()
+                    if len(just) < 40:
+                        errors.append(
+                            f"{ref}: pure-TS ref-mobile file marked {pk} (not VERBATIM) requires "
+                            f"rewriteJustification (>=40 chars explaining NSH/Rust blocker + user approval)"
+                        )
+                    else:
+                        rewrite_exceptions += 1
 
         elif ast in {"DIFF_FOUND", "BLOCKED"}:
             if len(layers["l1_source"].get("note", "").strip()) < 15:
@@ -313,7 +440,7 @@ def validate(args: argparse.Namespace) -> int:
 
     scope_label = f"module={args.module}" if args.module else "ALL"
     summary = " ".join(f"{k}={counts[k]}" for k in ("VERIFIED", "RN_HOST_ONLY", "DIFF_FOUND", "BLOCKED", "UNAUDITED"))
-    print(f"PARITY_LEDGER v2 [{scope_label}]: scoped={len(scoped)}/{len(entries)} {summary} STALE={len(stale)}")
+    print(f"PARITY_LEDGER v2 [{scope_label}]: scoped={len(scoped)}/{len(entries)} {summary} STALE={len(stale)} REWRITE_EXCEPTIONS={rewrite_exceptions}")
 
     if stale:
         for s in stale[:20]:

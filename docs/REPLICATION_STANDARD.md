@@ -30,3 +30,11 @@
 2. **指纹与符号绑定**：机检实时校验 `refBlobSha`、`target.blobSha`、目标行号范围、导出/对应符号存在性及 `l2_tests.refs` 测试名存在性；任一文件变更自动降级 `STALE` 重审。
 3. **禁止模板敷衍**：同一 `l1_source.note` 重复覆盖超过 3 个 `VERIFIED` 文件直接失败；`RN_HOST_ONLY` 必须逐条指明具体 RN 宿主胶水与实际 NSH 替代。
 4. **填表与复核分离**：每个模块完成后必须由独立只读审查者（独立只读子代理或外部评审）按台账逐文件复核源码与测试，发现失实立即打回 `DIFF_FOUND`。
+
+## 源码直用与反重写硬门禁（VERBATIM-First）
+
+1. **纯 TS 强制直用**：凡 `ref-mobile/src/` 下零 React/RN/Expo/原生插件依赖的文件，必须原样复制到 `src/core/ref/`（字节级 `blobSha === refBlobSha`），不得另行重写。
+2. **Port 适配优先**：依赖 `capabilities/ports/*` 或 `*Repository` 的纯 TS 编排模块，必须先补薄 NSH Port 适配器（如 `src/state/security/nshSecurityPorts.ts`）直接运行原版模块，严禁在 `wallet.ts` 或 `src/state/**` 重造业务编排。
+3. **反死拷贝机检**：`scripts/check_parity_ledger.py` 会构建 `App.tsx` 与 `src/` 非测试代码的静态导入图；任何 `VERBATIM` 目标若未被运行期代码真实导入，直接报错 `DEAD COPY`。
+4. **重写例外门禁**：纯 TS `VERIFIED` 条目若 `portKind != "VERBATIM"`，台账必须填写 `rewriteJustification`（不少于 40 字，说明底层不兼容事实与用户确认），并在报告中显式输出 `REWRITE_EXCEPTIONS`。
+5. **原版单测先行迁移**：每批 `VERBATIM` 模块须先迁入并跑通 `ref-mobile` 对应 `__tests__/*.test.ts`（通过 `jestShim.ts`），再叠加 NSH 原生边界与故障回归。
